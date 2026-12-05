@@ -197,6 +197,7 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
     const result = await sandbox.run(perl(
       "use POSIX qw(EPERM); print kill(0, getppid()) ? 'allowed' : ($! == EPERM ? 'EPERM' : 'other');"
         + " print kill(0, $$) ? ' self-ok' : ' self-denied';",
+      // ' self-ok' does not guard `(allow signal (target self))`: macOS permits self-signals without it.
     ));
     expect(result.outcome).toBe("completed");
     if (result.outcome !== "completed") return;
@@ -204,17 +205,19 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
   });
 
   it("denies POSIX shared memory and semaphores", async () => {
-    // Perl has no shm_open builtin; 266 and 267 are SYS_shm_open and
-    // SYS_shm_unlink on macOS.
+    // Perl has no shm_open or sem_open builtin. macOS <sys/syscall.h>:
+    // 266 SYS_shm_open, 267 SYS_shm_unlink, 268 SYS_sem_open, 270 SYS_sem_unlink.
     const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
     const result = await sandbox.run(perl(
       "use POSIX qw(O_CREAT O_RDWR); my $n = \"/graft-sandbox-probe-$$\";"
         + " my $fd = syscall(266, $n, O_CREAT | O_RDWR, 0600);"
-        + " if ($fd >= 0) { syscall(267, $n); print 'allowed'; } else { print 'denied'; }",
+        + " if ($fd >= 0) { syscall(267, $n); print 'shm:allowed'; } else { print 'shm:denied'; }"
+        + " my $sem = syscall(268, $n, O_CREAT, 0600, 1);"
+        + " if ($sem != -1) { syscall(270, $n); print ' sem:allowed'; } else { print ' sem:denied'; }",
     ));
     expect(result.outcome).toBe("completed");
     if (result.outcome !== "completed") return;
-    expect(DECODER.decode(result.stdout)).toBe("denied");
+    expect(DECODER.decode(result.stdout)).toBe("shm:denied sem:denied");
   });
 
   it("confines writes to the scratch directory", async () => {

@@ -92,7 +92,7 @@ defense in depth and a clear refusal for the common case.
 - A converter cannot exec another program.
 - A converter cannot look up system (Mach) services.
 - A converter cannot signal any process but itself.
-- A converter cannot open POSIX shared memory.
+- A converter cannot open POSIX shared memory or semaphores.
 - A converter cannot write outside its scratch directory.
 - A converter sees only the fixed environment.
 - Time, output and memory breaches end the run as `limit_exceeded` with the
