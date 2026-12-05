@@ -5,16 +5,18 @@ summary: "Adopt a pinned Graft-owned Echo host, establish structural observation
 type: decision
 audience: Graft maintainers and contributors implementing ROADMAP Track B
 visibility: public
-status: draft
+status: accepted
 authors: [James Ross, Claude Opus 5.5]
 created: 2026-12-04T20:30:01-08:00
-updated: 2026-12-04T23:50:00-08:00
+updated: 2026-12-05T08:30:00-08:00
+ratified: 2026-12-05
+ratified_revision: ADR 0001 editor's edition, as amended by flyingrobots/graft#325
 related: [../rfc/0001-structural-history-on-echo.md, ../../ROADMAP.md, ../BEARING.md, ../../schemas/graft-structural-history.graphql]
 ---
 
 # ADR 0001: Structural history on Echo
 
-Graft MUST migrate its structural history from git-warp to Echo through a pinned native Rust host, `graft-echo-host`, that installs a Wesley-generated contract-host package. This record is the editor's edition of ADR 0001, written on 2026-12-04 to replace the previous edition (commit `c417daf8` on branch `docs/rfc-echo-substrate`). It is a draft until it is ratified, and ratification records its actual approval date and revision in the front matter.
+Graft MUST migrate its structural history from git-warp to Echo through a pinned native Rust host, `graft-echo-host`, that installs a Wesley-generated contract-host package. This record is the editor's edition of ADR 0001, written on 2026-12-04 to replace the previous edition (commit `c417daf8` on branch `docs/rfc-echo-substrate`). It was ratified on 2026-12-05; the front matter records the ratification date and the ratified revision.
 
 ## Contents
 
@@ -57,6 +59,8 @@ RFC 0001 preserves the rationale and historical evidence. Where Graft documents 
 | MAY | Optional and never a prerequisite |
 
 _Table 1.1. Requirement words. A failed gate blocks dependent work, not unrelated investigation._
+
+This record was ratified on 2026-12-05 by the coordinator, acting under the maintainer's explicit delegation of decisions; it is not a personal signature by the maintainer. The same date's amendments are the removal of any strand limit (section 5), the correction of what a dead-symbol reading can claim (section 7) and the decision of P0-A (section 8.1).
 
 This record governs Graft's side of the migration, and Echo's rules govern everything this record cannot change.
 
@@ -152,11 +156,11 @@ _Table 5.1. Context lifecycle states. Closing a connection is not authorization 
 
 Ephemeral execution state MAY be reclaimed only after outstanding operations and retention obligations are resolved. Durable evidence MUST survive independently of client lifetime. If Echo cannot retain a required strand across a restart, Graft MUST use an approved durable observation representation or block that capability; it MUST NOT imply retention by keeping an in-memory handle.
 
-At Echo `1aac89b8`, the previous edition reported that forks copy history, that retained forks are limited to 64, that retained forks cannot be settled, and that the strand contract's INV-S3 is ambiguous against recovery. These are capability questions, not permissions. Fork cost and capacity MUST be measured. Graft MUST prove whether the limit counts active, retained or lifetime allocations, and whether safe reclamation exists. Admission is bounded, applies backpressure and returns a typed capacity refusal. A live or retained context is never silently evicted, recycled, merged, truncated or reused. Reclamation requires terminal operation outcomes, absence of required live references, a verified retention disposition and a supported reclamation mechanism. If no mechanism exists, Graft stops admitting new contexts at the supported limit and never resets the history to evade it.
+At Echo `1aac89b8`, the previous edition reported that forks copy history, that retained forks are limited to 64, that retained forks cannot be settled, and that the strand contract's INV-S3 is ambiguous against recovery. These are capability questions, not permissions. Fork cost MUST be measured. Graft imposes no numeric limit on strands and requires none from Echo: a strand is refused only on real resource exhaustion, and the refusal is a typed outcome that names the exhausted resource. A numeric cap kept to protect recovery cost is not acceptable, because that cost must be removed upstream, not rationed. A live or retained context is never silently evicted, recycled, merged, truncated or reused. Retirement stays explicit and durable and follows Echo's retirement contract (flyingrobots/echo#854, revision 3, approved 2026-12-05), without that contract's count clause for strands; there is no implicit eviction. Retirement requires terminal operation outcomes, absence of required live references, a verified retention disposition and a supported retirement mechanism. If a resource is exhausted, Graft returns the typed refusal and never resets the history to evade it. The upstream work is flyingrobots/echo#1404, #1406, #1407 and #1409, with #1412 and #1418 as prerequisites.
 
 A base-worldline advance MUST NOT move an existing strand's fork coordinate. An explicitly requested rebase creates a new context, or a supported successor coordinate, with recorded lineage and revalidated observations. No automatic merge, rebase, promotion or settlement is permitted. Importing a workspace observation into committed history requires a separately authorized generated transition with source evidence, an expected target basis, and conflict and coverage validation. A Git commit is observed through the indexer, never manufactured by promoting an agent strand. Runtime settlement and application-level publication are distinct. Any future braid or strand settlement must use a supported Echo capability and an explicit Graft law, and until then it is unavailable.
 
-Strands isolate divergence, but only explicit, evidenced acts may create, retain, reclaim or join them.
+Strands isolate divergence without a count limit, and only explicit, evidenced acts may create, retain, retire or join them.
 
 ## 6. Structural observation law
 
@@ -192,7 +196,7 @@ Construction of a basis is separate from its publication, and coverage is specif
 
 Construction may span many ticks, and partial writes MUST NOT become a complete published basis. Completion MUST be established from the expected input manifest and verified processing outcomes, not from counts the client asserts. Concurrent or stale publication attempts MUST compare their expected construction identity and target head, or explicitly publish a separate historical basis without overwriting a newer head. Repeated publication of the same occurrence is idempotent. Cancellation and recovery MUST leave a distinguishable resumable or terminal construction state. Ordinary reads target published bases; explicit diagnostics may inspect incomplete constructions but MUST label them as such.
 
-Coverage is query-specific: a complete manifest within an excluded scope is not universal coverage. Publication MUST record coverage of files, language support, parse success, relation resolution, policy exclusions and other relevant observation domains. A negative claim requires adequate closure for its predicate, not merely a published basis; dynamic dispatch, reflection, generated code, external callers, unresolved imports and excluded files can prevent a definitive conclusion. `dead-symbols` MUST distinguish "no observed references within declared scope" from proven unreachability, and neither implies safe deletion without further evidence. Partial or exhausted results MUST NOT be presented as empty complete results.
+Coverage is query-specific: a complete manifest within an excluded scope is not universal coverage. Publication MUST record coverage of files, language support, parse success, relation resolution, policy exclusions and other relevant observation domains. A negative claim requires adequate closure for its predicate, not merely a published basis; dynamic dispatch, reflection, generated code, external callers, unresolved imports and excluded files can prevent a definitive conclusion. In Graft a dead symbol is one that was removed and never re-added, not one without references. A `dead-symbols` reading can claim only that removal was observed between indexed boundaries, bounded by `lastObservedPresentAt` and `firstObservedAbsentAt`; it says nothing about when between them the removal happened, and implies no safe deletion. A reference-count or reachability reading is a separate claim: it MUST NOT be made without adequate closure for its predicate, and "no observed references within declared scope" MUST be distinguished from proven unreachability. Partial or exhausted results MUST NOT be presented as empty complete results.
 
 A published basis is complete only for what its coverage records, and every negative answer says how far that coverage reaches.
 
@@ -202,7 +206,7 @@ This section fixes the boundary between Graft's TypeScript and the native host, 
 
 ### 8.1 Authorship
 
-Graft uses Wesley-generated codecs, package identities and operation laws, and checks regeneration against pinned inputs and checked-in output. `native_rule_bootstrap` MAY be enabled only after explicit upstream approval of its precise use for installing the generated package, presently proposed through `TrustedRuntimeHost::register_contract_package`. That capability is restricted to generated, verified artifacts, and the restriction is enforced by build and architecture checks and by review; matching constructor names alone does not prove there is no bypass. No handwritten native rule, handler, observer, arbitrary graph walker or direct state mutation may stand in for governed application semantics, although ordinary transport, lifecycle and validation plumbing is permitted. The exception is removed when the supported installation path no longer needs it. Ambyte adoption requires conformance on admissibility, effects, terminal outcomes, receipts, replay and recovery; incompatible identities are versioned, and old decoding and replay support is retained where required.
+Graft uses Wesley-generated codecs, package identities and operation laws, and checks regeneration against pinned inputs and checked-in output. `native_rule_bootstrap` is decided yes, with this section's scope (flyingrobots/graft#306, closed), and MAY be enabled only for installing the generated package, presently proposed through `TrustedRuntimeHost::register_contract_package`. That capability is restricted to generated, verified artifacts, and the restriction is enforced by build and architecture checks and by review; matching constructor names alone does not prove there is no bypass. No handwritten native rule, handler, observer, arbitrary graph walker or direct state mutation may stand in for governed application semantics, although ordinary transport, lifecycle and validation plumbing is permitted. The exception is removed when the supported installation path no longer needs it. Ambyte adoption requires conformance on admissibility, effects, terminal outcomes, receipts, replay and recovery; incompatible identities are versioned, and old decoding and replay support is retained where required.
 
 ### 8.2 Transport and occurrences
 
@@ -288,7 +292,7 @@ A gate is satisfied only by verified acceptance evidence bound to the relevant s
 
 ```mermaid
 flowchart TD
-    A[P0-A: authorship approval] --> H[B1: host and ownership]
+    A[P0-A: generated-package registration] --> H[B1: host and ownership]
     Q[P0-B: governed graph read] --> H
     W[P0-C: bulk and fork feasibility] --> H
     H --> L[B2: lifecycle and distribution]
@@ -316,9 +320,9 @@ B5b covers every remaining dependent surface: references, review and import diag
 
 | Gate | Evidence required |
 | --- | --- |
-| P0-A | Written upstream approval of the exact generated installation mechanism and feature scope; reproducible registration on the chosen pin |
+| P0-A | Decided yes with the section 8.1 scope (flyingrobots/graft#306); reproducible registration on the chosen pin remains to be shown |
 | P0-B | A real generated mutation plus a governed reference count and dead-symbol query at a pinned basis; typed resource exhaustion, coverage and recovery equivalence |
-| P0-C | Realistic and adversarial bulk writes, crash recovery, fork capacity and cost, and resource measurements; an explicit supported deployment envelope and numeric performance ceilings approved before dependent production design |
+| P0-C | Realistic and adversarial bulk writes, crash recovery, fork cost, typed resource exhaustion and resource measurements; an explicit supported deployment envelope and numeric performance ceilings approved before dependent production design |
 | B1 | Protocol conformance, exclusive ownership, occurrence recovery, authorization and fail-closed compatibility |
 | B2 | A measured lifecycle choice, a working release prototype, and qualification of supported platform installations |
 | B3, B3a | Generated construction and publication laws, immutable coverage, resumable indexing and deterministic batching |
@@ -346,7 +350,7 @@ Each gate's evidence is drawn from the witnesses in Table 11.2, which together d
 | Replay | Equivalent structural semantics and terminal outcomes after supported recovery; no duplicate effects |
 | Ownership | Concurrent startup, aliases, linked worktrees, daemon death and restart, lock contention, upgrade and unsupported shared storage fail safely |
 | Context isolation | Reads require no unnecessary fork; shared authorization, independent divergence, pinned fork coordinates and base isolation hold |
-| Retention and capacity | Disconnect, reconnect, restart, reclamation, exhaustion and unresolved settlement cannot erase retained evidence or mutate parents |
+| Retention and resource exhaustion | Disconnect, reconnect, restart, reclamation, exhaustion and unresolved settlement cannot erase retained evidence or mutate parents |
 | Confidentiality | Excluded material does not leak through the index, WAL, diagnostics, caches, migration or export; scope limitations stay truthful |
 | Corruption | A corrupt WAL, manifest or package fails closed; empty replacement history is never initialized silently |
 | Migration | Every legacy writer is accounted for; original versus reconstructed provenance and import mapping are verified; non-reconstructable data is preserved |
@@ -378,10 +382,11 @@ Several capabilities this ADR depends on are not established by it. Table 12.1 l
 
 | Open dependency | Resolved by |
 | --- | --- |
-| Legality and precise scope of `native_rule_bootstrap` under Echo ADR 0014 | P0-A |
+| Reproducible registration of the generated package under the decided `native_rule_bootstrap` scope (decided in flyingrobots/graft#306; Echo ADR 0014 remains binding) | P0-A |
 | Governed graph reads and their actual resource model, including echo#1097 | P0-B |
-| Bulk-write and fork economics and supported capacity at the chosen pin | P0-C |
-| INV-S3 versus retained-fork recovery, reclamation, lifetime limits and settlement | P0-C for capacity; B6 for retention; D13 for any future settlement |
+| Bulk-write and fork economics and resource use at the chosen pin | P0-C |
+| INV-S3 versus retained-fork recovery, retirement and settlement | B6 for retention; D13 for any future settlement |
+| Unbounded strands: typed resource-exhaustion refusal and recovery cost that does not grow with strands times history (flyingrobots/echo#1404, #1406, #1407, #1409; prerequisites #1412, #1418) | P0-C and B6 |
 | A complete sidecar writer inventory and original-profile reproducibility | B7 |
 | Actual platform distribution and performance thresholds | B2 and P0-C |
 
@@ -419,7 +424,7 @@ Table 13.3 lists the prohibitions.
 | --- | --- |
 | N1 | Wait for Ambyte solely to preserve an obsolete sequence, or use Wesley as a permanent second authoring model |
 | N2 | Introduce Graft vocabulary into Echo, handwrite bypass laws, or conflate generated scaffolding with proven semantics |
-| N3 | Equate a client connection with causal identity, reset history to evade capacity, or silently merge, rebase or promote a strand |
+| N3 | Equate a client connection with causal identity, reset history to evade resource exhaustion, or silently merge, rebase or promote a strand |
 | N4 | Confuse missing evidence with absence, published scope with universal completeness, receipt existence with correctness, or WAL acknowledgement with committed effect |
 | N5 | Infer logical identity solely from hashes, reconstruct historical observations without provenance, or discard unique evidence |
 | N6 | Automatically switch authoritative substrates, retry ambiguous writes under a new identity, execute unverified binaries, or use issue closure or elapsed time as acceptance |

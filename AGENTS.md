@@ -96,7 +96,7 @@ hung.
 Do not audit the repository by recursively walking the filesystem. Follow the authoritative manifests:
 
 Design packets come first. Before implementation, repair, or RED/GREEN work on
-a backlog item, pull the work into `docs/design/` and make the hill, acceptance
+an issue, pull the work into `docs/design/` and make the hill, acceptance
 criteria, playback questions, and non-goals explicit. Implementation starts
 from that packet, not from an unrecorded chat plan.
 
@@ -108,14 +108,14 @@ from that packet, not from an unrecorded chat plan.
 ### 2. The Bedrock
 - **`ARCHITECTURE.md`**: Authoritative structural reference (Ports, Adapters, WARP).
 - **`docs/VISION.md`**: Core tenets and the provenance-aware mission.
-- **`METHOD.md`**: Repo work doctrine (Backlog lanes, Cycle loop).
+- **`METHOD.md`**: Repo work doctrine (Taskalisk issue model, Cycle loop).
 - **`CODE_STANDARDS.md`**: Code Lawyer audit standards, Red-Green repair loop, and merge-gate doctrine.
 - **`TESTING_STANDARDS.md`**: Versioned testing obligations, checklist, and evidence boundaries; `docs/testing/adoption.md` records scope and enforcement.
 
 ### 3. The Direction
 - **`docs/BEARING.md`**: Current execution gravity and active tensions.
 - **`ROADMAP.md`**: Adopted plan beyond BEARING's locked slices (Tracks A, B, C), with the binding review rulings.
-- **`docs/method/backlog/`**: The active source of truth for pending work.
+- **GitHub issues (Taskalisk)**: The source of truth for pending work; `taskalisk plan` computes the frontier. `docs/method/backlog/` is a frozen archive.
 - **`docs/design/`**: Active and landed cycle design documents.
 
 ### 4. The Proof
@@ -129,7 +129,7 @@ When starting a new session or recovering from context loss:
 1. **Read `docs/BEARING.md`** to find the current execution gravity.
 2. **Read `METHOD.md`** to understand the work doctrine.
 3. **Read `CODE_STANDARDS.md`** before review, release, or PR repair work.
-4. **Check `docs/method/backlog/asap/`** for imminent work.
+4. **Run `taskalisk plan`** to see the open frontier.
 5. **Check `git log -n 5` and `git status`** to verify the current branch state.
 
 ## End of Turn Checklist
@@ -137,8 +137,8 @@ When starting a new session or recovering from context loss:
 After altering files:
 
 1. **Verify Truth**: Ensure documentation is updated if behavior or structure changed.
-2. **Log Debt**: File bad-code items to `docs/method/backlog/bad-code/` (one file per concern).
-3. **Log Ideas**: File cool ideas to `docs/method/backlog/cool-ideas/` (one file per idea).
+2. **Log Debt**: File each debt concern as a Taskalisk issue with `taskalisk create` from the canonical `task` template (`bug` when a symptom's cause is unknown).
+3. **Log Ideas**: File each idea as a Taskalisk issue with `taskalisk create` from the `feature` template.
 4. **Commit**: Use focused, conventional commit messages. Propose a draft before executing.
 5. **Validate**: Run checks appropriate to the changed surface. For
    docs/process-only edits, `git diff --check` and `pnpm lint` are enough unless
@@ -154,9 +154,8 @@ At the end of every turn where you interacted with the user, present:
    cycle progress (PULL → RED → GREEN → Playback → Drift → Retro).
 2. **Summary**: What you did this turn — cycles completed, files changed,
    tests passing.
-3. **Backlog items filed**: List any `bad-code/` or `cool-ideas/` cards
-   you committed this turn. Don't just call them out verbally — they
-   must be files in the backlog, committed and pushed.
+3. **Issues filed**: List the debt and idea issues you created this turn
+   with their numbers. Each must exist as a Taskalisk issue, not only in prose.
 4. **Questions for the user**: Surface any open questions, ambiguities,
    design decisions, or things you noticed that need the user's input.
    Important questions get buried in long turns — this section prevents
