@@ -87,3 +87,40 @@ describe("operations: observation cache content identity", () => {
     expect(changed).not.toMatchObject({ cacheHit: true });
   });
 });
+
+describe("operations: observation cache delivery", () => {
+  const actual = { lines: 1, bytes: 10 };
+  const record = (cache: ObservationCache, content: string, delivered?: boolean): void => {
+    cache.record("a.ts", hashContent(content), [], [], actual, delivered);
+  };
+
+  it("keeps delivery when the same bytes are recorded again without delivery", () => {
+    const cache = new ObservationCache();
+    record(cache, "x", true);
+    record(cache, "x", false);
+    expect(cache.get("a.ts")?.delivered).toBe(true);
+  });
+
+  it("does not mark parse-only observations as delivered", () => {
+    const cache = new ObservationCache();
+    record(cache, "x");
+    expect(cache.get("a.ts")?.delivered).toBe(false);
+  });
+
+  it("drops delivery when different bytes are recorded without delivery", () => {
+    const cache = new ObservationCache();
+    record(cache, "x", true);
+    record(cache, "y", false);
+    expect(cache.get("a.ts")?.delivered).toBe(false);
+  });
+
+  it("restores delivery through snapshots and treats legacy snapshots as undelivered", () => {
+    const cache = new ObservationCache();
+    record(cache, "x", true);
+    const snap = cache.snapshotEntry("a.ts")!;
+    const { delivered: _omitted, ...legacy } = snap;
+    const restored = ObservationCache.fromSnapshots({ a: snap, b: legacy });
+    expect(restored.get("a")?.delivered).toBe(true);
+    expect(restored.get("b")?.delivered).toBe(false);
+  });
+});

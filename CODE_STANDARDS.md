@@ -261,7 +261,7 @@ risk. Even then, use normal merge mechanics; never rebase, amend, or force.
 - Keep generated or build artifacts out of commits unless they are the
   documented deliverable.
 - Update docs when behavior, workflow, release truth, or invariants change.
-- File unresolved bad-code findings in `docs/method/backlog/bad-code/`.
-- File non-blocking ideas in `docs/method/backlog/cool-ideas/`.
+- File unresolved bad-code findings as Taskalisk issues with `taskalisk create` (`task`, or `bug` when a symptom's cause is unknown).
+- File non-blocking ideas as Taskalisk `feature` issues with `taskalisk create`.
 - Treat `pnpm lint`, `pnpm typecheck`, and the relevant tests as the
   minimum proof surface for code changes.

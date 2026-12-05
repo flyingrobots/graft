@@ -555,26 +555,33 @@ function delay(milliseconds: number): Promise<void> {
 }
 
 async function readRootOwnerClaim(claimPath: string): Promise<DaemonRootOwnerClaimRecord | null> {
-  const claimStat = await fs.lstat(claimPath).catch((error: unknown) => {
-    if (errorCode(error) === "ENOENT") return null;
-    throw error;
-  });
+  const claimStat = await lstatIfPresent(claimPath);
   if (claimStat === null) return null;
   if (!claimStat.isDirectory() || claimStat.isSymbolicLink()) {
     throw new Error(`Refusing unsafe daemon root owner claim path: ${claimPath}`);
   }
 
+  // A contender can release or quarantine (rename) the claim directory between
+  // any two path-based calls below. A record that is missing because the claim
+  // path vanished means the claim is absent; a record missing from a directory
+  // that persists is an incomplete claim and still fails closed.
   const recordPath = path.join(claimPath, ROOT_OWNER_CLAIM_RECORD_FILE);
-  const recordStat = await fs.lstat(recordPath).catch((error: unknown) => {
-    if (errorCode(error) === "ENOENT") {
-      throw new Error(`Refusing incomplete daemon root owner claim: ${claimPath}`);
+  let source: string | null = null;
+  const recordStat = await lstatIfPresent(recordPath);
+  if (recordStat !== null) {
+    if (!recordStat.isFile() || recordStat.isSymbolicLink()) {
+      throw new Error(`Refusing unsafe daemon root owner claim record: ${recordPath}`);
     }
-    throw error;
-  });
-  if (!recordStat.isFile() || recordStat.isSymbolicLink()) {
-    throw new Error(`Refusing unsafe daemon root owner claim record: ${recordPath}`);
+    source = await fs.readFile(recordPath, "utf-8").catch((error: unknown) => {
+      if (errorCode(error) === "ENOENT") return null;
+      throw error;
+    });
   }
-  const parsed = JSON.parse(await fs.readFile(recordPath, "utf-8")) as unknown;
+  if (source === null) {
+    if (await lstatIfPresent(claimPath) === null) return null;
+    throw new Error(`Refusing incomplete daemon root owner claim: ${claimPath}`);
+  }
+  const parsed = JSON.parse(source) as unknown;
   if (!isDaemonRootOwnerClaimRecord(parsed)) {
     throw new Error(`Refusing malformed daemon root owner claim: ${recordPath}`);
   }

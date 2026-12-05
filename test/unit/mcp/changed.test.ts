@@ -75,9 +75,11 @@ describe("mcp: changed-since-last-read", () => {
     await server.callTool("safe_read", { path: testFile });
     fs.writeFileSync(testFile, 'export function changed(): void {}\n');
     await server.callTool("safe_read", { path: testFile });
-    // Third read — same as second, should be cache_hit now
+    // A diff is not a content delivery, so the next read sends the bytes.
     const r3 = parse(await server.callTool("safe_read", { path: testFile }));
-    expect(r3["projection"]).toBe("cache_hit");
+    expect(r3["projection"]).toBe("content");
+    const r4 = parse(await server.callTool("safe_read", { path: testFile }));
+    expect(r4["projection"]).toBe("cache_hit");
   });
 
   it("changed_since tool returns diff without full read", async () => {
@@ -170,9 +172,11 @@ describe("mcp: changed-since-last-read", () => {
     // Consume — updates observation
     const cs = parse(await server.callTool("changed_since", { path: testFile, consume: true }));
     expect(cs["consumed"]).toBe(true);
-    // safe_read should now see cache_hit (observation was consumed)
+    // Consume reported only a diff, so safe_read still delivers the bytes.
     const result = parse(await server.callTool("safe_read", { path: testFile }));
-    expect(result["projection"]).toBe("cache_hit");
+    expect(result["projection"]).toBe("content");
+    const again = parse(await server.callTool("safe_read", { path: testFile }));
+    expect(again["projection"]).toBe("cache_hit");
   });
 
   it("receipt includes diff projection on changed reads", async () => {
@@ -182,5 +186,24 @@ describe("mcp: changed-since-last-read", () => {
     const receipt = result["_receipt"] as { projection: string; reason: string };
     expect(receipt.projection).toBe("diff");
     expect(receipt.reason).toBe("CHANGED_SINCE_LAST_READ");
+  });
+});
+
+describe("mcp: delivery survives the handler path (#274)", () => {
+  it("delivers content for safe_read after only file_outline, then suppresses the repeat", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "graft-deliv-"));
+    const file = path.join(dir, "example.ts");
+    fs.writeFileSync(file, 'export function hello(): string {\n  return "hi";\n}\n');
+    const isolated = createIsolatedServer({ projectRoot: dir });
+    try {
+      await isolated.server.callTool("file_outline", { path: file });
+      const first = parse(await isolated.server.callTool("safe_read", { path: file }));
+      expect(first["projection"]).toBe("content");
+      const second = parse(await isolated.server.callTool("safe_read", { path: file }));
+      expect(second["projection"]).toBe("cache_hit");
+    } finally {
+      isolated.cleanup();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
