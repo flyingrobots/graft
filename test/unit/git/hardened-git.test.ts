@@ -256,6 +256,10 @@ describe("hardened Git invocation policy", () => {
     ["store core.editor", (script: string) => { storeConfig("core.editor", script); return {}; }],
   ])("does not launch an editor from %s", (_label, plant) => {
     const commit = writeCommit();
+    // The store's own identity, so the hardened run reaches the editor step
+    // rather than failing on an unknown committer.
+    storeConfig("user.name", "Graft");
+    storeConfig("user.email", "graft@example.invalid");
     const { script, marker } = markerScript("editor");
     const env = { ...ambient, TERM: "xterm", ...plant(script) };
 
