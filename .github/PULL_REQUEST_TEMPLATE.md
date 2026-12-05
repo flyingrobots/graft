@@ -27,8 +27,8 @@ Link a concise design/retro receipt; use N/A with a reason for inapplicable item
 ## Method compliance check
 
 - [ ] Required design packet exists in `docs/design/` (if implementation changed behavior or structure)
-- [ ] Public-facing / backlog changes are reflected in METHOD artifacts
-- [ ] Backlog card path(s):
+- [ ] Public-facing changes are reflected in the docs and the design packet
+- [ ] Taskalisk issue(s) this closes (`Closes flyingrobots/graft#N`):
 - [ ] Validation commands, results, and justified omissions are recorded in the linked receipt.
   - Policy/docs only: `git diff --check` and `pnpm lint`; manual semantic review, no document-format tests.
   - Code: `pnpm lint`, `pnpm typecheck`, and relevant tests (`pnpm test` for the isolated suite).
