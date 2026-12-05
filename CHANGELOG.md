@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   deprecated aliases exist, so code matching on `err.name` keeps working; it
   will change when the aliases are removed. Format identifiers (`.edict`, `language: "edict"`, registry `kind: "edict"`) are
   unchanged. (#280)
+- **Scope normalization**: `normalizeScopeDescriptor` returns one canonical
+  scope form or a stable rejection. The root's 4096-byte limit applies to its
+  canonical form, and C1 controls, bidi override/isolate characters and U+FEFF
+  are rejected.
 - **Converter sandbox interface (internal, G11.1)**: a `ConverterSandbox` port
   runs a document converter on untrusted bytes with no network, no
   subprocesses, no exec of other programs, no system service lookups, writes confined to a private scratch directory, a fixed
