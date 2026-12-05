@@ -50,6 +50,7 @@ const {
   linkObserver,
   readdirObserver,
   readFileObserver,
+  readFileBeforeObserver,
   rmObserver,
   unlinkObserver,
   rmdirObserver,
@@ -60,6 +61,7 @@ const {
   linkObserver: vi.fn(),
   readdirObserver: vi.fn(),
   readFileObserver: vi.fn(),
+  readFileBeforeObserver: vi.fn(),
   rmObserver: vi.fn(),
   unlinkObserver: vi.fn(),
   rmdirObserver: vi.fn(),
@@ -102,6 +104,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       return actual.readdir(directoryPath, options);
     },
     async readFile(filePath: fs.PathLike, encoding: BufferEncoding): Promise<string> {
+      await readFileBeforeObserver(filePath, encoding);
       const source = await actual.readFile(filePath, encoding);
       await readFileObserver(filePath, encoding, source);
       return source;
@@ -156,6 +159,7 @@ afterEach(async () => {
   linkObserver.mockReset();
   readdirObserver.mockReset();
   readFileObserver.mockReset();
+  readFileBeforeObserver.mockReset();
   rmObserver.mockReset();
   unlinkObserver.mockReset();
   rmdirObserver.mockReset();
@@ -2935,6 +2939,74 @@ describe("mcp: daemon session reaper", () => {
     ]));
     expect(didPublishThird).toBe(false);
     expect(JSON.parse(fs.readFileSync(ownerPath, "utf-8"))).toEqual(newerOwner);
+  });
+
+  describe("root owner claim vanishing mid-read", () => {
+    const deadClaim = {
+      schemaVersion: 1 as const,
+      claimId: "00000000-0000-4000-8000-000000000001",
+      pid: 2_147_483_647,
+      processStartIdentity: "dead-process:100",
+    };
+    const owner = {
+      schemaVersion: 2 as const,
+      instanceId: "00000000-0000-4000-8000-000000000002",
+      pid: process.pid,
+      processStartIdentity: "live-process:200",
+      socketPath: "/tmp/gs-unused.sock",
+    };
+
+    function setup(withRecord: boolean): { ownerPath: string; claimPath: string; recordPath: string } {
+      const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "gs-owner-claim-vanish-"));
+      cleanups.push(() => {
+        fs.rmSync(rootDir, { recursive: true, force: true });
+      });
+      const ownerPath = path.join(rootDir, "daemon-owner.json");
+      const claimPath = `${ownerPath}.claim`;
+      const recordPath = path.join(claimPath, "claim.json");
+      fs.mkdirSync(claimPath);
+      if (withRecord) fs.writeFileSync(recordPath, `${JSON.stringify(deadClaim)}\n`);
+      else fs.writeFileSync(path.join(claimPath, "unrelated"), "x");
+      return { ownerPath, claimPath, recordPath };
+    }
+
+    function vanishOnce(claimPath: string): () => void {
+      let fired = false;
+      return () => {
+        if (fired) return;
+        fired = true;
+        fs.renameSync(claimPath, `${claimPath}.released-${deadClaim.claimId}-injected`);
+      };
+    }
+
+    it("retries when the claim is released between the record lstat and the read", async () => {
+      const { ownerPath, claimPath, recordPath } = setup(true);
+      const vanish = vanishOnce(claimPath);
+      readFileBeforeObserver.mockImplementation((filePath: fs.PathLike) => {
+        if (String(filePath) === recordPath) vanish();
+      });
+
+      await expect(publishDaemonRootOwner(ownerPath, owner)).resolves.toBe(true);
+      expect(JSON.parse(fs.readFileSync(ownerPath, "utf-8"))).toEqual(owner);
+    });
+
+    it("retries when the claim is released between the directory lstat and the record lstat", async () => {
+      const { ownerPath, claimPath, recordPath } = setup(true);
+      const vanish = vanishOnce(claimPath);
+      lstatObserver.mockImplementation((target: fs.PathLike) => {
+        if (String(target) === recordPath) vanish();
+      });
+
+      await expect(publishDaemonRootOwner(ownerPath, owner)).resolves.toBe(true);
+      expect(JSON.parse(fs.readFileSync(ownerPath, "utf-8"))).toEqual(owner);
+    });
+
+    it("still refuses a claim directory that persists without a record", async () => {
+      const { ownerPath } = setup(false);
+
+      await expect(publishDaemonRootOwner(ownerPath, owner)).rejects.toThrow();
+      expect(fs.existsSync(ownerPath)).toBe(false);
+    });
   });
 
   it("retains a deterministic tombstone when recovering a dead owner claim", async () => {
