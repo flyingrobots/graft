@@ -8,16 +8,16 @@ visibility: public
 status: draft
 authors: [James Ross, Claude Opus 5.5]
 created: 2026-12-04T00:00:00-08:00
-updated: 2026-12-05T00:00:00-08:00
+updated: 2026-12-05T12:00:00-08:00
 related: [../../ROADMAP.md, ../BEARING.md, ../design/CORE_first-retained-workspace-observation.md, ../../schemas/graft-structural-history.graphql, flyingrobots/graft#228, flyingrobots/echo#1097]
 ---
 
 # RFC 0001: Structural history on Echo
 
-This RFC moves Graft's structural history from git-warp to Echo now, by copying the corridor that Jim (the editor in the `jedit` repository) has shipped: a pinned native Rust host that registers a Wesley-generated Echo package and talks to TypeScript over JSON Lines. Review A accepted the direction with normative amendments, and this revision incorporates them. The governing distinction is the reviewer's: **Jim proved the corridor; Jim did not prove Graft's workload.** Implementation therefore starts with feasibility proofs for graph reads and bulk writes, and no production cutover is authorized until the gates in this document pass. Revision 1 was written on 2026-12-04 against Graft `origin/main` at `31681a19`, Jim at `b701341`, and Echo at the commit Jim pins, `1aac89b8`; revision 2 was written on 2026-12-05 after review A.
+This RFC moves Graft's structural history from git-warp to Echo now, by copying the corridor that Jim (the editor in the `jedit` repository) has shipped: a pinned native Rust host that registers a Wesley-generated Echo package and talks to TypeScript over JSON Lines. Graft is an application built on top of Echo, in the same way Jim is. Review A accepted the direction with normative amendments; revision 2 incorporated them, and revision 3 applies the maintainer's confirmations and rewrites writer ownership and the `native_rule_bootstrap` question from evidence in Echo's source. The governing distinction is the reviewer's: **Jim proved the corridor; Jim did not prove Graft's workload.** Implementation therefore starts with feasibility proofs for graph reads and bulk writes, and no production cutover is authorized until the gates in this document pass. Revision 1 was written on 2026-12-04 against Graft `origin/main` at `31681a19`, Jim at `b701341`, and Echo at the commit Jim pins, `1aac89b8`; revisions 2 and 3 were written on 2026-12-05, after review A and after the maintainer's confirmations.
 
 > [!IMPORTANT]
-> Five items in this revision are marked **CRITICAL** because they can lose recorded history, change which data is authoritative, or run an unreviewed binary: D4, D7, D10, the `native_rule_bootstrap` exception (M03) and the host binary override (DONT13). They stay open questions until the maintainer confirms them, even though review A ruled on them.
+> Five items are marked **CRITICAL** because they can lose recorded history, change which data is authoritative, or run an unreviewed binary. The maintainer confirmed three on 2026-12-05: D4, D10 and the host binary rule (DONT13). Two remain open: D7 (writer ownership) and M03 (the `native_rule_bootstrap` feature). Revision 3 rewrites both from new evidence: Echo's WAL already enforces a single writer, and Echo exposes package installation only behind `native_rule_bootstrap`.
 
 ## Contents
 
@@ -80,13 +80,16 @@ Review A (2026-12-05) accepted option C with normative amendments and authorized
 | --- | --- |
 | Direction (option C) | Accepted by review A |
 | D1, D2, D3, D5, D6, D8, D9, D11 | Accepted by review A with the amendments recorded in [Decisions](#decisions) |
-| D4, D7, D10 | Accepted by review A; **CRITICAL**, awaiting maintainer confirmation |
-| M03 exception, DONT13 override rule | **CRITICAL**, awaiting maintainer confirmation |
+| D4, D10 | **CRITICAL**; accepted by review A and confirmed by the maintainer (2026-12-05) |
+| DONT13 host binary rule | **CRITICAL**; confirmed by the maintainer (2026-12-05) |
+| D7 writer ownership | **CRITICAL**; awaiting maintainer confirmation of the revision 3 wording, which uses Echo's own writer lease |
+| M03 `native_rule_bootstrap` | **CRITICAL**; awaiting maintainer confirmation of the revision 3 wording, which scopes the feature to installing the generated package |
+| Language name | Ambyte, confirmed by the maintainer (rename in progress) |
 | P0 feasibility, packaging and lifecycle experiments | Authorized to start |
 | Production cutover (B8) and git-warp removal (B9) | Not authorized |
 | Next document | An ADR recording the accepted decisions, then the implementation design packet in `docs/design/` |
 
-_Table 2. Resolution state. The document stays in `draft` status until the maintainer confirms the CRITICAL items and the ADR is written._
+_Table 2. Resolution state. The document stays in `draft` status until the maintainer confirms D7 and M03 and approves this draft; the ADR follows that approval._
 
 Review A states that no further conceptual design round is needed; the remaining unknowns are evidence questions that the P0 gates answer.
 
@@ -275,6 +278,8 @@ timeline
     2026-12-04 : RFC 0001 revision 1
     2026-12-05 : Review A accepts option C with amendments
                : RFC 0001 revision 2
+               : Maintainer confirms D4, D10, DONT13 and the Ambyte name
+               : RFC 0001 revision 3
 ```
 
 _Figure 7. The events behind this RFC. Both Echo prerequisites that ROADMAP item B3 names merged within two days of adoption; the remaining wait is on the application language's invocation corridor._
@@ -364,7 +369,16 @@ Review A ranked graph-read capability as the primary feasibility risk, ahead of 
 
 ### P0-A: authorship legality and feature set
 
-Confirm with Echo which `warp-core` feature set a contract-host package needs at the pinned commit. ADR 0014 limits `native_rule_bootstrap` to generated bootstrap code, internal fixtures and transitional engine tests. If Graft's host needs it, the exception must be explicit, narrowly scoped and carry a removal condition (M03); it must never become a general authoring path (DONT03). **CRITICAL**: this grants Graft's host a capability that Echo's policy reserves, and needs maintainer confirmation.
+This gate is now half answered by Echo's source. At `1aac89b8`, the only way to install any contract package, generated or not, is `TrustedRuntimeHost::register_contract_package`, which is compiled only with both `native_rule_bootstrap` and `trusted_runtime` enabled (`crates/warp-core/src/trusted_runtime_host.rs:1945`). Package preparation, which verifies the generated registry artifact before installing its handlers and observers, sits behind the same feature (`crates/warp-core/src/contract_registry.rs:366-374`). Jim's host calls `register_contract_package(installed_package())` (`native/jedit-echo-host/src/host.rs:56`). So Graft's host cannot install its package without the feature.
+
+The feature is a policy boundary, not an access-control seal (ADR 0014). Enabling it also makes raw rule construction available, which ADR 0014 forbids product crates from using as an authoring path. The exception Graft needs is therefore narrow:
+
+1. **Allowed:** calling `register_contract_package` with the package generated by `echo-wesley-gen --contract-host` from Graft's schema, after Echo's artifact verification accepts it.
+2. **Forbidden:** any hand-written Rust in the host that constructs a rewrite rule, mutation handler, inverse handler or query observer, or registers anything other than the generated package (DONT03).
+3. **Enforced:** a repository check, like Jim's production cutover guard, fails the build if the host's non-generated Rust names those constructors or registration calls.
+4. **Removal condition:** the exception ends when Echo offers package installation outside `native_rule_bootstrap`, or when Ambyte's invocation corridor replaces the Wesley package (D1).
+
+What remains for P0-A is to confirm with Echo's owner that installing a Wesley-generated package counts as "generated bootstrap code" under ADR 0014, as it does for Jim. **CRITICAL**: this uses a capability Echo's policy reserves, and needs maintainer confirmation of the scope above (M03).
 
 ### P0-B: graph reads through the intended corridor
 
@@ -521,21 +535,18 @@ Keeping the stages separate is what lets a crashed index resume without losing o
 
 ## Writer ownership
 
-One writer per repository storage namespace was a topology in revision 1; review A required it to be an enforced invariant. Several processes can try to open the same namespace at once: two agents each running an MCP server, an interactive CLI command and a background indexer. Two writers on one WAL can corrupt or lose recorded history, so this section is **CRITICAL**.
+One writer per repository's history was a topology in revision 1; review A required it to be an enforced invariant. The reason is that Graft routinely runs several processes against one repository: each agent session starts its own `graft serve`, and the daemon, CLI commands and hooks run alongside them. If two of those processes appended to one WAL, each would hold its own in-memory graph, their entries would interleave in one log, and recovery would replay a history neither process actually had. A receipt one process returned could then fail to reproduce. That is silent corruption of recorded history, so this section is **CRITICAL**.
 
-The host must hold exclusive ownership, acquired with a primitive that actually prevents a competing WAL writer, before recovery or admission (M07). The design must handle these cases:
+Echo already enforces most of this. At `1aac89b8` its filesystem WAL takes an exclusive OS file lock, `writer-epoch.lock`, with a non-blocking `try_lock`, and refuses a second writer with `WriterEpochLeaseUnavailable` (`crates/warp-core/src/causal_wal.rs:9043-9058`). Every writer session also opens a writer epoch with a storage fencing token chained to the previous epoch, and a mismatched token is refused with `WriterEpochFencingMismatch` (`causal_wal.rs:1603-1606`). Graft uses that lease and does not build a second lock of its own (M07).
 
-- concurrent startup of two hosts;
-- repository aliases and symlinks resolving to one namespace;
-- several worktrees of one repository;
-- process death and stale ownership, including PID reuse;
-- an upgrade while an older host is running;
-- WAL recovery while another process attempts admission;
-- storage shared across machines.
+Echo's lease protects one WAL directory. It cannot know that two different directories hold the same repository's history. Graft owns the parts the lease cannot see:
 
-Storage arrangements where exclusivity cannot be established, such as a namespace on a network filesystem without reliable locks, are refused rather than attempted. A host may later be shared between clients through a broker (C02) if lifecycle measurements justify it, but sharing never weakens exclusivity. The `git-stunts/locks` work is a candidate to investigate, but its Git-ref claim guarantees do not by themselves exclude a filesystem WAL writer, and must not be assumed to.
+1. **One directory per repository.** Graft derives the WAL directory from a canonical repository identity, so aliases, symlinks and several worktrees of one repository resolve to one directory, whose lease then excludes the second host. Getting this wrong would let two hosts lock two directories and record two divergent histories for one repository.
+2. **A second host is a normal case.** When a host gets `WriterEpochLeaseUnavailable`, Graft reports the history busy or routes the request to the host that holds the lease (C02); it never deletes the lock or opens a fresh WAL elsewhere.
+3. **Unreliable storage is refused.** OS file locks are not reliable on every network filesystem, so a WAL directory on storage where Graft cannot trust the lock is refused rather than attempted.
+4. **Tests prove it.** The conformance suite starts two hosts on one repository, through a symlink, and from two worktrees, and asserts that exactly one becomes the writer.
 
-Writer ownership is enforced before any history is read or written, and an arrangement that cannot be made exclusive is refused.
+Echo provides the lock; Graft makes sure every route to one repository's history reaches that one lock.
 
 ## Data model
 
@@ -810,7 +821,7 @@ Release rules:
 - Platform packages are published and verified before the parent package is promoted to the stable distribution tag.
 - Installation is tested from the published packages on every supported platform, including upgrades from earlier releases, not only fresh installs (M18).
 - Graft distinguishes an unsupported platform from a missing, corrupt or incompatible installation, and reports which.
-- `GRAFT_ECHO_HOST_BIN`, mirroring Jim's `JEDIT_ECHO_HOST_BIN`, is an explicit developer override that still passes every compatibility check. Graft never runs a binary found opportunistically on `PATH` (DONT13). **CRITICAL**: the override runs a binary that the release process did not build, so its verification rules need maintainer confirmation.
+- `GRAFT_ECHO_HOST_BIN`, mirroring Jim's `JEDIT_ECHO_HOST_BIN`, is an explicit developer override that still passes every compatibility check. Graft never runs a binary found opportunistically on `PATH` (DONT13). **CRITICAL**, confirmed by the maintainer: Graft is an application built on top of Echo, and the host binary is Echo's runtime with Graft's generated package compiled in. A binary that merely claims to be that runtime could record or answer anything under Graft's name, so the override is accepted only if its release identity (Listing 2) matches.
 - `test/unit/release/echo-independence.test.ts`, which today asserts the published package has no Echo dependency, changes to assert that Echo is reached only through a verified host package and that the main package installs and runs without one.
 
 The host is Graft's first separately distributed artifact (D5). This separates deployment artifacts, not domain ownership, and does not license restructuring the rest of Graft into packages.
@@ -1070,7 +1081,7 @@ Review A set normative requirements in four strengths. This section restates the
 | M04 | Prove real structural graph reads against the actual pinned runtime | [P0-B](#p0-b-graph-reads-through-the-intended-corridor) |
 | M05 | A durable construction and publication protocol for structural bases | [Basis construction and publication](#basis-construction-and-publication) |
 | M06 | Distinguish incomplete coverage from complete-within-declared-scope coverage | Same |
-| M07 | Enforce exclusive WAL writer ownership (**CRITICAL**) | [Writer ownership](#writer-ownership) |
+| M07 | Enforce exclusive WAL writer ownership, using Echo's writer lease (**CRITICAL**) | [Writer ownership](#writer-ownership) |
 | M08 | Idempotent retries across process failure using durable occurrence identity | [Operation outcomes and retries](#operation-outcomes-and-retries) |
 | M09 | Distinguish admission, settlement, commitment, publication and indeterminate outcomes | Same |
 | M10 | Bind parser observations to source bytes, parser, resolver and extraction configuration versions | [Observation provenance](#observation-provenance) |
@@ -1154,11 +1165,11 @@ The proposal carries seven risks. Table 12 lists them with their mitigations.
 | Risk | Why it matters | Mitigation |
 | --- | --- | --- |
 | No governed graph-read corridor | Graph reads under the bounded-read contract are undecided upstream (echo#1097) | P0-B first; file the capability upstream if missing; never substitute an unrestricted host query |
-| `native_rule_bootstrap` | ADR 0014 reserves the feature; Jim enables it | P0-A; explicit, scoped exception with a removal condition, or none |
+| `native_rule_bootstrap` | Package installation requires it at the pin, and it also exposes raw rule construction that ADR 0014 forbids product crates to use | Scope it to installing the generated package; a build guard forbids hand-written rules; removal condition in P0-A |
 | Bulk-write throughput | Jim writes one range per tick; indexing writes thousands of facts | P0-C measurements; deterministic batches; performance contract |
 | Echo moves fast | Graft's earlier Echo citations went stale within months | Pin by revision with a lockfile; bump only with conformance green; coordinate with Jim (S06) |
 | Binary distribution | Five platform builds per release; signing; partial publishes | Release identity, verified publish order, installation tests |
-| Same-user trust | Host and TypeScript share filesystem authority; the process boundary is not a sandbox | State the boundary exactly; keep WAL paths out of app requests; writer ownership |
+| Same-user trust | Host and TypeScript share filesystem authority; the process boundary is not a sandbox | State the boundary exactly; keep WAL paths out of app requests; Echo's writer lease |
 | Transitional package outlives its purpose | A second authoring model would split Graft's operation law | Retirement conditions in D1; S11; DONT15 |
 
 _Table 12. Risks and mitigations. The first three are capability risks that the P0 gates answer before the production host is built._
@@ -1174,16 +1185,16 @@ Table 13 records each decision, review A's ruling and the amendment this revisio
 | D1 | Transitional Wesley contract-host package | Approved | Retirement conditions: the move to Ambyte is complete when equivalent operation semantics, admissibility, effects, receipts and recovery are demonstrated, not when a compiler feature ships. Operation identities stay stable or are versioned explicitly (S11, DONT15) |
 | D2 | Reorder BEARING slices 8 and 9 | Approved | Run in parallel; slice 8's retained workspace observation requirements are not weakened |
 | D3 | Prebuilt host binaries through npm | Approved | Release identity, verified publish order, explicit platform matrix, installation and upgrade tests |
-| D4 | Re-index instead of importing the commit index | Approved conditionally (**CRITICAL**) | Inventory writers, prove derivability per writer, record rebuilt facts as reconstructed, preserve what cannot be reproduced, keep a migration manifest |
+| D4 | Re-index instead of importing the commit index | Approved conditionally (**CRITICAL**; confirmed 2026-12-05) | Inventory writers, prove derivability per writer, record rebuilt facts as reconstructed, preserve what cannot be reproduced, keep a migration manifest |
 | D5 | The host as a separate package | Approved | Separates deployment artifacts, not domain ownership; no other restructuring |
 | D6 | Atomic basis publication | Added | [Basis construction and publication](#basis-construction-and-publication) |
-| D7 | One authoritative WAL writer per namespace | Added (**CRITICAL**) | [Writer ownership](#writer-ownership) |
+| D7 | One authoritative WAL writer per repository | Added (**CRITICAL**; revision 3 wording awaits confirmation) | Use Echo's writer lease; Graft owns one directory per repository, busy handling and storage refusal ([Writer ownership](#writer-ownership)) |
 | D8 | git-warp parity is differential evidence, not the specification | Added | Independent oracle (M14) |
 | D9 | Separate logical, content, occurrence and basis identity | Added | [Identity](#identity) |
-| D10 | Explicit substrate authority, cutover and rollback | Added (**CRITICAL**) | [Substrate authority](#substrate-authority) |
+| D10 | Explicit substrate authority, cutover and rollback | Added (**CRITICAL**; confirmed 2026-12-05) | [Substrate authority](#substrate-authority) |
 | D11 | Graph-read and bulk-write feasibility before the full implementation | Added | [Feasibility gates](#feasibility-gates) |
 
-_Table 13. Decisions and rulings. The CRITICAL rows, plus the M03 exception and the DONT13 override rule, need the maintainer's explicit confirmation before the ADR records them as accepted._
+_Table 13. Decisions and rulings. D4, D10 and the DONT13 rule are confirmed; D7 and the M03 scope in [P0-A](#p0-a-authorship-legality-and-feature-set) await confirmation of their revision 3 wording before the ADR records them._
 
 All eleven decisions are ruled; five confirmations remain before the ADR.
 
@@ -1210,7 +1221,7 @@ The following were not checked, and are stated so that no reader takes them as v
 - Whether `native_rule_bootstrap` is required for a contract-host package has not been confirmed with Echo.
 - The list of sidecar writers comes from ROADMAP and has not been re-inventoried.
 - No throughput, startup or recovery numbers exist for Graft-sized workloads.
-- The language name: review A rules "Ambyte" (M22). At `flyingrobots/amblicit` `origin/main` `f1928dc8` (2026-12-03) the language's README calls it Amblicit, formerly Edict, and Echo's decision records at `1aac89b8` refer to an "Ambyte" specification and profile. The relationship between the names is for the maintainer to confirm.
+- Whether Echo can load a contract package at run time, rather than compiling it into the host binary, was not checked; Jim's corridor compiles it in, which is why each application ships its own host binary.
 - The Mermaid diagrams were rendered with `mmdc` 12.2.0 locally; GitHub's renderer was not checked.
 - The option scores (Figures 8, 9 and 20) are judgement.
 
@@ -1230,7 +1241,7 @@ Table 14 defines the terms this RFC uses.
 | EINT | Echo's binary intent envelope (Figure 13) |
 | Wesley | The GraphQL-based contract language and generator that produces Echo packages |
 | Contract-host package | Wesley output (`echo-wesley-gen --contract-host`) with codecs, operation ids and generated rules for a host to register |
-| Ambyte | The intended application-operation authoring language (review A, M22). ROADMAP and BEARING call it Edict; its repository currently publishes as Amblicit. Historical identifiers such as `edict.*` wire names keep their old spelling |
+| Ambyte | The official name of the application-operation authoring language (confirmed by the maintainer, 2026-12-05; rename in progress). Earlier names were Edict, used by ROADMAP and BEARING, and Amblicit, used by its repository at the time of writing. Historical identifiers such as `edict.*` wire names keep their old spelling |
 | git-warp | The Git-backed causal graph library Graft uses today |
 | Sidecar | The bare Git repository where Graft stores its git-warp graph |
 | Basis | A structural world: the observed state of a repository at a source point under an observation profile |
@@ -1274,7 +1285,9 @@ Table 15 lists the measurements and readings behind the factual claims, so each 
 | Graph reads in bounded reads are undecided upstream | Echo `docs/architecture/one-admission-path-decisions.md`, C012 entries, at `1aac89b8`; flyingrobots/echo#1097 |
 | echo#921 and echo#889 merged | `gh pr view` on 2026-12-04: merged 2026-10-21 and 2026-10-20 |
 | ADR 0014 names Wesley as approved and restricts `native_rule_bootstrap` | Echo `docs/adr/0014-generated-rule-authorship-and-footprints.md` |
-| The language repository publishes as Amblicit | `flyingrobots/amblicit` `README.md` at `origin/main` `f1928dc8` |
+| The language repository published as Amblicit at the time of writing | `flyingrobots/amblicit` `README.md` at `origin/main` `f1928dc8` |
+| Package installation requires `native_rule_bootstrap` | Echo `crates/warp-core/src/trusted_runtime_host.rs:1945` and `contract_registry.rs:366-374` at `1aac89b8`; Jim `native/jedit-echo-host/src/host.rs:56` |
+| Echo's WAL takes an exclusive writer lock and fences writer epochs | Echo `crates/warp-core/src/causal_wal.rs:9043-9058` and `:1603-1606` at `1aac89b8` |
 
 _Table 15. Evidence for the factual claims in this RFC. Everything else is labelled as proposal, ruling, judgement or estimate._
 
