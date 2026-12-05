@@ -82,7 +82,7 @@ That command is intentionally conservative:
 
 - Every open Issue carries `issue-dag/2` frontmatter; `taskalisk doctor` reports any that does not.
 - Every task Issue fills the template's Outcome, Scope, Out of scope, Prerequisites, Safe intermediate state and Acceptance sections.
-- The lane labels (`lane:*`) predate Taskalisk; how they relate to the Taskalisk frontier is open in a separate issue.
+- Decision (graft#322): METHOD lanes and backlog cards are retired. Issues are the only tracker and `lane:*` labels are not required. `docs/method/backlog/` is a frozen archive.
 
 ## Suggested issue template usage
 
