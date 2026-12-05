@@ -17,7 +17,7 @@ reported: 2026-06-10
 Wesley 0.1.0 emits LE-binary TypeScript value codecs wire-compatible with Rust
 `echo_wasm_abi::codec`, and Graft's release gate installs the declared
 `wesley-cli` from crates.io. The fake Echo witness slice generates codecs for
-Graft's structural-history schema as part of its build. What jedit has that
+Graft's structural-history schema as part of its build. What jim-editor has that
 Graft still lacks after that slice:
 
 - observer plans (`*.observer-plan.generated.ts`) giving bounded reads
@@ -33,7 +33,7 @@ Graft still lacks after that slice:
 
 ## Idea
 
-Bring Graft's Wesley invocation to parity with jedit's generator matrix:
+Bring Graft's Wesley invocation to parity with jim-editor's generator matrix:
 typescript operations, le-binary codecs, zod schemas, and observer plans, all
 under the existing hermetic version/hash gate.
 
@@ -46,6 +46,6 @@ pipeline output.
 
 ## First step
 
-Diff jedit's `scripts/run-wesley-tool.mjs` / `gen:contract:*` scripts against
+Diff jim-editor's `scripts/run-wesley-tool.mjs` / `gen:contract:*` scripts against
 Graft's `scripts/check-structural-history-schema-artifacts.ts` and list the
 emitters Graft is not yet invoking.
