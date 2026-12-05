@@ -35,11 +35,15 @@ const DERIVED = [
 ];
 const KINDS = Object.keys(ID_KINDS) as IdKind[];
 
+// mulberry32: full-period 32-bit generator with well-mixed low and high bits.
 function prng(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s;
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return (t ^ (t >>> 14)) >>> 0;
   };
 }
 
@@ -166,6 +170,33 @@ describe("typed ID codec: decoding rejects malformed input", () => {
         expect(error).toBeInstanceOf(IdCodecError);
       }
     }
+  });
+});
+
+describe("typed ID codec: bounded fuzz of the decoder", () => {
+  // Seed 20260101, 20000 runs: every input must throw IdCodecError or round-trip exactly.
+  it("throws IdCodecError or round-trips byte-exactly for arbitrary strings", () => {
+    const next = prng(20260101);
+    const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+    const noise = `${alphabet}ABCXYZ0189=_-+/ \n\t\u0430\u00e9`;
+    const prefixes = [...KINDS.map((k) => ID_KINDS[k].prefix), "zz_", ""];
+    let accepted = 0;
+    for (let i = 0; i < 20000; i++) {
+      const prefix = prefixes[next() % prefixes.length] ?? "";
+      const bodyLength = next() % 4 === 0 ? next() % 40 : 26;
+      const pool = next() % 3 === 0 ? noise : alphabet;
+      let body = "";
+      for (let j = 0; j < bodyLength; j++) body += pool.charAt(next() % pool.length);
+      const input = `${prefix}${body}`;
+      try {
+        const decoded = decodeTypedId(input);
+        accepted++;
+        expect(encodeTypedId(decoded.kind, decoded.digest)).toBe(input);
+      } catch (error) {
+        expect(error).toBeInstanceOf(IdCodecError);
+      }
+    }
+    expect(accepted).toBeGreaterThan(0);
   });
 });
 
