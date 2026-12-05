@@ -47,12 +47,16 @@ function cliGraphRoot(cwd: string): string {
   return created;
 }
 
+const daemonServers: { close(): Promise<void> }[] = [];
+
 function createDaemonServer(graftDir: string, graphRoot: string) {
-  return createGraftServer({
+  const server = createGraftServer({
     mode: "daemon",
     graftDir,
     graphRoot,
   });
+  daemonServers.push(server);
+  return server;
 }
 
 async function runCliJson(cwd: string, args: readonly string[]): Promise<Record<string, unknown>> {
@@ -67,6 +71,9 @@ describe("contracts: output schemas", () => {
   const cleanups: string[] = [];
 
   afterEach(async () => {
+    while (daemonServers.length > 0) {
+      await daemonServers.pop()!.close();
+    }
     while (cleanups.length > 0) {
       await cleanupTestRepo(cleanups.pop()!);
     }

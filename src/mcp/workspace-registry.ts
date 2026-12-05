@@ -243,6 +243,17 @@ function assertInsideGraftDir(graftDir: string, targetPath: string): void {
   throw new Error(`Refusing to use storage path outside Graft home: ${targetPath}`);
 }
 
+/**
+ * Graft-home storage must belong to the user running Graft. Where the platform
+ * has no POSIX uid (Windows), ownership is left to the directory ACLs.
+ */
+function assertOwnedByCurrentUser(stat: { readonly uid: number }, storagePath: string): void {
+  const currentUid = process.getuid?.();
+  if (currentUid !== undefined && stat.uid !== currentUid) {
+    throw new Error(`Refusing to use Graft storage not owned by the current user: ${storagePath}`);
+  }
+}
+
 async function assertPrivateDirectory(dir: string): Promise<void> {
   const initial = await fsp.lstat(dir);
   if (initial.isSymbolicLink()) {
@@ -251,6 +262,7 @@ async function assertPrivateDirectory(dir: string): Promise<void> {
   if (!initial.isDirectory()) {
     throw new Error(`Refusing to use non-directory Graft storage path: ${dir}`);
   }
+  assertOwnedByCurrentUser(initial, dir);
   await fsp.chmod(dir, PRIVATE_DIR_MODE);
   const current = await fsp.lstat(dir);
   if (current.isSymbolicLink() || !current.isDirectory()) {
@@ -341,6 +353,10 @@ async function readRegistryJson<T>(
     const stat = await fsp.lstat(filePath);
     if (stat.isSymbolicLink() || !stat.isFile()) {
       await quarantineRegistryFile(graftDir, filePath, `Unsupported ${label}: unsafe file type`);
+    }
+    assertOwnedByCurrentUser(stat, filePath);
+    if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) {
+      throw new Error(`Refusing to use non-private Graft storage file: ${filePath}`);
     }
     const raw = await fsp.readFile(filePath, "utf8");
     let parsed: unknown;

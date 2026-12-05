@@ -167,7 +167,9 @@ export function createIsolatedServer(options: CreateIsolatedServerOptions = {}):
 
 export function createManagedDaemonServer(cleanups: TestCleanup[]): GraftServer {
   const isolated = createIsolatedServer({ mode: "daemon" });
-  cleanups.push(() => {
+  cleanups.push(async () => {
+    // Stop background indexing before its directories are removed (#356).
+    await isolated.server.close();
     isolated.cleanup();
   });
   return isolated.server;
