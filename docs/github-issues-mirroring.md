@@ -73,34 +73,33 @@ That command is intentionally conservative:
 
 ## Issue intake flow
 
-1. A contributor opens or updates an Issue using an issue template.
-2. The maintainer creates/updates the corresponding backlog card in the mapped lane.
-3. The design packet is opened in `docs/design/` before implementation
-   starts, per `METHOD.md`.
-4. Issue body and backlog card keep the same canonical summary.
-5. When work is complete, close or transition the Issue based on the card state.
+1. A contributor opens an Issue from one of the Taskalisk templates, and sets `.id` in its frontmatter to the number GitHub assigned.
+2. The maintainer records the issue's prerequisites as `.blocked_by` edges with `taskalisk edit --add-edge`; the issue body is the task plan.
+3. Work is picked from the frontier that `taskalisk plan` computes, and a design packet is opened in `docs/design/` before implementation starts, per `METHOD.md`.
+4. The pull request that does the work closes the issue (`Closes flyingrobots/graft#N`).
 
-## Required fields to keep in sync
+## Required fields
 
-- Every tracked Issue should include:
-  - A lane label that maps to one backlog source
-  - A backlog path in the body (or "needs new card")
-  - Clear severity for bad-code items
-  - A concrete test strategy
-- Every new backlog card should include issue linkage near the top:
-  `issue: https://github.com/flyingrobots/graft/issues/<number>`
+- Every open Issue carries `issue-dag/2` frontmatter; `taskalisk doctor` reports any that does not.
+- Every task Issue fills the template's Outcome, Scope, Out of scope, Prerequisites, Safe intermediate state and Acceptance sections.
+- The lane labels (`lane:*`) predate Taskalisk; how they relate to the Taskalisk frontier is open in a separate issue.
 
 ## Suggested issue template usage
 
-Use the repository templates as the first-step onboarding layer:
+The templates are the canonical Taskalisk templates. Each starts with
+`issue-dag/2` frontmatter, so the issue joins `taskalisk plan` once its `.id`
+is set:
 
-- `01-feature-or-capability.md` -> features and parity gaps
-- `00-bug-report.md` -> regressions and functional issues
-- `02-bad-code.md` -> explicit technical debt cards
-- `03-cool-idea.md` -> experiments and non-blocking ideas
+- `feature.md` -> features and parity gaps, and non-blocking ideas
+- `bug.md` -> a regression or wrong behaviour whose cause is not yet known
+- `task.md` -> other single-outcome work, including known technical debt
+- `decision.md` -> a choice someone must make
+- `research.md` -> one answerable question a decision waits on
+- `investigation.md` -> something not yet understood
+- `spike.md` -> a throwaway test of an approach
 
-If a contributor opens an Issue without a template, migrate the same
-content into a matching card before implementation starts.
+An Issue opened without a template is unmodeled until it is given
+`issue-dag/2` frontmatter from the matching template.
 
 ## PR triage cross-check
 
