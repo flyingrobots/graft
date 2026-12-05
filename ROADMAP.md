@@ -265,7 +265,7 @@ machinery rather than invent its own.
 | B2 | **Lifecycle measured, not assumed.** Start per-call; measure startup and recovery against representative retained histories (a tiny fresh WAL is not a lifecycle benchmark) before choosing a long-lived host; one shared Cargo target directory for every generated host | B1 | Measurements recorded; a change of lifecycle passes the same conformance suite, since persistence changes more than the adapter |
 | B3 | **A structural-history lawpack and data model in Ambyte.** Content-addressed nodes for files, symbols and their children (DL-0159's rope pattern); a head per indexed file, anchored to its path and byte digest; a canonical repository head retargeted by compare-and-swap; the facts typed by `schemas/graft-structural-history.graphql` through Wesley | echo#921 merged, because Ambyte can't write effects until the bridge exists; the Ambyte features jim-editor's reference marks `PROPOSED` and B3 needs (typed edge reads, edge `ensure`, compare-and-retarget, canonical encode) available on Ambyte `main`; A5, so facts carry their terms | The lawpack compiles against pinned Ambyte and Echo; a fixture of one file round-trips: ensure, then read back the same facts; re-ensuring an unchanged symbol reuses its node id |
 | B3a | **Indexing as an Ambyte operation.** The host parses with tree-sitter over a settled workspace observation (B0) and submits the result; an Ambyte intent admits it by `ensure`-ing nodes and edges and retargeting the file head. git-warp stays the default behind a selector | B3; B1, B2 | For a fixture repository, the Echo index holds the same facts as git-warp's, compared by schema value, not graph shape; an edit to one function changes that function's node and its ancestors' ids, and no others |
-| B3b | **`graft_edit` as an Ambyte operation,** following jim-editor's ReplaceRange: basis head, a range or exact `old_string` precondition, typed obstructions, a new head. jim-editor's in-Echo text edit is not proof for filesystem bytes: external edits need stale-content checks and crash reconciliation between the file effect and its recorded outcome | B3a; the capabilities jim-editor's ReplaceRange demonstrates through Echo, as far as this operation needs them | Every existing `graft_edit` refusal becomes a typed obstruction with the same meaning; a stale basis is refused, not applied; an external edit between check and write is detected; a crash between the file write and the recorded outcome reconciles |
+| B3b | **`graft_edit` as an Ambyte operation,** following jim-editor's ReplaceRange: basis head, a range or exact `old_string` precondition, typed obstructions, a new head. The jim-editor in-Echo text edit is not proof for filesystem bytes: external edits need stale-content checks and crash reconciliation between the file effect and its recorded outcome | B3a; the capabilities jim-editor's ReplaceRange demonstrates through Echo, as far as this operation needs them | Every existing `graft_edit` refusal becomes a typed obstruction with the same meaning; a stale basis is refused, not applied; an external edit between check and write is detected; a crash between the file write and the recorded outcome reconciles |
 | B4 | **Executable parity harness.** It runs every structural surface against both substrates on fixed inputs and records the comparison per difference, separately from the owner's acceptance record, classified as in principle 1 | B3a | The harness is in CI; each difference is tied to a fixture and a contract; an unexplained mismatch fails CI; a capability loss cannot be accepted as parity |
 | B5 | **Surfaces move one at a time** behind `StructuralReadingPort`, in order of git-warp strain: references and dead symbols, blame, log and churn, refactor difficulty, precision, then symbol timeline | B4, with `MATCHED` for that surface | Each surface's normal path opens no git-warp handle (a retirement test per surface, as the migration design asks) |
 | B6 | **Local history** (`persisted-local-history*`, the local history DAG) is retained in Echo worldlines, one per worktree and actor lane, replacing sidecar repositories. Its ticks and strand admission are Ambyte operations | B3a; B5 for the readers that use it | Restart replay reproduces the local history view with zero git-warp opens |
@@ -337,8 +337,8 @@ block each other.
 
 Ruled on 2026-10-21; see "Review rulings". The original questions follow.
 
-1. **Which causal parts move into Ambyte, and when.** I propose all five
-   listed under principle 4, each after echo#921 and in jim-editor's wake. The
+1. **Which causal parts move into Edict, and when.** I propose all five
+   listed under principle 4, each after echo#921 and in jedit's wake. The
    alternative, native Echo rules in a Graft host, is faster to start, but
    Echo's ADR-0014 rules it out as a public authoring path.
 2. **The Echo transport for B1.** The options:
@@ -354,8 +354,8 @@ Ruled on 2026-10-21; see "Review rulings". The original questions follow.
 4. **Whether `PARTIAL` parity may ship.** That would allow a surface to move
    to Echo with a named, accepted difference, rather than requiring
    `MATCHED`.
-5. **Whether C4 (static cost and memory) belongs in Graft or in Ambyte.** For
-   Ambyte-authored rules, declared step and size budgets already make some of
+5. **Whether C4 (static cost and memory) belongs in Graft or in Edict.** For
+   Edict-authored rules, declared step and size budgets already make some of
    it a checked contract rather than an inference.
 
 ## Out of scope
