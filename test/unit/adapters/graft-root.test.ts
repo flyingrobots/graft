@@ -6,6 +6,7 @@ import { graftRootPath, graftRootPipeKey, InvalidGraftRootPathError } from "../.
 import { parseDaemonInspect } from "../../../src/cli/daemon-inspect.js";
 import { defaultDaemonRoot, resolveSocketPath } from "../../../src/mcp/daemon-bootstrap.js";
 import { ensureDaemonReady } from "../../../src/mcp/daemon-stdio-bridge.js";
+import { DAEMON_PROTOCOL_VERSION } from "../../../src/mcp/daemon-protocol.js";
 import { defaultWarpGraphRoot, resolveWarpGraphRoot } from "../../../src/warp/sidecar.js";
 import { graftTestRoot, homeBeforeSetup } from "../../setup-graft-root.js";
 
@@ -151,7 +152,11 @@ describe("per-user defaults with GRAFT_ROOT_PATH set", () => {
       defaultDaemonRoot: defaultDaemonRoot(),
       "resolveSocketPath (unix)": resolveSocketPath(undefined, defaultDaemonRoot(), undefined, { platform: "linux" }),
       "graft daemon inspect": parseDaemonInspect(cwd, []).socketPath,
-      ensureDaemonReady: await ensureDaemonReady({ spawnIfMissing: false, healthCheck: () => Promise.resolve(true) }),
+      ensureDaemonReady: await ensureDaemonReady({
+        spawnIfMissing: false,
+        healthCheck: () => Promise.resolve(true),
+        probeProtocol: () => Promise.resolve({ status: "answered", protocol: { ...DAEMON_PROTOCOL_VERSION } }),
+      }),
       defaultWarpGraphRoot: defaultWarpGraphRoot(),
       resolveWarpGraphRoot: resolveWarpGraphRoot(),
     };

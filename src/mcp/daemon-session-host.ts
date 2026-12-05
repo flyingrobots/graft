@@ -7,6 +7,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createGraftServer, type GraftServer } from "./server.js";
 import type { DaemonControlPlane, DaemonStatusView } from "./daemon-control-plane.js";
+import { DAEMON_PROTOCOL_VERSION } from "./daemon-protocol.js";
 import type { DaemonJobScheduler } from "./daemon-job-scheduler.js";
 import type { ChildProcessDaemonWorkerPool } from "./daemon-worker-pool.js";
 import type { PersistentMonitorRuntime } from "./persistent-monitor-runtime.js";
@@ -910,7 +911,7 @@ export function createDaemonSessionHost(options: CreateDaemonSessionHostOptions)
         }
         const url = new URL(req.url ?? "/", "http://localhost");
         if (req.method === "GET" && url.pathname === options.healthPath) {
-          sendJson(res, 200, { ...options.getHealthStatus() });
+          sendJson(res, 200, { ...options.getHealthStatus(), protocol: DAEMON_PROTOCOL_VERSION });
           return;
         }
 
