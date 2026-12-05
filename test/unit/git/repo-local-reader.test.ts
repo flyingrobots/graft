@@ -1,0 +1,391 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+  assertNeutralRepoLocalStore,
+  RepoLocalStoreChangedError,
+  RepoLocalStoreRefusedError,
+  withStableRepoLocalStore,
+} from "../../../src/git/hardened-git.js";
+import {
+  isSafeTreeEntryName,
+  listStoreRefs,
+  readStoreObject,
+  readStoreTree,
+  RepoLocalReadRefusedError,
+  walkStoreTree,
+} from "../../../src/git/repo-local-reader.js";
+
+// G9.1: every hostile input is planted for real in a hermetic temp store.
+// Where Git itself would act on the input, a calibration run of ordinary Git
+// (ambient, no preflight) shows the effect first; the hardened path must then
+// refuse.
+
+interface Run {
+  readonly status: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+let root: string;
+let store: string;
+let outside: string;
+let ambient: Record<string, string>;
+
+function spawn(args: readonly string[], input = "", timeout = 20_000): Run {
+  const result = spawnSync("git", [...args], {
+    env: ambient, input, encoding: "utf-8", timeout, stdio: ["pipe", "pipe", "pipe"],
+  });
+  return { status: result.status, signal: result.signal, stdout: result.stdout, stderr: result.stderr };
+}
+
+/** Ordinary Git against the store: the calibration path with no preflight. */
+function ambientGit(args: readonly string[], input = "", timeout = 20_000): Run {
+  return spawn([`--git-dir=${store}`, ...args], input, timeout);
+}
+
+function must(run: Run): string {
+  if (run.status !== 0) throw new Error(`git failed (${String(run.status)}): ${run.stderr}`);
+  return run.stdout.trim();
+}
+
+function writeBlob(content: string, gitDir = store): string {
+  return must(spawn([`--git-dir=${gitDir}`, "hash-object", "-w", "--stdin"], content));
+}
+
+function mktree(lines: string): string {
+  return must(ambientGit(["mktree"], lines));
+}
+
+function writeCommit(): string {
+  const tree = mktree(`100644 blob ${writeBlob("hello\n")}\ta.txt\n`);
+  return must(ambientGit(["commit-tree", tree, "-m", "c"]));
+}
+
+/** Move a store path outside the store and leave a symlink in its place. */
+function replaceWithSymlink(relative: string, target: string): void {
+  fs.rmSync(path.join(store, relative), { recursive: true, force: true });
+  fs.symlinkSync(target, path.join(store, relative));
+}
+
+function mkfifo(file: string): void {
+  const made = spawnSync("mkfifo", [file]);
+  if (made.status !== 0) throw new Error(`mkfifo failed: ${String(made.stderr)}`);
+}
+
+async function refusalReasons(promise: Promise<unknown>): Promise<readonly string[]> {
+  const error = await promise.then(() => null, (caught: unknown) => caught);
+  expect(error).toBeInstanceOf(RepoLocalStoreRefusedError);
+  return error instanceof RepoLocalStoreRefusedError ? error.reasons : [];
+}
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "graft-repo-local-reader-"));
+  store = path.join(root, "store.git");
+  outside = path.join(root, "outside");
+  const home = path.join(root, "home");
+  for (const dir of [outside, home, path.join(root, "xdg")]) fs.mkdirSync(dir);
+  ambient = {
+    PATH: process.env["PATH"] ?? "",
+    HOME: home,
+    XDG_CONFIG_HOME: path.join(root, "xdg"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid",
+    GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid",
+  };
+  must(spawn(["init", "--bare", "--quiet", store]));
+});
+
+afterEach(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("store walk: symlinks Git would read through", () => {
+  it("refuses a symlinked packed-refs that injects a ref from outside the store", async () => {
+    const commit = writeCommit();
+    const file = path.join(outside, "packed-refs");
+    fs.writeFileSync(file, `${commit} refs/heads/leaked\n`);
+    replaceWithSymlink("packed-refs", file);
+
+    expect(must(ambientGit(["for-each-ref", "--format=%(refname)"]))).toBe("refs/heads/leaked");
+    expect(await refusalReasons(assertNeutralRepoLocalStore(store, ambient))).toContain("packed-refs is a symlink");
+  });
+
+  it("refuses a symlinked HEAD", async () => {
+    const file = path.join(outside, "HEAD");
+    fs.writeFileSync(file, "ref: refs/heads/leaked\n");
+    replaceWithSymlink("HEAD", file);
+
+    // No calibration: current Git already rejects a HEAD symlink that does not
+    // point into refs/. The walk refuses it regardless of the Git version.
+    expect(await refusalReasons(assertNeutralRepoLocalStore(store, ambient))).toContain("HEAD is a symlink");
+  });
+
+  it("refuses a symlinked index that lists files from another repository", async () => {
+    const work = path.join(outside, "work");
+    must(spawn(["init", "--quiet", work]));
+    fs.writeFileSync(path.join(work, "secret.txt"), "s\n");
+    must(spawn(["-C", work, "add", "secret.txt"]));
+    replaceWithSymlink("index", path.join(work, ".git", "index"));
+
+    expect(must(ambientGit(["ls-files"]))).toBe("secret.txt");
+    expect(await refusalReasons(assertNeutralRepoLocalStore(store, ambient))).toContain("index is a symlink");
+  });
+
+  it("refuses symlinked logs that inject a reflog from outside the store", async () => {
+    const commit = writeCommit();
+    must(ambientGit(["update-ref", "refs/heads/main", commit]));
+    const logs = path.join(outside, "logs");
+    fs.mkdirSync(path.join(logs, "refs", "heads"), { recursive: true });
+    fs.writeFileSync(
+      path.join(logs, "refs", "heads", "main"),
+      `${"0".repeat(40)} ${commit} t <t@example.invalid> 1 +0000\tleaked\n`,
+    );
+    replaceWithSymlink("logs", logs);
+
+    expect(must(ambientGit(["log", "-g", "--format=%gs", "main"]))).toBe("leaked");
+    expect(await refusalReasons(assertNeutralRepoLocalStore(store, ambient))).toContain("logs is a symlink");
+  });
+
+  it("refuses a symlinked objects/pack that serves another repository's objects", async () => {
+    const other = path.join(outside, "other.git");
+    must(spawn(["init", "--bare", "--quiet", other]));
+    const foreign = writeBlob("foreign\n", other);
+    must(spawn([`--git-dir=${other}`, "pack-objects", "-q", path.join(other, "objects", "pack", "pack")], `${foreign}\n`));
+    fs.rmSync(path.join(other, "objects", foreign.slice(0, 2)), { recursive: true });
+    replaceWithSymlink("objects/pack", path.join(other, "objects", "pack"));
+
+    expect(must(ambientGit(["cat-file", "-p", foreign]))).toBe("foreign");
+    expect(await refusalReasons(assertNeutralRepoLocalStore(store, ambient))).toContain("objects/pack is a symlink");
+  });
+
+  it("refuses a symlinked loose ref and a symlinked loose object", async () => {
+    const commit = writeCommit();
+    fs.writeFileSync(path.join(outside, "ref"), `${commit}\n`);
+    fs.symlinkSync(path.join(outside, "ref"), path.join(store, "refs", "heads", "x"));
+    const other = path.join(outside, "other.git");
+    must(spawn(["init", "--bare", "--quiet", other]));
+    const foreign = writeBlob("foreign\n", other);
+    const fanout = path.join(store, "objects", foreign.slice(0, 2));
+    fs.mkdirSync(fanout, { recursive: true });
+    fs.symlinkSync(path.join(other, "objects", foreign.slice(0, 2), foreign.slice(2)), path.join(fanout, foreign.slice(2)));
+
+    expect(must(ambientGit(["rev-parse", "refs/heads/x"]))).toBe(commit);
+    expect(must(ambientGit(["cat-file", "-p", foreign]))).toBe("foreign");
+    const reasons = await refusalReasons(assertNeutralRepoLocalStore(store, ambient));
+    expect(reasons).toContain("refs/heads/x is a symlink");
+    expect(reasons).toContain(`objects/${foreign.slice(0, 2)}/${foreign.slice(2)} is a symlink`);
+  });
+
+  it.each([
+    ["objects/info/commit-graph", (): void => {
+      const fifo = path.join(outside, "commit-graph");
+      mkfifo(fifo);
+      replaceWithSymlink("objects/info/commit-graph", fifo);
+    }],
+    ["objects/info/commit-graphs", (): void => {
+      must(ambientGit(["commit-graph", "write", "--reachable", "--split"]));
+      const chainDir = path.join(outside, "commit-graphs");
+      fs.mkdirSync(chainDir);
+      const chain = fs.readFileSync(path.join(store, "objects", "info", "commit-graphs", "commit-graph-chain"), "utf-8");
+      fs.writeFileSync(path.join(chainDir, "commit-graph-chain"), chain);
+      mkfifo(path.join(chainDir, `graph-${chain.trim()}.graph`));
+      replaceWithSymlink("objects/info/commit-graphs", chainDir);
+    }],
+  ])("refuses a symlinked %s that would block Git on a FIFO", async (relative, plant) => {
+    must(ambientGit(["update-ref", "refs/heads/main", writeCommit()]));
+    plant();
+
+    // Calibration: ordinary Git opens the FIFO and blocks until killed.
+    const blocked = ambientGit(["rev-list", "main"], "", 2_000);
+    expect(blocked.signal).not.toBeNull();
+    expect(await refusalReasons(assertNeutralRepoLocalStore(store, ambient))).toContain(`${relative} is a symlink`);
+  });
+});
+
+describe("store walk: special files and bounds", () => {
+  it("refuses a FIFO in place of packed-refs, which would block Git", async () => {
+    mkfifo(path.join(store, "packed-refs"));
+
+    const blocked = ambientGit(["for-each-ref"], "", 2_000);
+    expect(blocked.signal).not.toBeNull();
+    expect(await refusalReasons(assertNeutralRepoLocalStore(store, ambient)))
+      .toContain("packed-refs is not a regular file or directory");
+  });
+
+  it("accepts a fresh store under default bounds and refuses one beyond each bound", async () => {
+    writeCommit();
+    await expect(assertNeutralRepoLocalStore(store, ambient)).resolves.toBeUndefined();
+
+    expect(await refusalReasons(assertNeutralRepoLocalStore(store, ambient, { maxEntries: 5 })))
+      .toContain("the store has more than 5 entries");
+    fs.mkdirSync(path.join(store, "refs", "heads", "a", "b", "c"), { recursive: true });
+    expect(await refusalReasons(assertNeutralRepoLocalStore(store, ambient, { maxDepth: 4 })))
+      .toContain("refs/heads/a/b/c is nested deeper than 4");
+    fs.writeFileSync(path.join(store, "description"), "x".repeat(4096));
+    expect(await refusalReasons(assertNeutralRepoLocalStore(store, ambient, { maxFileBytes: 1024 })))
+      .toContain("description is larger than 1024 bytes");
+  });
+});
+
+describe("the window between preflight and use", () => {
+  it("refuses a result when a symlink was planted and removed during the read", async () => {
+    const commit = writeCommit();
+    must(ambientGit(["update-ref", "refs/heads/main", commit]));
+    must(ambientGit(["pack-refs", "--all"]));
+    const original = fs.readFileSync(path.join(store, "packed-refs"));
+    const file = path.join(outside, "packed-refs");
+    fs.writeFileSync(file, `${commit} refs/heads/leaked\n`);
+
+    let seenDuringRead = "";
+    const read = withStableRepoLocalStore(store, async (run) => {
+      replaceWithSymlink("packed-refs", file);
+      seenDuringRead = (await run(["for-each-ref", "--format=%(refname)"])).stdout.trim();
+      fs.rmSync(path.join(store, "packed-refs"));
+      fs.writeFileSync(path.join(store, "packed-refs"), original);
+      return seenDuringRead;
+    }, { env: ambient });
+
+    await expect(read).rejects.toThrow(RepoLocalStoreChangedError);
+    // Calibration: Git did read through the planted symlink inside the window.
+    expect(seenDuringRead).toBe("refs/heads/leaked");
+  });
+
+  it("returns the result when the store did not change during the read", async () => {
+    const commit = writeCommit();
+    must(ambientGit(["update-ref", "refs/heads/main", commit]));
+    const value = await withStableRepoLocalStore(
+      store,
+      async (run) => (await run(["rev-parse", "refs/heads/main"])).stdout.trim(),
+      { env: ambient },
+    );
+    expect(value).toBe(commit);
+  });
+});
+
+describe("refs as hostile input", () => {
+  it("lists refs with their object IDs within the ref bound", async () => {
+    const commit = writeCommit();
+    must(ambientGit(["update-ref", "refs/heads/main", commit]));
+    must(ambientGit(["update-ref", "refs/graft/history", commit]));
+    expect(await listStoreRefs(store, { env: ambient })).toEqual([
+      { name: "refs/graft/history", oid: commit },
+      { name: "refs/heads/main", oid: commit },
+    ]);
+  });
+
+  it("refuses a store with more refs than the bound", async () => {
+    const commit = writeCommit();
+    const lines = Array.from({ length: 11 }, (_, i) => `${commit} refs/heads/r${String(i)}\n`).join("");
+    fs.writeFileSync(path.join(store, "packed-refs"), lines);
+    await expect(listStoreRefs(store, { env: ambient, maxRefs: 10 })).rejects.toThrow(RepoLocalReadRefusedError);
+    await expect(listStoreRefs(store, { env: ambient, maxRefs: 11 })).resolves.toHaveLength(11);
+  });
+});
+
+describe("objects as hostile input", () => {
+  it("reads an object of the expected type within the size bound", async () => {
+    const blob = writeBlob("manifest\n");
+    expect(await readStoreObject(store, blob, "blob", { env: ambient })).toBe("manifest\n");
+  });
+
+  it("refuses an object larger than the bound before reading its content", async () => {
+    const blob = writeBlob("x".repeat(4096));
+    expect(must(ambientGit(["cat-file", "-s", blob]))).toBe("4096");
+    await expect(readStoreObject(store, blob, "blob", { env: ambient, maxBytes: 1024 }))
+      .rejects.toThrow(RepoLocalReadRefusedError);
+  });
+
+  it("refuses an object of a different type than expected", async () => {
+    const commit = writeCommit();
+    await expect(readStoreObject(store, commit, "blob", { env: ambient })).rejects.toThrow(RepoLocalReadRefusedError);
+  });
+
+  it.each(["HEAD", "refs/heads/main", "--batch-all-objects", "abc", "G".repeat(40), `${"a".repeat(40)}\n`])(
+    "refuses %j as an object ID",
+    async (oid) => {
+      must(ambientGit(["update-ref", "refs/heads/main", writeCommit()]));
+      await expect(readStoreObject(store, oid, "commit", { env: ambient })).rejects.toThrow(RepoLocalReadRefusedError);
+    },
+  );
+});
+
+describe("trees as hostile input", () => {
+  it.each(["..", ".", ".git", ".GIT", ".Git", "a\\b"])("refuses a tree entry named %j", async (name) => {
+    const blob = writeBlob("x\n");
+    const tree = mktree(`100644 blob ${blob}\tok\n100644 blob ${blob}\t${name}\n`);
+    // Calibration: Git stores and lists the name as given.
+    expect(must(ambientGit(["ls-tree", "-z", "--name-only", tree])).split("\0")).toContain(name);
+    await expect(readStoreTree(store, tree, { env: ambient })).rejects.toThrow(RepoLocalReadRefusedError);
+  });
+
+  it("reads a tree of safe entries", async () => {
+    const blob = writeBlob("x\n");
+    const tree = mktree(`100644 blob ${blob}\ta.txt\n100755 blob ${blob}\trun\n`);
+    expect(await readStoreTree(store, tree, { env: ambient })).toEqual([
+      { name: "a.txt", mode: "100644", type: "blob", oid: blob },
+      { name: "run", mode: "100755", type: "blob", oid: blob },
+    ]);
+  });
+
+  it("refuses a tree with more entries than the bound", async () => {
+    const blob = writeBlob("x\n");
+    const lines = Array.from({ length: 6 }, (_, i) => `100644 blob ${blob}\tf${String(i)}\n`).join("");
+    const tree = mktree(lines);
+    await expect(readStoreTree(store, tree, { env: ambient, maxEntries: 5 })).rejects.toThrow(RepoLocalReadRefusedError);
+  });
+
+  it("walks nested trees with paths, and stops at the depth and entry bounds", async () => {
+    const blob = writeBlob("x\n");
+    let tree = mktree(`100644 blob ${blob}\tleaf\n`);
+    for (const dir of ["c", "b", "a"]) tree = mktree(`040000 tree ${tree}\t${dir}\n`);
+
+    const walked = await walkStoreTree(store, tree, { env: ambient });
+    expect(walked.map((entry) => entry.path)).toEqual(["a", "a/b", "a/b/c", "a/b/c/leaf"]);
+    await expect(walkStoreTree(store, tree, { env: ambient, maxDepth: 3 })).rejects.toThrow(RepoLocalReadRefusedError);
+    await expect(walkStoreTree(store, tree, { env: ambient, maxDepth: 4 })).resolves.toHaveLength(4);
+    await expect(walkStoreTree(store, tree, { env: ambient, maxEntries: 3 })).rejects.toThrow(RepoLocalReadRefusedError);
+  });
+});
+
+describe("tree entry name validation", () => {
+  // Exhaustive over every string of length 0..4 drawn from an alphabet that
+  // holds each character class the rule distinguishes. Oracle: an accepted
+  // name joined to a root stays one level below that root, and is not `.git`
+  // in any case.
+  const alphabet = [".", "/", "\\", "a", "g", "G", "i", "t", "\0", "\n", "\x7f"];
+
+  function* names(maxLength: number): Generator<string> {
+    let frontier = [""];
+    yield "";
+    for (let length = 1; length <= maxLength; length++) {
+      const next: string[] = [];
+      for (const prefix of frontier) for (const char of alphabet) next.push(prefix + char);
+      yield* next;
+      frontier = next;
+    }
+  }
+
+  it("accepts only names that stay one component below the root and are not .git", () => {
+    const rootDir = path.posix.join("/", "root");
+    let accepted = 0;
+    let checked = 0;
+    for (const name of names(4)) {
+      checked++;
+      if (!isSafeTreeEntryName(name)) continue;
+      accepted++;
+      const joined = path.posix.join(rootDir, name);
+      expect(path.posix.dirname(joined)).toBe(rootDir);
+      expect(path.win32.basename(name)).toBe(name);
+      expect(name.toLowerCase()).not.toBe(".git");
+      expect(Array.from({ length: name.length }, (_, i) => name.charCodeAt(i)).some((code) => code < 0x20 || code === 0x7f)).toBe(false);
+    }
+    // Witness counts: the universal was traversed and was not vacuous.
+    expect(checked).toBe(1 + 11 + 121 + 1331 + 14641);
+    expect(accepted).toBeGreaterThan(1000);
+    expect(isSafeTreeEntryName("gita")).toBe(true);
+  });
+});

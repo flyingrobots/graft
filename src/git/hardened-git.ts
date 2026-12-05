@@ -164,6 +164,7 @@ const NO_SYMLINK_STORE_PATHS = Object.freeze(["config", "objects", "objects/info
 export async function assertNeutralRepoLocalStore(
   gitDir: string,
   inheritedEnv: Readonly<Record<string, string | undefined>> = process.env,
+  _bounds: StoreWalkBounds = {},
 ): Promise<void> {
   // A gitfile (a regular file holding `gitdir: <path>`) would make every path
   // below ENOTDIR, so each later check would pass while Git follows the file.
@@ -203,4 +204,38 @@ export async function assertNeutralRepoLocalStore(
   }
 
   if (reasons.length > 0) throw new RepoLocalStoreRefusedError(gitDir, reasons);
+}
+
+/** Bounds on the store walk. */
+export interface StoreWalkBounds {
+  readonly maxEntries?: number;
+  readonly maxDepth?: number;
+  readonly maxFileBytes?: number;
+}
+
+export class RepoLocalStoreChangedError extends Error {
+  constructor(readonly gitDir: string) {
+    super(`Repo-local history store ${gitDir} changed during a read`);
+    this.name = "RepoLocalStoreChangedError";
+  }
+}
+
+export type RepoLocalStoreRunner = (
+  args: readonly string[],
+  options?: Omit<HardenedGitRunOptions, "env">,
+) => Promise<HardenedGitResult>;
+
+export interface StableReadOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly bounds?: StoreWalkBounds;
+}
+
+export async function withStableRepoLocalStore<T>(
+  gitDir: string,
+  read: (run: RepoLocalStoreRunner) => Promise<T>,
+  options: StableReadOptions = {},
+): Promise<T> {
+  const env = options.env ?? process.env;
+  await assertNeutralRepoLocalStore(gitDir, env, options.bounds);
+  return read((args, runOptions = {}) => runHardenedGit(hardenedGitInvocation(gitDir, args, env), runOptions));
 }
