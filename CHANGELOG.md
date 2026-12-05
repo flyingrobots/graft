@@ -23,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   validates refs, object IDs, types and sizes, tree entry names and modes, and
   bounds tree walks. No production caller uses it yet.
 
+- **Ambyte projection names**: `AmbyteProjectionProvider`, `AmbyteProjectionError`,
+  `createAmbyteCliProjectionProvider`, the `Ambyte*Projection*` types, the
+  `ambyteProjector` option, and `StructuredBuffer.ambyteProjection()`. Every
+  `Edict*` name, `edictProjector`, and `edictProjection()` stays exported as a
+  `@deprecated` alias of the same function, class, or type (identical values),
+  for at least one minor release. `ambyteProjector` wins when both options are
+  given. `AmbyteProjectionError.name` stays `"EdictProjectionError"` while the
+  deprecated aliases exist, so code matching on `err.name` keeps working; it
+  will change when the aliases are removed. Format identifiers (`.edict`, `language: "edict"`, registry `kind: "edict"`) are
+  unchanged. (#280)
 - **Scope normalization**: `normalizeScopeDescriptor` returns one canonical
   scope form or a stable rejection. The root's 4096-byte limit applies to its
   canonical form, and C1 controls, bidi override/isolate characters and U+FEFF

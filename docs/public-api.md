@@ -83,11 +83,15 @@ work:
 - `ProjectionProfileResolverError`
 - exported `ProjectionProfile*`, `ProjectionRoute*`,
   `ResolvedAuthorityContext`, and `ProjectionRoutingFailure*` types
-- `EdictProjectionProvider`
-- `EdictProjectionError`
-- `createEdictCliProjectionProvider(...)`
-- exported `Edict*Projection*` request, result, slot, compiler-context,
+- `AmbyteProjectionProvider`
+- `AmbyteProjectionError`
+- `createAmbyteCliProjectionProvider(...)`
+- exported `Ambyte*Projection*` request, result, slot, compiler-context,
   target-settings, status, and failure types
+- deprecated aliases `EdictProjectionProvider`, `EdictProjectionError`,
+  `createEdictCliProjectionProvider(...)`, and the `Edict*Projection*` types,
+  which are the same functions, classes, and types as their Ambyte names and
+  stay exported for at least one minor release
 - `ensureParserReady(...)`
 - `WarmProjectionBasis`
 - `WarmProjectionBundleResult`
@@ -127,9 +131,9 @@ without a compatible `colorful` CLI, text files keep the explicit
 `UNSUPPORTED_LANGUAGE` result.
 
 `CreateStructuredBufferOptions` and `CreateProjectionBundleOptions` also
-accept `edictProjector`. This optional port lets a host project dirty `.edict`
+accept `ambyteProjector` (deprecated alias `edictProjector`). This optional port lets a host project dirty `.edict`
 buffers through Ambyte's public JSONL `project` operation without writing the
-buffer to disk. Graft ships `createEdictCliProjectionProvider(...)`, which
+buffer to disk. Graft ships `createAmbyteCliProjectionProvider(...)`, which
 shells out through a supplied `ProcessRunner`, sends source text on stdin, and
 maps Ambyte syntax byte offsets into normal Graft row/column spans. The Ambyte
 bundle preserves compiler diagnostics plus Core and Target IR projection slots
@@ -146,7 +150,7 @@ entries bind a language id, one or more file extensions, and a language-specific
 provider binding. Routing is case-insensitive for extensions, and the optional
 `language` field on buffer options lets synthetic dirty buffers route without
 pretending that the path exists on disk. Blank language ids are treated as
-absent. The direct `edictProjector` option remains supported and takes
+absent. The direct `ambyteProjector` option (and its deprecated alias `edictProjector`) remains supported and takes
 precedence for `.edict` buffers; the registry does not normalize
 language-specific payloads into an Ambyte-shaped model.
 
