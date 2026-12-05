@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Converter sandbox interface (internal, G11.1)**: a `ConverterSandbox` port
+  runs a document converter on untrusted bytes with no network, no
+  subprocesses, writes confined to a private scratch directory, a fixed
+  environment, and time, output and sampled-memory limits. The macOS adapter
+  enforces network, subprocess and write denial with a kernel sandbox profile;
+  every other platform is refused rather than run without network isolation.
+  PDFs carrying active-content names (`/JavaScript`, `/Launch`,
+  `/EmbeddedFile`, `/OpenAction` and others, including `#xx`-escaped forms)
+  are refused before conversion. No converter or public surface ships yet.
+
 - **Daemon session reaper**: `DaemonSessionHost` tracks inactivity on MCP sessions
   and reaps idle sessions exceeding `sessionInactivityTtlMs` (default 30 min) on a
   background sweep. Each concurrent request holds an independent activity
