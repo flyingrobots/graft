@@ -12,9 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Hardened repo-local reader (internal, G9.1)**: the repo-local store
   preflight now walks the whole store and refuses any symlink or special file
   (for example a symlinked `packed-refs`, `index`, `logs`, `objects/pack` or
-  commit-graph, or a FIFO) and any store beyond entry, depth and file-size
-  bounds. `withStableRepoLocalStore` discards a read when the store changed
-  between the preflight and the end of the read. `src/git/repo-local-reader.ts`
+  commit-graph, or a FIFO), any hard-linked file, and any store beyond entry,
+  depth and file-size bounds. `withStableRepoLocalStore` discards a read when
+  the store, or any parent below a caller-named trusted root, changed between
+  the preflight and the end of the read, and waits out one second of
+  timestamp granularity before running Git. `src/git/repo-local-reader.ts`
   validates refs, object IDs, types and sizes, tree entry names and modes, and
   bounds tree walks. No production caller uses it yet.
 

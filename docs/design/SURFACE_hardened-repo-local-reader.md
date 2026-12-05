@@ -31,11 +31,17 @@ before it.
     `objects/info/commit-graphs`, loose refs and loose objects;
   - any entry is neither a regular file nor a directory (a FIFO, socket or
     device would block or redirect Git's read);
+  - any regular file has more than one hard link (another path could
+    rewrite it);
   - the store has more entries, deeper nesting or a larger file than the
     walk bounds allow.
-- `withStableRepoLocalStore` runs a group of read-only Git commands. It
-  fingerprints the store (kind, device, inode, size, mtime and ctime of every
-  entry) in the preflight and again after the commands. Any difference refuses
+- `withStableRepoLocalStore` runs a group of read-only Git commands. The
+  caller names a trusted root (such as the repository root). Every path
+  component from below that root down to the store must be a real directory.
+  It fingerprints those components and the store (kind, device, inode, link
+  count, size, mtime and ctime of every entry) in the preflight and again
+  after the commands. It runs Git only once the clock is more than one second
+  past the newest timestamp the preflight saw. Any difference refuses
   the result with `RepoLocalStoreChangedError`, so data Git read through a
   path planted and removed during the run never reaches the caller.
 - The reader validates what Git reports:
@@ -67,6 +73,28 @@ before it.
   removing or renaming an entry changes its directory's mtime and ctime, and
   ctime cannot be set from user space, so a swap that is undone before the
   second walk is still seen. The cost is two walks per read group.
+- **Parents up to a trusted root.** Swapping a parent directory (for example
+  `.graft`) for a symlink to another store and back leaves the store's own
+  entries untouched, so the store walk alone misses it. Every component below
+  the caller's trusted root is fingerprinted too; the rename back changes the
+  restored directory's ctime. Opening the store once and running Git against a
+  directory handle was rejected: macOS has no portable `/proc/self/fd` path
+  that Git can use as `--git-dir`.
+- **Hard links are refused.** A file with a second link can be rewritten
+  through a path outside the store without touching the store's directories.
+- **Wait out timestamp granularity (racy-Git).** On a filesystem that stamps
+  to the second, a change in the same second as the preflight can carry the
+  same timestamp. Before running Git, the stable read waits until the wall
+  clock is more than one second past the newest timestamp it saw, so any later
+  change gets a newer one. Stores untouched for a second do not wait.
+  Filesystems coarser than one second (FAT's two-second mtime) are not
+  supported. The alternative, refusing when sub-second stamps cannot be shown,
+  was rejected because it cannot tell a coarse filesystem from a store whose
+  stamps happen to fall on whole seconds.
+- **The stable-read runner is read-only by convention.** Nothing stops a
+  caller passing a writing command to the runner `withStableRepoLocalStore`
+  hands out; such a read then fails the fingerprint comparison. Exposing a
+  writer API, with store ownership, is deferred to G9.5.
 - **Writes keep the pre-check only.** A write changes the store by design, so
   a fingerprint comparison cannot tell it from tampering. Writers are G9.5 and
   later, which add store ownership.
@@ -81,7 +109,12 @@ before it.
   others) so callers and tests tell the layers apart without parsing text.
 - **Tree names beyond the exact `.git`.** The name check also folds case,
   drops characters HFS+ ignores and trailing dots and spaces NTFS drops, and
-  refuses `git~1`, following Git's own `verify_path` concerns.
+  refuses `git~1`, following Git's own `verify_path` concerns. It cuts the
+  name at the first `:` first, because NTFS reads `.git::$INDEX_ALLOCATION`
+  as `.git`.
+- **Understated object headers.** An object whose header claims a smaller
+  size than its content passes the header check; the output bound then
+  refuses it with `output-exceeded`.
 - **No manifest schema here.** No repo-local manifest format exists yet;
   G9.5 defines it and G9.6 validates its claims. This slice gives them the
   bounded object read they parse from.
@@ -94,7 +127,8 @@ before it.
 - Can a FIFO in the store hang a read? The preflight refuses it before Git
   runs, and every run still has a timeout.
 - Can a symlink planted after the preflight and removed before the result
-  leak data? The fingerprint comparison refuses the result.
+  leak data, inside the store or in a parent below the trusted root? The
+  fingerprint comparison refuses the result.
 - Can a tree entry name escape the checkout root or name `.git`? The tree
   reader refuses it.
 
