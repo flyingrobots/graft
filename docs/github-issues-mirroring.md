@@ -1,30 +1,6 @@
-# GitHub Issues visibility and METHOD backlog mirroring
+# GitHub Issues as Graft's work tracker
 
-Graft keeps **execution truth** in `docs/method/backlog/` and `docs/design/`.
-GitHub Issues is the public entry layer for visibility, conversation, and
-triage.
-
-## Is this already done by METHOD MCP?
-
-Not in this repo yet.
-
-We currently have a `METHOD` process and MCP-compatible workflow data sources
-for METHOD lane views, but there is **no native in-repo daemon/bridge that
-auto-syncs GitHub Issues to `docs/method/backlog` and `docs/design`** yet.
-
-For now, synchronization is manual and deliberate:
-
-- issue opened or updated by humans
-- maintainer mirrors intent to markdown cards/designs before implementation
-- implementation work and retros continue in repo-native files
-
-## Why this split exists
-
-- Issues lowers the barrier for external contributors.
-- Backlog cards preserve high-fidelity process (`asap`, design packet,
-  red/green, retro, and release gates).
-- The mapping keeps one source of truth without hiding the project from
-  non-Method participants.
+Graft keeps its pending work in GitHub Issues, each carrying `issue-dag/2` frontmatter that Taskalisk compiles into a dependency graph. Design and execution evidence stays in the repository: design packets in `docs/design/`, retros and witnesses under `docs/method/`. The METHOD backlog lanes and cards are retired (flyingrobots/graft#322); `docs/method/backlog/` is a frozen archive.
 
 ## Labels
 
