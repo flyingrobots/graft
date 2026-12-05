@@ -404,6 +404,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Documentation
 
+- **Current repository and language names**: the README, roadmap, bearing, public API
+  notes and backlog name the Ambyte language and the `jim-editor` repository by
+  their current names. Format identifiers, exported API names and historical
+  records keep the old names.
 - **Modular Graft design packet** (`docs/design/CORE_modular-graft-runtime-and-library.md`):
   separates embeddable Graft from its operator runtime, with a source ownership
   inventory. `src/api/tool-bridge.ts` stays with the operator compatibility facade, because
