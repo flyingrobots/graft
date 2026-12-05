@@ -64,8 +64,13 @@ describe("GraftServer.close with a running monitor", () => {
     const starting = server.callTool("monitor_start", { cwd: repoDir, pollIntervalMs: 20 });
     await pool.firstEntered;
 
-    const closing = server.close();
-    setTimeout(() => { pool.open(); }, 50);
+    let closed = false;
+    const closing = server.close().then(() => { closed = true; });
+    // Yield so a close() that does not wait would have settled by now.
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    expect(closed).toBe(false);
+    expect(pool.finished).toBe(0);
+    pool.open();
     await closing;
     expect(parse(await starting)["ok"]).toBe(true);
 

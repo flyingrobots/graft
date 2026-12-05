@@ -52,7 +52,8 @@ export interface GraftServer {
   /**
    * Stops background work this server started: clears monitor poll timers and
    * waits for in-flight indexing to settle. A monitor runtime supplied by the
-   * caller is left running; its owner closes it. Idempotent.
+   * caller is left running; its owner closes it. Idempotent. The wait is
+   * unbounded: if an in-flight tick never settles, close() never resolves.
    */
   close(): Promise<void>;
   /** Settles when the session-start runtime event has been written or dropped; never rejects. */
