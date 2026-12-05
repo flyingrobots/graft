@@ -4,6 +4,8 @@ Graft writes to its git-warp sidecars from exactly three places, and none of the
 
 ## Contents
 
+The report moves from method and evidence to interpretation and next actions.
+
 - [Method](#method)
 - [Where writes happen](#where-writes-happen)
 - [What each writer records and whether it can be rebuilt](#what-each-writer-records-and-whether-it-can-be-rebuilt)
@@ -49,12 +51,12 @@ Each writer's output was compared against what Git can supply for the same commi
 
 | Writer | Facts | Inputs | Classification | Evidence |
 | --- | --- | --- | --- | --- |
-| Commit index | `commit:{sha}` node: sha, message, author, email, date | `git rev-parse HEAD`, commit metadata | Reproducible | `index-head.ts:167-172`, `:590-597` |
+| Commit index | `commit:{sha}` node: sha, message, author, email, date, timestamp | `git rev-parse HEAD`, commit metadata | Reproducible | `index-head.ts:167-172`, `:593-600` |
 | Commit index | `commit:{sha}` `tick` property | git-warp's Lamport clock for that writer | Not reproducible: depends on the writer's patch history | `index-head.ts:589`, `:595` |
-| Commit index | `file:` node, directory chain, outline symbols, AST nodes and AST snapshot | File bytes from `git show HEAD:<path>`, parser and grammar versions | Conditional: reproducible only under the same parser, grammar and extractor versions, which are not recorded | `index-head.ts:176-184`, `:533`, `:599-614`, `:631` |
+| Commit index | `file:` node, directory chain, outline symbols, AST nodes and AST snapshot | File bytes from `git show HEAD:<path>`, parser and grammar versions | Conditional: reproducible only under the same parser, grammar and extractor versions, which are not recorded | `index-head.ts:176-184`, `:533`, `:602-613`, `:631` |
 | Commit index | Import, re-export and qualified-reference edges | The file's AST, and `knownFiles` from `git ls-files` | Conditional: `git ls-files` lists the staging area, not the `HEAD` tree, so a file staged or removed at index time changes resolution | `index-head.ts:174-175`, `:247-253`, `:614-626` |
 | Commit index | `adds`, `changes` and `removes` edges from the commit to symbols, and removal of prior AST anchors and symbols | Every `sym:` node the sidecar holds for the file: those from its previous index of the file, which may be any earlier commit or none, and those local history created | Not reproducible from Git: they depend on indexing order and on local-history activity (see [The writers share a namespace](#the-writers-share-a-namespace)) | `index-head.ts:562-570`, `:609-611`, `:633-644` |
-| Commit index | `calls` and type semantic edges | A `SemanticEnrichmentProvider` | Not written in production: no production caller passes a provider; invalidation of prior facts still runs | `index-head.ts:163-165`; `semanticProvider` appears only in `index-head.ts` and `test/unit/warp/lsp-semantic-enrichment.test.ts` |
+| Commit index | `calls` and type semantic edges | A `SemanticEnrichmentProvider` | Not written in production: a provider is used only when one is passed and explicit paths are given, and no production caller passes one; invalidation of prior facts still runs | `index-head.ts:163-165`; `semanticProvider` appears only in `index-head.ts` and `test/unit/warp/lsp-semantic-enrichment.test.ts` |
 | Local history | Repository, worktree, session, strand, checkout-epoch, workspace-slice, workspace-overlay, staged-target, actor, evidence, footprint, region and event nodes; `file:` and `sym:` nodes in the commit index's namespace; and `follows`, `attributed_to`, `in_strand`, `captures_target`, `references_file`, `targets_file`, `targets_symbol` and related edges | Runtime events observed by the daemon and MCP server | Not reproducible: Git holds none of these inputs | `persisted-local-history-graph.ts:81-111`, `:200-590` |
 
 _Table 2. Classification of every fact the writers record. Only the commit metadata is reproducible unconditionally; everything else needs recorded inputs that the current graph does not keep, or has no Git source at all._
@@ -67,7 +69,8 @@ The commit index and local history are not independent: they write into the same
 
 | Local history wrote `sym:<path>:<name>`, and the next index of the file | Effect on the commit index | Effect on local history |
 | --- | --- | --- |
-| Finds the symbol in the outline | A `changes` edge, because the prior node has no signature and the current one has | Its node gains the indexer's properties |
+| Finds the symbol in the outline, with a signature | A `changes` edge, because the prior node has no signature and the current one has (`index-head.ts:66-68`, `:636`) | Its node gains the indexer's properties |
+| Finds the symbol in the outline, without a signature | No edge: both signatures are absent | Its node gains the indexer's properties |
 | Does not find the symbol | A `removes` edge for a symbol the index never recorded | Its node is deleted, so its `targets_symbol` edge loses its target |
 
 _Table 3. Interaction between the writers when they share a sidecar, traced by reading the code (not run). Whether a given pair shares a sidecar depends on their writer IDs (see [Where sidecars live](#where-sidecars-live))._
@@ -90,11 +93,11 @@ A repository's structural history is therefore split across many sidecars, each 
 
 ## Consequences for the migration
 
-The findings change three assumptions in RFC 0001 and the migration plan. Table 5 states each and what follows.
+The findings narrow one hedge in RFC 0001 and correct two assumptions in the migration plan. Table 5 states each and what follows.
 
 | Assumption | Finding | Consequence |
 | --- | --- | --- |
-| The commit index can be rebuilt from Git (RFC 0001, Table 7) | Only commit metadata is reproducible; change edges depend on indexing order, resolution on the staging area, and nothing records parser versions | Re-indexing produces reconstructed evidence under D4; any original index that is to be kept must be imported, and its lack of a recorded observation profile is a stated limit of the import |
+| The commit index is rebuildable from Git "only under the current observation profile (to be proved per writer)" (RFC 0001, Table 7, pending this inventory) | Only commit metadata is reproducible; change edges depend on indexing order, resolution on the staging area, and nothing records parser versions | Re-indexing produces reconstructed evidence under D4; any original index that is to be kept must be imported, and its lack of a recorded observation profile is a stated limit of the import |
 | ROADMAP's six writers are the full list | The resolvers and enrichment write inside the commit index's patch; local history is a separate writer ROADMAP omits | Gate B7 inventories two writers, the commit index and local history, plus the unused full AST emitter |
 | One sidecar per repository | One sidecar per repository, worktree and writer ID | Migration maps many sidecars onto one history per registered repository; per-session and per-worktree content is a candidate for strands or retained observations (ADR 0001 sections 4 and 5) |
 
@@ -104,7 +107,7 @@ Local history is the only data with no possible reconstruction, and it is also s
 
 ## Limits
 
-The inventory covers the source at `dfa29e93` and nothing else. Its limits are these:
+The inventory covers Graft's source at `dfa29e93`. Its references to ADR 0001 and RFC 0001 are to the documents on branch `docs/rfc-echo-substrate` (commit `665499ee`), which are not yet on `main`. Its limits are these:
 
 - No user's sidecar was opened. Sidecars written by earlier Graft versions may contain facts from writers or properties that no longer exist, including semantic facts from a period when a provider was configured. Gate B7 must read real sidecars, not only source.
 - The claim that no production caller passes a semantic provider rests on a text search for `semanticProvider`; a provider injected under another name would be missed.
