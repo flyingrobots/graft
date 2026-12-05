@@ -15,7 +15,7 @@ The report moves from method and evidence to interpretation and next actions.
 - [Limits](#limits)
 - [Next actions](#next-actions)
 
-The sections move from evidence to interpretation, and the interpretation is labelled as such.
+Interpretation is labelled as such wherever it appears.
 
 ## Method
 
@@ -33,13 +33,13 @@ Every write path in `src/` was found by these searches; tests were excluded exce
 
 ## Where writes happen
 
-Three call sites commit patches. Five more functions write into the patch that `indexHead` opens, so they are part of that writer rather than separate ones. Table 1 lists them.
+Three call sites commit patches. Nine more functions write into the patch that `indexHead` opens, so they are part of that writer rather than separate ones. Table 1 lists them with their definitions.
 
 | Writer | Commit site | Writes into its patch | Called from |
 | --- | --- | --- | --- |
-| Commit index | `src/warp/index-head.ts:588` (`indexHeadFile`) | `emitOutlineSyms`, `emitAstNodes` and `attachAstSnapshot` (`src/warp/ast-emitter.ts`); `resolveImportEdges` (`src/warp/ast-import-resolver.ts`); `resolvePythonImportEdges` (`src/warp/python-import-resolver.ts`); `resolveQualifiedReferenceEdges` (`src/warp/qualified-reference-resolver.ts`); `emitSemanticFacts` and `emitStaleSemanticFactInvalidations` | `src/mcp/monitor-tick-job.ts:126`, `src/mcp/tools/code-find.ts:71`, `src/mcp/tools/code-show.ts:33`, `src/cli/index-cmd.ts:72` |
-| Full AST emitter | `src/warp/ast-emitter.ts:133` (`emitFullAst`) | `emitAstNodes`, `attachAstSnapshot` | No production caller found |
-| Local history | `src/mcp/persisted-local-history-graph.ts:169` (`commitAccumulator`) | `writeContinuityRecordToGraph` (`:446`), `writeCausalEventToGraph` (`:509`) | `src/mcp/persisted-local-history.ts:1021`, `:1046` |
+| Commit index | `src/warp/index-head.ts:588` (`indexHeadFile`) | `emitOutlineSyms` (`src/warp/index-head.ts:46`); `emitDirectoryChain` (`index-head.ts:91`); `emitStaleSemanticFactInvalidations` (`index-head.ts:391`); `emitAstNodes` (`src/warp/ast-emitter.ts:93`); `attachAstSnapshot` (`ast-emitter.ts:112`); `resolveImportEdges` (`src/warp/ast-import-resolver.ts:229`); `resolvePythonImportEdges` (`src/warp/python-import-resolver.ts:101`); `resolveQualifiedReferenceEdges` (`src/warp/qualified-reference-resolver.ts:251`); `emitSemanticFacts` (`src/warp/semantic-enrichment.ts:42`) | `src/mcp/monitor-tick-job.ts:126`, `src/mcp/tools/code-find.ts:71`, `src/mcp/tools/code-show.ts:33`, `src/cli/index-cmd.ts:72` |
+| Full AST emitter | `src/warp/ast-emitter.ts:133` (`emitFullAst`) | `emitAstNodes` (`ast-emitter.ts:93`), `attachAstSnapshot` (`ast-emitter.ts:112`) | No production caller found |
+| Local history | `src/mcp/persisted-local-history-graph.ts:169` (`commitAccumulator`) | `writeContinuityRecordToGraph` (`:446`), `writeCausalEventToGraph` (`:509`) | 13 call sites in `src/mcp/persisted-local-history.ts`: `:1021`, `:1046`, `:1110`, `:1154`, `:1174`, `:1208`, `:1246`, `:1250`, `:1369`, `:1433`, `:1460`, `:1492`, `:1520`. A workspace transition writes to two graphs: `:1110` to `input.previousGraph` and `:1154` to `input.currentGraph` |
 
 _Table 1. Every git-warp write path at `dfa29e93`. ROADMAP's list of six writers names the resolvers and enrichment as writers, but they write only inside the commit index's patch; it omits local history, which is a separate writer._
 
@@ -84,7 +84,7 @@ Sidecar storage is keyed by repository, worktree and writer. `resolveWarpSidecar
 | Writer ID | Built by | Used for |
 | --- | --- | --- |
 | `graft` | `DEFAULT_WARP_WRITER_ID` (`src/warp/writer-id.ts:3`) | Workspace bindings without their own writer ID (`src/mcp/workspace-router.ts:997`) |
-| `graft_session_<digest>` | `buildSessionWarpWriterId` (`writer-id.ts:24`) | Per-session bindings, and the CLI (`src/cli/warp-sidecar.ts:14`) |
+| `graft_session_<digest>` | `buildSessionWarpWriterId` (`writer-id.ts:24`) | Per-session bindings (`src/mcp/server.ts:115`), and the CLI (`src/cli/warp-sidecar.ts:14`) |
 | `graft_monitor_<digest>` | `buildMonitorWarpWriterId` (`writer-id.ts:28`) | The background monitor's indexing (`src/mcp/persistent-monitor-runtime.ts:350`) |
 
 _Table 4. Writer IDs and their sidecars. Each ID gets its own bare repository, so one worktree accumulates one sidecar for the default writer, one for the monitor and one per session that wrote._
