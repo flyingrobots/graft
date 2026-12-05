@@ -88,14 +88,46 @@ describe("safe_read reread suppression tracks delivery, not parsing (#274)", () 
     expect("content" in read && read.content).toBe(edited);
   });
 
-  it("keeps delivery through consume when the earlier entry was delivered", async () => {
+  it("delivers content after consume, because a diff is not a content delivery", async () => {
     const workspace = await setup();
     await workspace.safeRead({ path: "small.ts" });
-    fs.writeFileSync(path.join(repoDir!, "small.ts"), SOURCE.replace("b()", "c()"));
+    const edited = SOURCE.replace("b()", "c()");
+    fs.writeFileSync(path.join(repoDir!, "small.ts"), edited);
     await workspace.changedSince({ path: "small.ts", consume: true });
 
     const read = await workspace.safeRead({ path: "small.ts" });
 
-    expect(read.projection).toBe("cache_hit");
+    expect(read.projection).toBe("content");
+    expect("content" in read && read.content).toBe(edited);
+  });
+
+  it("sends the new bytes after a body-only edit whose outline diff is empty", async () => {
+    const workspace = await setup();
+    await workspace.safeRead({ path: "small.ts" });
+    const edited = SOURCE.replace("return 2", "return 3");
+    fs.writeFileSync(path.join(repoDir!, "small.ts"), edited);
+
+    const first = await workspace.safeRead({ path: "small.ts" });
+    expect(first.projection).toBe("diff");
+
+    const second = await workspace.safeRead({ path: "small.ts" });
+    expect(second.projection).toBe("content");
+    expect("content" in second && second.content).toBe(edited);
+
+    const third = await workspace.safeRead({ path: "small.ts" });
+    expect(third.projection).toBe("cache_hit");
+  });
+
+  it("sends the new bytes after a body-only edit consumed through changed_since", async () => {
+    const workspace = await setup();
+    await workspace.safeRead({ path: "small.ts" });
+    const edited = SOURCE.replace("return 2", "return 3");
+    fs.writeFileSync(path.join(repoDir!, "small.ts"), edited);
+    await workspace.changedSince({ path: "small.ts", consume: true });
+
+    const read = await workspace.safeRead({ path: "small.ts" });
+
+    expect(read.projection).toBe("content");
+    expect("content" in read && read.content).toBe(edited);
   });
 });
