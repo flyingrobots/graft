@@ -2,7 +2,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { DAEMON_PROTOCOL_VERSION } from "../../../src/mcp/daemon-protocol.js";
-import { ensureDaemonReady } from "../../../src/mcp/daemon-stdio-bridge.js";
+import { ensureDaemonReady, probeDaemonProtocol } from "../../../src/mcp/daemon-stdio-bridge.js";
 
 describe("mcp: daemon stdio bridge", () => {
   it("returns immediately when the daemon is already healthy", async () => {
@@ -84,5 +84,23 @@ describe("mcp: daemon stdio bridge", () => {
     }).then(() => undefined, (caught: unknown) => caught);
 
     expect((error as { code?: string }).code).toBe("DAEMON_PROTOCOL_PROBE_FAILED");
+  });
+  it("gives up at once when the probe finds nothing listening instead of polling to the deadline", async () => {
+    const started = Date.now();
+    const error: unknown = await ensureDaemonReady({
+      socketPath: path.join(os.tmpdir(), "graft-daemon-gone.sock"),
+      pollIntervalMs: 1,
+      timeoutMs: 5_000,
+      healthCheck: () => Promise.resolve(true),
+      probeProtocol: () => Promise.resolve({ status: "failed", detail: "connect ECONNREFUSED", retryable: false }),
+    }).then(() => undefined, (caught: unknown) => caught);
+
+    expect((error as { code?: string }).code).toBe("DAEMON_PROTOCOL_PROBE_FAILED");
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("marks a probe of a missing socket as not retryable", async () => {
+    const result = await probeDaemonProtocol(path.join(os.tmpdir(), "graft-daemon-never-existed.sock"));
+    expect(result).toMatchObject({ status: "failed", retryable: false });
   });
 });
