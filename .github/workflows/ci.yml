@@ -70,3 +70,31 @@ jobs:
       - name: Tests
         if: matrix.node-version == 22
         run: pnpm test
+
+  darwin-converter-sandbox:
+    # The converter sandbox enforcement tests use the macOS kernel sandbox and
+    # are skipped on Linux; this job runs them and fails if none ran.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v6.0.9
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Converter sandbox tests
+        run: >-
+          pnpm exec vitest run test/unit/adapters/darwin-converter-sandbox.test.ts
+          --reporter=default --reporter=json
+          --outputFile.json="$RUNNER_TEMP/converter-sandbox.json"
+      - name: Require darwin enforcement tests to have run
+        run: |
+          node -e '
+            const report = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            const tests = report.testResults.flatMap((file) => file.assertionResults);
+            const darwin = tests.filter((t) => t.ancestorTitles.includes("adapters: darwin converter sandbox enforcement"));
+            const passed = darwin.filter((t) => t.status === "passed").length;
+            console.log(`darwin enforcement tests: ${passed} passed of ${darwin.length}`);
+            if (darwin.length === 0 || passed !== darwin.length) process.exit(1);
+          ' "$RUNNER_TEMP/converter-sandbox.json"
