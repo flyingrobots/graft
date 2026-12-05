@@ -155,7 +155,7 @@ export interface AmbyteProjectionProvider {
 export class AmbyteProjectionError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "AmbyteProjectionError";
+    this.name = "EdictProjectionError"; // pinned until the deprecated Edict aliases are removed;
   }
 }
 

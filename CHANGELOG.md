@@ -15,8 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `Edict*` name, `edictProjector`, and `edictProjection()` stays exported as a
   `@deprecated` alias of the same function, class, or type (identical values),
   for at least one minor release. `ambyteProjector` wins when both options are
-  given. `AmbyteProjectionError.name` is now `"AmbyteProjectionError"`. Format
-  identifiers (`.edict`, `language: "edict"`, registry `kind: "edict"`) are
+  given. `AmbyteProjectionError.name` stays `"EdictProjectionError"` while the
+  deprecated aliases exist, so code matching on `err.name` keeps working; it
+  will change when the aliases are removed. Format identifiers (`.edict`, `language: "edict"`, registry `kind: "edict"`) are
   unchanged. (#280)
 - **Daemon session reaper**: `DaemonSessionHost` tracks inactivity on MCP sessions
   and reaps idle sessions exceeding `sessionInactivityTtlMs` (default 30 min) on a

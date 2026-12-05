@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-deprecated -- reads the deprecated edictProjector option as the alias of ambyteProjector (#280) */
 import type Parser from "web-tree-sitter";
 import { detectStructuredFormat, isSupportedLang } from "../parser/lang.js";
 import type { SupportedStructuredFormat } from "../parser/lang.js";
@@ -363,6 +362,7 @@ export function createStructuredBufferSnapshot(opts: {
   if (
     authority.state === "resolved"
     && matchedProjectionProvider === null
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- edictProjector is the deprecated alias of ambyteProjector and must still be honored (#280)
     && !(authority.authority.language === "edict" && (opts.ambyteProjector ?? opts.edictProjector) !== undefined)
   ) {
     return {
@@ -388,6 +388,7 @@ export function createStructuredBufferSnapshot(opts: {
   const edictRequested = isEdictPath(opts.path)
     || requestedLanguageId === "edict"
     || matchedProjectionProvider?.provider.kind === "edict";
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- edictProjector is the deprecated alias of ambyteProjector and must still be honored (#280)
   const edictProjector = providerInvocationAllowed ? (opts.ambyteProjector ?? opts.edictProjector) ?? registryEdictProjector : undefined;
   const format = edictRequested ? "edict" : wesleyRequested ? "graphql" : detectStructuredFormat(opts.path);
   let parsed: ParsedTree | null = null;

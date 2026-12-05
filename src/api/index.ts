@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-deprecated -- deliberately exercises or re-exports the deprecated Edict aliases (#280) */
 import { startDaemonServer } from "../mcp/daemon-server.js";
 import { MCP_TOOL_NAMES } from "../contracts/capabilities.js";
 import { createGraftServer } from "../mcp/server.js";
@@ -74,6 +73,7 @@ export function createStructuredBuffer(
     basis: options.basis,
     proseProjector: options.proseProjector,
     ambyteProjector: options.ambyteProjector,
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
     edictProjector: options.edictProjector,
     projectionRegistry: options.projectionRegistry,
     projectionProfileResolver: options.projectionProfileResolver,
@@ -93,6 +93,7 @@ export function createProjectionBundle(
     basis: options.basis,
     proseProjector: options.proseProjector,
     ambyteProjector: options.ambyteProjector,
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
     edictProjector: options.edictProjector,
     projectionRegistry: options.projectionRegistry,
     projectionProfileResolver: options.projectionProfileResolver,
@@ -114,10 +115,12 @@ export {
   StructuredBuffer,
   createColorfulCliProseProjector,
   createAmbyteCliProjectionProvider,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   createEdictCliProjectionProvider,
   createProjectionProfileResolver,
   createProjectionProviderRegistry,
   AmbyteProjectionError,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionError,
   ProjectionProfileResolverError,
   ProjectionProviderRegistryError,
@@ -171,20 +174,35 @@ export type {
   AmbyteProjectionTargetSettings,
   AmbyteTargetIrProjection,
   AmbyteSyntaxProjection,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictCoreProjection,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictDiagnosticItem,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictEchoReceiptProjection,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionBundle,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionCompilerContext,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionDiagnostics,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionEmit,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionFailure,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionProvider,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionRequest,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionSlot,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionStatus,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionTargetSettings,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictTargetIrProjection,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictSyntaxProjection,
   WesleyDiagnosticItem,
   WesleyDigestItem,
@@ -231,6 +249,7 @@ export type {
 } from "../adapters/colorful-cli-prose-projector.js";
 
 export type {
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   CreateEdictCliProjectionProviderOptions,
 } from "../adapters/edict-cli-projection-provider.js";
 
