@@ -75,9 +75,11 @@ describe("mcp: changed-since-last-read", () => {
     await server.callTool("safe_read", { path: testFile });
     fs.writeFileSync(testFile, 'export function changed(): void {}\n');
     await server.callTool("safe_read", { path: testFile });
-    // Third read — same as second, should be cache_hit now
+    // A diff is not a content delivery, so the next read sends the bytes.
     const r3 = parse(await server.callTool("safe_read", { path: testFile }));
-    expect(r3["projection"]).toBe("cache_hit");
+    expect(r3["projection"]).toBe("content");
+    const r4 = parse(await server.callTool("safe_read", { path: testFile }));
+    expect(r4["projection"]).toBe("cache_hit");
   });
 
   it("changed_since tool returns diff without full read", async () => {
@@ -170,9 +172,11 @@ describe("mcp: changed-since-last-read", () => {
     // Consume — updates observation
     const cs = parse(await server.callTool("changed_since", { path: testFile, consume: true }));
     expect(cs["consumed"]).toBe(true);
-    // safe_read should now see cache_hit (observation was consumed)
+    // Consume reported only a diff, so safe_read still delivers the bytes.
     const result = parse(await server.callTool("safe_read", { path: testFile }));
-    expect(result["projection"]).toBe("cache_hit");
+    expect(result["projection"]).toBe("content");
+    const again = parse(await server.callTool("safe_read", { path: testFile }));
+    expect(again["projection"]).toBe("cache_hit");
   });
 
   it("receipt includes diff projection on changed reads", async () => {

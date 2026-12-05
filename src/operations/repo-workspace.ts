@@ -343,7 +343,8 @@ export class RepoWorkspace {
           freshOutline.outline,
           freshOutline.jumpTable,
           snapshot.actual,
-          true,
+          // A diff is not a content delivery.
+          false,
         );
         const updated = this.cache.get(filePath);
         return {
@@ -515,9 +516,8 @@ export class RepoWorkspace {
         newOutlineResult.outline,
         newOutlineResult.jumpTable,
         actual,
-        // Consume delivers only a diff, so the new bytes count as delivered
-        // only when the entry the diff is relative to was itself delivered.
-        cacheResult.stale.delivered,
+        // Consume reports only a diff, which is not a content delivery.
+        false,
       );
     }
 

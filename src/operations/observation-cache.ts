@@ -55,8 +55,9 @@ export class Observation {
   readonly actual: Readonly<{ lines: number; bytes: number }>;
   readonly firstReadAt: string;
   /**
-   * True once a safe_read delivered this observation's bytes (content,
-   * outline or diff). Parsing alone, as file_outline does, is not delivery.
+   * True once a safe_read returned a content or outline projection of this
+   * observation's bytes. Diffs, and parsing alone as file_outline does, are
+   * not delivery.
    */
   readonly delivered: boolean;
   private _readCount: number;
