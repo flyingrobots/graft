@@ -14,10 +14,10 @@ related: [../../ROADMAP.md, ../BEARING.md, ../design/CORE_first-retained-workspa
 
 # RFC 0001: Structural history on Echo
 
-This RFC moves Graft's structural history from git-warp to Echo now, by copying the corridor that Jim (the editor in the `jedit` repository) has shipped: a pinned native Rust host that registers a Wesley-generated Echo package and talks to TypeScript over JSON Lines. Graft is an application built on top of Echo, in the same way Jim is. Review A accepted the direction with normative amendments; revision 2 incorporated them, and revision 3 applies the maintainer's confirmations and rewrites writer ownership and the `native_rule_bootstrap` question from evidence in Echo's source. The governing distinction is the reviewer's: **Jim proved the corridor; Jim did not prove Graft's workload.** Implementation therefore starts with feasibility proofs for graph reads and bulk writes, and no production cutover is authorized until the gates in this document pass. Revision 1 was written on 2026-12-04 against Graft `origin/main` at `31681a19`, Jim at `b701341`, and Echo at the commit Jim pins, `1aac89b8`; revisions 2 and 3 were written on 2026-12-05, after review A and after the maintainer's confirmations.
+This RFC moves Graft's structural history from git-warp to Echo now, by copying the corridor that Jim (the editor in the `jedit` repository) has shipped: a pinned native Rust host that registers a Wesley-generated Echo package and talks to TypeScript over JSON Lines. Graft is an application built on top of Echo, in the same way Jim is. Review A accepted the direction with normative amendments; revision 2 incorporated them, revision 3 applied the maintainer's first confirmations, and revision 4 replaces revision 3's writer-ownership design with Echo's model of one history per repository and one strand per agent. The governing distinction is the reviewer's: **Jim proved the corridor; Jim did not prove Graft's workload.** Implementation therefore starts with feasibility proofs for graph reads and bulk writes, and no production cutover is authorized until the gates in this document pass. Revision 1 was written on 2026-12-04 against Graft `origin/main` at `31681a19`, Jim at `b701341`, and Echo at the commit Jim pins, `1aac89b8`; revisions 2 and 3 were written on 2026-12-05, after review A and after the maintainer's confirmations.
 
 > [!IMPORTANT]
-> Five items are marked **CRITICAL** because they can lose recorded history, change which data is authoritative, or run an unreviewed binary. The maintainer confirmed three on 2026-12-05: D4, D10 and the host binary rule (DONT13). Two remain open: D7 (writer ownership) and M03 (the `native_rule_bootstrap` feature). Revision 3 rewrites both from new evidence: Echo's WAL already enforces a single writer, and Echo exposes package installation only behind `native_rule_bootstrap`.
+> Five items are marked **CRITICAL** because they can lose recorded history, change which data is authoritative, or run an unreviewed binary. The maintainer confirmed four on 2026-12-05: D4, D10, the host binary rule (DONT13) and the scope of the `native_rule_bootstrap` exception (M03). One remains open: D7, which revision 4 rewrites around Echo's model of one history per repository with each agent in its own strand.
 
 ## Contents
 
@@ -32,7 +32,7 @@ This RFC moves Graft's structural history from git-warp to Echo now, by copying 
 - [Feasibility gates](#feasibility-gates)
 - [Host design](#host-design)
 - [Operation outcomes and retries](#operation-outcomes-and-retries)
-- [Writer ownership](#writer-ownership)
+- [One history, many strands](#one-history-many-strands)
 - [Data model](#data-model)
 - [Identity](#identity)
 - [Observation provenance](#observation-provenance)
@@ -82,8 +82,8 @@ Review A (2026-12-05) accepted option C with normative amendments and authorized
 | D1, D2, D3, D5, D6, D8, D9, D11 | Accepted by review A with the amendments recorded in [Decisions](#decisions) |
 | D4, D10 | **CRITICAL**; accepted by review A and confirmed by the maintainer (2026-12-05) |
 | DONT13 host binary rule | **CRITICAL**; confirmed by the maintainer (2026-12-05) |
-| D7 writer ownership | **CRITICAL**; awaiting maintainer confirmation of the revision 3 wording, which uses Echo's own writer lease |
-| M03 `native_rule_bootstrap` | **CRITICAL**; awaiting maintainer confirmation of the revision 3 wording, which scopes the feature to installing the generated package |
+| D7 one history, many strands | **CRITICAL**; revision 3 wording rejected by the maintainer; revision 4 rewritten around strands, awaiting confirmation |
+| M03 `native_rule_bootstrap` | **CRITICAL**; scope in P0-A confirmed by the maintainer (2026-12-05) |
 | Language name | Ambyte, confirmed by the maintainer (rename in progress) |
 | P0 feasibility, packaging and lifecycle experiments | Authorized to start |
 | Production cutover (B8) and git-warp removal (B9) | Not authorized |
@@ -108,7 +108,7 @@ mindmap
       graft-echo-host
       Wesley package
       Outcomes and retries
-      Writer ownership
+      One history, many strands
       Identity and provenance
       Basis publication
       Substrate authority
@@ -280,6 +280,7 @@ timeline
                : RFC 0001 revision 2
                : Maintainer confirms D4, D10, DONT13 and the Ambyte name
                : RFC 0001 revision 3
+               : Maintainer rejects revision 3's D7; RFC 0001 revision 4 adopts strands
 ```
 
 _Figure 7. The events behind this RFC. Both Echo prerequisites that ROADMAP item B3 names merged within two days of adoption; the remaining wait is on the application language's invocation corridor._
@@ -341,12 +342,12 @@ C4Context
         System(ts, "Graft TypeScript", "MCP, CLI, API, policy, tree-sitter parsing")
         System(host, "graft-echo-host", "Rust; Wesley-generated package; Echo warp-core")
     }
-    SystemDb(wal, "Echo WAL", "Per-repository directory under Graft storage, one writer")
+    SystemDb(wal, "Echo WAL", "One causal history per repository; one runtime holds the lease")
     System_Ext(repo, "User's Git repository", "Read-only source of commits and files")
     System_Ext(gitwarp, "git-warp sidecar", "Legacy; comparison and rollback asset until retirement")
     Rel(agent, ts, "Tool calls", "MCP stdio")
     Rel(ts, repo, "Reads commits and files")
-    Rel(ts, host, "Requests and readings", "JSONL")
+    Rel(ts, host, "Requests and readings per strand, through the daemon", "JSONL")
     Rel(host, wal, "Admits, ticks, recovers")
     Rel(ts, gitwarp, "Reads under the substrate authority rules")
 ```
@@ -355,7 +356,7 @@ _Figure 10. System context after the change. The agent's view does not change; t
 
 The proposal has five parts:
 
-1. **Host.** A Rust crate at `native/graft-echo-host/`, pinned to Echo by Git revision with a committed lockfile, with a versioned JSONL protocol, enforced single-writer ownership and fail-closed startup.
+1. **Host.** A Rust crate at `native/graft-echo-host/`, pinned to Echo by Git revision with a committed lockfile, with a versioned JSONL protocol and fail-closed startup. It is the one runtime for a repository's history, started by Graft's daemon, and each client works in its own strand.
 2. **Contract.** `schemas/graft-structural-history.graphql` gains construction and publication operations. Its generated Rust package is checked in, with a test that regenerating it reproduces the checked-in bytes and registered identities (Jim's `lawpack:replace-range:check` pattern).
 3. **Adapter.** A TypeScript `EchoHostStructuralReadingAdapter` implements `StructuralReadingPort` over the process transport. The existing mapping in `src/echo/structural-reading-adapter.ts` is kept; the invented kernel protocol is deleted.
 4. **Substrate authority.** A per-repository lifecycle (legacy, shadow, qualified, Echo authoritative, retired) decides which substrate answers each surface, replacing revision 1's three-way selector.
@@ -378,7 +379,7 @@ The feature is a policy boundary, not an access-control seal (ADR 0014). Enablin
 3. **Enforced:** a repository check, like Jim's production cutover guard, fails the build if the host's non-generated Rust names those constructors or registration calls.
 4. **Removal condition:** the exception ends when Echo offers package installation outside `native_rule_bootstrap`, or when Ambyte's invocation corridor replaces the Wesley package (D1).
 
-What remains for P0-A is to confirm with Echo's owner that installing a Wesley-generated package counts as "generated bootstrap code" under ADR 0014, as it does for Jim. **CRITICAL**: this uses a capability Echo's policy reserves, and needs maintainer confirmation of the scope above (M03).
+What remains for P0-A is to confirm with Echo's owner that installing a Wesley-generated package counts as "generated bootstrap code" under ADR 0014, as it does for Jim. **CRITICAL**: this uses a capability Echo's policy reserves; the maintainer confirmed the scope above on 2026-12-05 (M03).
 
 ### P0-B: graph reads through the intended corridor
 
@@ -401,7 +402,7 @@ The P0 gates turn the RFC's largest unknowns into the first deliverables, so the
 
 ## Host design
 
-The host is a single-writer process per repository storage namespace. Its job is narrow: admit Graft's generated operations, run Echo's ticks, answer governed readings, and recover from its WAL. It never parses source code, reads the user's repository or decides policy; those stay in TypeScript, as ROADMAP principle 4 requires.
+The host is the one runtime for a repository's history, started and owned by Graft's daemon; every client reaches it through the daemon, in its own strand. Its job is narrow: admit Graft's generated operations, run Echo's ticks, answer governed readings, and recover from its WAL. It never parses source code, reads the user's repository or decides policy; those stay in TypeScript, as ROADMAP principle 4 requires.
 
 ### Types
 
@@ -457,7 +458,7 @@ stateDiagram-v2
     Absent --> Verifying: first Echo-backed request
     Verifying --> FailedClosed: binary missing, digest or version mismatch
     Verifying --> Claiming: binary and contract compatible
-    Claiming --> FailedClosed: another writer holds the namespace, or exclusivity cannot be established
+    Claiming --> FailedClosed: lease held by a runtime Graft cannot reach, or storage where the lease cannot be trusted
     Claiming --> Recovering: ownership acquired, WAL exists
     Claiming --> Ready: ownership acquired, empty namespace
     Recovering --> Ready: replay complete
@@ -482,10 +483,10 @@ _Figure 12. Host lifecycle. Revision 2 adds compatibility verification and write
 Two formats cross the process boundary. Between TypeScript and the host, each request and response is one JSON object on one line with a `requestId`, a `kind` and a protocol version, as in Jim's `HostRequest` enum. Frame size, pending requests, queue depth and response size are bounded (M15); stdout carries protocol frames only and diagnostics go to stderr (M17). Listing 1 is an illustrative request.
 
 ```json
-{"protocol": 1, "requestId": 7, "kind": "dead-symbols", "repositoryKey": "example-repo", "basisId": "example-basis", "maxSymbols": 200}
+{"protocol": 1, "requestId": 7, "kind": "dead-symbols", "repositoryKey": "example-repo", "strand": "example-session", "basisId": "example-basis", "maxSymbols": 200}
 ```
 
-_Listing 1. An illustrative JSONL request from TypeScript to `graft-echo-host` (not runnable: the host does not exist yet). It names a published basis by id rather than an unpinned "latest", so the answer is tied to a basis whose coverage is known; final field names are set by the design packet._
+_Listing 1. An illustrative JSONL request from TypeScript to `graft-echo-host` (not runnable: the host does not exist yet). It names the client's strand and a published basis by id rather than an unpinned "latest", so the answer is tied to a lane and a basis whose coverage is known; final field names are set by the design packet._
 
 Inside the host, every mutation becomes an Echo EINT v1 envelope before it reaches the WAL. Figure 13 shows its layout, taken from Echo's `echo-wasm-abi` at the pinned commit.
 
@@ -500,7 +501,7 @@ title EINT v1 intent envelope
 
 _Figure 13. The EINT v1 envelope (`crates/echo-wasm-abi/src/lib.rs:128` at Echo `1aac89b8`). The `vars` field is variable-length and drawn as one word; Graft never builds these bytes by hand, because the generated package packs them (M02)._
 
-The host is a small, single-writer Rust process that verifies itself before it touches the WAL and speaks two bounded, well-defined formats.
+The host is a small Rust process, one per repository, that verifies itself before it touches the WAL and speaks two bounded, well-defined formats.
 
 ## Operation outcomes and retries
 
@@ -533,24 +534,78 @@ Three rules govern retries:
 
 Keeping the stages separate is what lets a crashed index resume without losing or duplicating facts.
 
-## Writer ownership
+## One history, many strands
 
-One writer per repository's history was a topology in revision 1; review A required it to be an enforced invariant. The reason is that Graft routinely runs several processes against one repository: each agent session starts its own `graft serve`, and the daemon, CLI commands and hooks run alongside them. If two of those processes appended to one WAL, each would hold its own in-memory graph, their entries would interleave in one log, and recovery would replay a history neither process actually had. A receipt one process returned could then fail to reproduce. That is silent corruption of recorded history, so this section is **CRITICAL**.
+Revision 3 treated several Graft processes on one repository as competing writers, and answered "busy" to all but one. The maintainer rejected that: Echo's model is one causal history per repository, in which each agent works in its own isolated strand. Agents do not interact, and there is a single copy of the history they share. This section describes that model and what Graft has to build to use it (D7). It stays **CRITICAL**, because it decides who can write which part of a repository's recorded history.
 
-Echo already enforces most of this. At `1aac89b8` its filesystem WAL takes an exclusive OS file lock, `writer-epoch.lock`, with a non-blocking `try_lock`, and refuses a second writer with `WriterEpochLeaseUnavailable` (`crates/warp-core/src/causal_wal.rs:9043-9058`). Every writer session also opens a writer epoch with a storage fencing token chained to the previous epoch, and a mismatched token is refused with `WriterEpochFencingMismatch` (`causal_wal.rs:1603-1606`). Graft uses that lease and does not build a second lock of its own (M07).
+### What Echo provides
 
-Echo's lease protects one WAL directory. It cannot know that two different directories hold the same repository's history. Graft owns the parts the lease cannot see:
+Echo keeps witnessed causal history, not a mutable graph; a graph is a reading of that history at a coordinate ("There Is No Graph", and `docs/architecture/sliced-readings-and-copy-on-write-strands.md` at `1aac89b8`). A **strand** is a named lane forked from a base worldline at an exact, immutable coordinate, with its own writer heads and its own divergence (`docs/invariants/STRAND-CONTRACT.md`, INV-S1, INV-S2, INV-S7, INV-S8). Writing to a strand appends to that strand and never mutates its fork basis or its parent (`docs/topics/StrandsAndBraids.md`). When the parent moves, a strand reports whether the movement touched what it owns (INV-S10). Joining strands back is a separate, named act: settlement through braids, which may produce merged outcomes, plurality, conflict or obstruction.
 
-1. **One directory per repository.** Graft derives the WAL directory from a canonical repository identity, so aliases, symlinks and several worktrees of one repository resolve to one directory, whose lease then excludes the second host. Getting this wrong would let two hosts lock two directories and record two divergent histories for one repository.
-2. **A second host is a normal case.** When a host gets `WriterEpochLeaseUnavailable`, Graft reports the history busy or routes the request to the host that holds the lease (C02); it never deletes the lock or opens a fresh WAL elsewhere.
-3. **Unreliable storage is refused.** OS file locks are not reliable on every network filesystem, so a WAL directory on storage where Graft cannot trust the lock is refused rather than attempted.
-4. **Tests prove it.** The conformance suite starts two hosts on one repository, through a symlink, and from two worktrees, and asserts that exactly one becomes the writer.
+One runtime owns that history. Echo's filesystem WAL holds an operating-system writer lease for the active epoch, and "a second live process cannot append, close, or replace that epoch" (`docs/topics/WAL.md`, writer lease section; `crates/warp-core/src/causal_wal.rs:9043-9058`). The lease is not a limit on how many agents can work: it means the many agents reach the history through one runtime, each in its own strand, rather than through one process each.
 
-Echo provides the lock; Graft makes sure every route to one repository's history reaches that one lock.
+The trusted host already has a strand profile for this. `TrustedRuntimeHost::fork_local_operation_strand_v1` records a `TopologyStrandForkRecorded` entry before exposing the fork, allows one writer head per strand, takes a label of 1 to 64 bytes, and retains at most 64 forks; reusing a source-worldline and label pair returns the original strand, and recovery rebuilds the forks at their recorded coordinates (`docs/architecture/application-contract-hosting.md`, "Retained alternatives in the trusted local host", at `1aac89b8`). Figure 15 shows the shape for Graft.
+
+```mermaid
+flowchart TB
+    subgraph clients[Graft clients]
+        a1[Agent session 1]
+        a2[Agent session 2]
+        cli[CLI command]
+        idx[Committed-history indexer]
+    end
+    subgraph daemon[Graft daemon, one per user]
+        sess[Session host: binds each client to a strand]
+    end
+    subgraph host[graft-echo-host for this repository: one runtime, holds the WAL lease]
+        base[(Base worldline: commit-derived structural history)]
+        s1[Strand: session 1]
+        s2[Strand: session 2]
+        s3[Strand: CLI]
+    end
+    a1 --> sess
+    a2 --> sess
+    cli --> sess
+    idx --> sess
+    sess -->|writes and reads| s1
+    sess -->|writes and reads| s2
+    sess -->|writes and reads| s3
+    sess -->|sole writer head| base
+    base -.->|fork at a published basis| s1
+    base -.->|fork at a published basis| s2
+    base -.->|fork at a published basis| s3
+```
+
+_Figure 15. One history per repository, one strand per client. Strands share the base history before their fork point and own only what they append; a client never writes another client's strand or the base worldline directly._
+
+### How Graft uses it
+
+1. **One runtime per repository.** Graft's existing same-user daemon (`src/mcp/daemon-session-host.ts`, `src/mcp/daemon-storage-ownership.ts`) starts and owns the repository's `graft-echo-host`. Clients do not spawn hosts of their own; they reach the host through their daemon session. Jim's one-process-per-editor stdio transport therefore changes for Graft: the host serves the daemon, and the daemon multiplexes clients.
+2. **One directory per repository.** The WAL directory is derived from a canonical repository identity, so aliases and symlinks reach the same history. Echo's lease remains the guarantee that only one runtime writes it, and Graft builds no lock of its own (M07).
+3. **The base worldline holds what all agents share.** Structural facts derived from commits, and the published bases built from them, are written to the base worldline by one writer: the daemon's committed-history indexer.
+4. **Each client works in its own strand.** A daemon session forks a strand from the base worldline at a published basis when it binds, labelled with its session identity. Everything particular to that client goes there: observations of its worktree's uncommitted state (ROADMAP B6, "one per worktree and actor lane"), speculative bases, and any later counterfactual analysis. Two agents therefore never see each other's uncommitted observations, and neither can disturb the shared history.
+5. **Reads are explicit about their lane.** A reading names the strand and basis it was answered at, and reports the strand's basis posture when the base has moved since the fork (INV-S10).
+6. **Promotion is a settlement, not a write.** Moving anything from a strand into the base worldline goes through Echo's settlement law. The first milestone does not need it, because committed history is written to the base directly.
+7. **A host that cannot start is reported, not replaced.** If the lease is held by a runtime Graft cannot reach, or the WAL directory is on storage where the lease cannot be trusted, Graft reports the history unavailable. It never deletes the lock or opens a second WAL elsewhere.
+
+### What Echo does not yet provide
+
+Four limits at `1aac89b8` shape the design, and each becomes a question for the P0 gates or for Echo:
+
+| Limit | Evidence | Consequence for Graft |
+| --- | --- | --- |
+| Copy-on-write strands are an accepted design but not implemented; a fork copies provenance history | `docs/topics/StrandsAndBraids.md`; `coordinator.rs:2715-2729` ("copies provenance history") | Fork cost grows with the history; P0-C measures forking at a realistic repository size |
+| INV-S3 says a strand does not outlive the session that created it (v1), while the trusted host's retained-fork profile records forks and recovers them | `STRAND-CONTRACT.md` INV-S3; application-contract-hosting "Retained alternatives" | Which strands survive a daemon restart must be confirmed with Echo before B6 relies on it |
+| The retained-fork profile allows at most 64 forks | Same section | Strands are recycled when daemon sessions end; more than 64 live sessions per repository is unsupported until Echo raises the limit |
+| The retained-fork driver does not merge, promote or settle | Same section | Promotion from a strand to the base waits for a settlement path; it is not on the first milestone's path |
+
+_Table 3. Strand limits at the pinned Echo commit. None blocks the first milestone, but the first and second shape B6._
+
+Echo supplies one guarded history and isolated strands; Graft supplies the routing that puts each client in its own strand and keeps the base worldline's single writer.
 
 ## Data model
 
-The data model is the one Graft's schema already declares; this RFC adds construction and publication operations and the identity and provenance fields in the next two sections. Figure 15 shows the entities as `schemas/graft-structural-history.graphql` defines them today.
+The data model is the one Graft's schema already declares; this RFC adds construction and publication operations and the identity and provenance fields in the next two sections. Figure 16 shows the entities as `schemas/graft-structural-history.graphql` defines them today.
 
 ```mermaid
 erDiagram
@@ -587,7 +642,7 @@ erDiagram
     }
 ```
 
-_Figure 15. Structural-history entities from the schema (types at lines 92 to 241; attributes abridged). Every reading points at its basis and carries evidence of its substrate, which is what makes comparison possible; the schema does not yet carry publication state, logical identity or observation profile._
+_Figure 16. Structural-history entities from the schema (types at lines 92 to 241; attributes abridged). Every reading points at its basis and carries evidence of its substrate, which is what makes comparison possible; the schema does not yet carry publication state, logical identity or observation profile._
 
 Storage follows the content-addressed model ROADMAP item B3 takes from Jim's design DL-0159: immutable nodes hashed over their facts and ordered children, so an unchanged symbol keeps its node id across bases. Immutable extraction results are stored separately from relation-resolution results, which change when the resolver changes (S02), and deduplicated across commits and branches where the semantics permit (S03). Re-indexing an unchanged basis must not accumulate equivalent facts without bound.
 
@@ -595,7 +650,7 @@ The schema already models the entities; the work is adding construction, publica
 
 ## Identity
 
-Content addressing is a storage strategy, not an ontology. A text rope has one kind of identity; structural history has at least four, and confusing them produces wrong answers. Take `calculateTax` changing its rate from `0.1` to `0.2` between two commits: its content changed, but it is plausibly the same function. Two identical functions in different files share a content fingerprint but are different entities. Table 3 lists the identity domains this RFC requires (M11).
+Content addressing is a storage strategy, not an ontology. A text rope has one kind of identity; structural history has at least four, and confusing them produces wrong answers. Take `calculateTax` changing its rate from `0.1` to `0.2` between two commits: its content changed, but it is plausibly the same function. Two identical functions in different files share a content fingerprint but are different entities. Table 4 lists the identity domains this RFC requires (M11).
 
 | Identity | Answers | Example |
 | --- | --- | --- |
@@ -604,7 +659,7 @@ Content addressing is a storage strategy, not an ontology. A text rope has one k
 | Occurrence | Which observation or admitted operation recorded it? | Indexing run 42's parser-run operation |
 | Basis | In which structural world was it observed? | The published basis for commit `example-sha` under profile `example-profile` |
 
-_Table 3. Identity domains. Each answers a different question, and none can be derived from another in general._
+_Table 4. Identity domains. Each answers a different question, and none can be derived from another in general._
 
 A fifth concept, **lineage**, is the evidence connecting entities across bases. Renames, moves, extractions, merges and splits are lineage questions that hashes cannot settle. Logical continuity is either evidenced (for example by a recorded rename) or reported as inferred, with the inference named; Graft does not invent certainty where the source history is ambiguous (DONT05). Graft's existing `sid:*` identity becomes the name of a lineage, as ROADMAP item C1 already proposes.
 
@@ -612,7 +667,7 @@ Four identities and an explicit lineage relation keep "same content", "same enti
 
 ## Observation provenance
 
-A Git commit is not a structural observation. Git records bytes and the relationships between commits; Graft records what an observer extracted from those bytes under particular conditions. A repository parsed in October with parser version A and re-indexed in December with parser version B can yield different structural facts from the same commit. Table 4 lists the dimensions every observation records (M10, M12).
+A Git commit is not a structural observation. Git records bytes and the relationships between commits; Graft records what an observer extracted from those bytes under particular conditions. A repository parsed in October with parser version A and re-indexed in December with parser version B can yield different structural facts from the same commit. Table 5 lists the dimensions every observation records (M10, M12).
 
 | Dimension | Example |
 | --- | --- |
@@ -623,7 +678,7 @@ A Git commit is not a structural observation. Git records bytes and the relation
 | Observation occurrence | The indexing run that produced it |
 | Migration provenance | Native, imported or reconstructed evidence |
 
-_Table 4. Provenance dimensions of a structural observation. `echo-native` states where an operation executed; it does not state that the observation is contemporaneous with the commit it describes._
+_Table 5. Provenance dimensions of a structural observation. `echo-native` states where an operation executed; it does not state that the observation is contemporaneous with the commit it describes._
 
 The existing evidence labels (`echo-native`, `git-warp-imported`, `fallback-translated`) cover only the substrate and migration dimensions. The schema's `StructuralEvidenceKind` and the evidence types in `src/ports/structural-reading.ts` will be extended with the others in a versioned schema change, rather than replaced. Observations also stay subject to the confidential-file policy at every stage: parsing, persistence in the WAL, diagnostics and migration (M19).
 
@@ -631,7 +686,7 @@ Recording the observation profile and origin is what lets Graft say not only wha
 
 ## Basis construction and publication
 
-Review A identified this as the largest gap in revision 1. Indexing one commit can take hundreds or thousands of operations across many ticks. If an agent asks for dead symbols when 90% of a commit is indexed, the absence of a reference could mean six different things: the symbol is unreferenced; the referencing file is not indexed; resolution has not finished; a parser failed; a confidential file was excluded; or an operation was admitted but has not committed. A reading that cannot tell these apart cannot make a negative claim. Graft therefore separates **constructing** a basis from **publishing** it (D6, M05). Figure 16 shows a basis's states; operation names are illustrative.
+Review A identified this as the largest gap in revision 1. Indexing one commit can take hundreds or thousands of operations across many ticks. If an agent asks for dead symbols when 90% of a commit is indexed, the absence of a reference could mean six different things: the symbol is unreferenced; the referencing file is not indexed; resolution has not finished; a parser failed; a confidential file was excluded; or an operation was admitted but has not committed. A reading that cannot tell these apart cannot make a negative claim. Graft therefore separates **constructing** a basis from **publishing** it (D6, M05). Figure 17 shows a basis's states; operation names are illustrative.
 
 ```mermaid
 stateDiagram-v2
@@ -650,7 +705,7 @@ stateDiagram-v2
     Abandoned --> [*]
 ```
 
-_Figure 16. Lifecycle of a structural basis. Only `Published` bases are offered to ordinary readings; an incomplete basis persists durably and can be inspected, resumed, diagnosed or queried explicitly with incomplete coverage, but never as a finished basis._
+_Figure 17. Lifecycle of a structural basis. Only `Published` bases are offered to ordinary readings; an incomplete basis persists durably and can be inspected, resumed, diagnosed or queried explicitly with incomplete coverage, but never as a finished basis._
 
 The rules:
 
@@ -663,7 +718,7 @@ Echo supplies transactional transitions; Graft supplies the domain law that says
 
 ## Substrate authority
 
-Revision 1 proposed a three-way selector (`git-warp`, `echo`, `echo-with-fallback`) and relied on labels to keep fallback honest. Review A showed that a correctly labelled fallback can still answer a different question: git-warp may have indexed different commits, used a different resolver, or lack recently retained observations. This revision replaces the selector with an explicit lifecycle per repository and per surface, separating migration state, read authority and fallback policy (D10). Figure 17 shows the lifecycle.
+Revision 1 proposed a three-way selector (`git-warp`, `echo`, `echo-with-fallback`) and relied on labels to keep fallback honest. Review A showed that a correctly labelled fallback can still answer a different question: git-warp may have indexed different commits, used a different resolver, or lack recently retained observations. This revision replaces the selector with an explicit lifecycle per repository and per surface, separating migration state, read authority and fallback policy (D10). Figure 18 shows the lifecycle.
 
 ```mermaid
 stateDiagram-v2
@@ -688,7 +743,7 @@ stateDiagram-v2
     end note
 ```
 
-_Figure 17. Substrate authority lifecycle for one surface of one repository. Cutover and rollback are explicit administrative operations (M20), never side effects of a failed request._
+_Figure 18. Substrate authority lifecycle for one surface of one repository. Cutover and rollback are explicit administrative operations (M20), never side effects of a failed request._
 
 The rules:
 
@@ -701,7 +756,7 @@ Authority changes only through named operations, so an answer's substrate is alw
 
 ## Read and write paths
 
-There are two paths: indexing constructs and publishes bases, and readings query published bases. Figure 18 shows how a reading is routed.
+There are two paths: indexing constructs and publishes bases, and readings query published bases. Figure 19 shows how a reading is routed.
 
 ```mermaid
 flowchart TD
@@ -722,9 +777,9 @@ flowchart TD
     un2 --> resp
 ```
 
-_Figure 18. Routing one reading by authority state. In the authoritative state there is no automatic fallback, and in the qualified state fallback requires an equivalent question._
+_Figure 19. Routing one reading by authority state. In the authoritative state there is no automatic fallback, and in the qualified state fallback requires an equivalent question._
 
-Figure 19 follows the construction of one basis and one reading through the processes, with the outcome stages kept distinct.
+Figure 20 follows the construction of one basis and one reading through the processes, with the outcome stages kept distinct.
 
 ```mermaid
 sequenceDiagram
@@ -763,9 +818,9 @@ sequenceDiagram
     T->>T: Attach terms, provenance and evidence label
 ```
 
-_Figure 19. Constructing, publishing and reading one basis. Durable, committed and published are separate steps, and the reading names the published basis it was answered at._
+_Figure 20. Constructing, publishing and reading one basis. Durable, committed and published are separate steps, and the reading names the published basis it was answered at._
 
-Figure 20 shows the same path from the agent's side, with satisfaction scores that are the author's judgement.
+Figure 21 shows the same path from the agent's side, with satisfaction scores that are the author's judgement.
 
 ```mermaid
 journey
@@ -782,13 +837,13 @@ journey
       Authoritative surface: unavailable with reason: 2: Agent
 ```
 
-_Figure 20. The agent's journey (scores are judgement). Revision 2 trades some availability for honesty: an authoritative surface reports unavailability instead of answering a different question._
+_Figure 21. The agent's journey (scores are judgement). Revision 2 trades some availability for honesty: an authoritative surface reports unavailability instead of answering a different question._
 
 Indexing builds and publishes bases; readings answer only at published bases, and say so.
 
 ## Packaging and distribution
 
-Packaging is the largest new cost that is not a capability question. Graft is installed with `npx @flyingrobots/graft`, and most of its users have no Rust toolchain, so a host built from source, as Jim's is, would make Echo-backed history unavailable to most users. Graft uses the approach of esbuild, Biome and SWC: one npm package per platform with a prebuilt binary, listed as `optionalDependencies`. Table 5 lists the packages (D3).
+Packaging is the largest new cost that is not a capability question. Graft is installed with `npx @flyingrobots/graft`, and most of its users have no Rust toolchain, so a host built from source, as Jim's is, would make Echo-backed history unavailable to most users. Graft uses the approach of esbuild, Biome and SWC: one npm package per platform with a prebuilt binary, listed as `optionalDependencies`. Table 6 lists the packages (D3).
 
 | Package | Contents | Built on |
 | --- | --- | --- |
@@ -799,7 +854,7 @@ Packaging is the largest new cost that is not a capability question. Graft is in
 | `@flyingrobots/graft-echo-host-linux-arm64-gnu` | `graft-echo-host` binary | Linux runner |
 | `@flyingrobots/graft-echo-host-win32-x64` | `graft-echo-host.exe` | Windows runner |
 
-_Table 5. Proposed npm packages (names illustrative). The supported platform matrix, including the Linux libc policy, is declared explicitly, and git-warp is not retired until every platform Graft intends to keep supporting has a working Echo installation path._
+_Table 6. Proposed npm packages (names illustrative). The supported platform matrix, including the Linux libc policy, is declared explicitly, and git-warp is not retired until every platform Graft intends to keep supporting has a working Echo installation path._
 
 Publishing from one Git tag is not enough: a publish can partly fail, npm can skip an optional dependency, and a user can install mismatched versions. Each release therefore carries a release identity that binds the whole deployed combination, shown in Listing 2, and publishes it as a manifest with binary hashes, target triples and contract fingerprints (S08).
 
@@ -840,7 +895,7 @@ The plan:
 4. **Import non-reconstructable observations**, including local history (ROADMAP B6), as `git-warp-imported` with their provenance (ROADMAP B7).
 5. **Keep a legacy migration manifest** listing what existed, what was rebuilt, what was imported and what was preserved, even when rebuilding is sufficient.
 
-Table 6 summarizes the expected treatment, pending the inventory.
+Table 7 summarizes the expected treatment, pending the inventory.
 
 | Data | Rebuildable from Git? | Treatment |
 | --- | --- | --- |
@@ -849,13 +904,13 @@ Table 6 summarizes the expected treatment, pending the inventory.
 | Semantic enrichment | Unknown until inventoried | Decided by the inventory |
 | Local history worldlines | No | Import as `git-warp-imported` |
 
-_Table 6. Expected treatment of stored git-warp data. Nothing is discarded until the inventory and derivability proof say it can be, and the manifest records every choice._
+_Table 7. Expected treatment of stored git-warp data. Nothing is discarded until the inventory and derivability proof say it can be, and the manifest records every choice._
 
 git-warp is not an enemy to eliminate: it is a working implementation, a source of historical evidence, a differential-testing partner and a rollback asset, and its value is extracted before it is retired.
 
 ## Migration plan
 
-The migration follows ROADMAP Track B, replaced at the front by the P0 gates and ordered by proof dependencies rather than a calendar (S09). Work with no dependency between it runs concurrently: packaging experiments, for example, do not wait for the final schema. Figure 21 shows the minimum logical dependencies; it does not require every activity to be serialized.
+The migration follows ROADMAP Track B, replaced at the front by the P0 gates and ordered by proof dependencies rather than a calendar (S09). Work with no dependency between it runs concurrently: packaging experiments, for example, do not wait for the final schema. Figure 22 shows the minimum logical dependencies; it does not require every activity to be serialized.
 
 ```mermaid
 flowchart TD
@@ -889,9 +944,9 @@ flowchart TD
     B8 --> B9
 ```
 
-_Figure 21. Gate-driven implementation DAG (replacing revision 1's Gantt chart). The P0 proofs precede investment in the production host, and packaging runs in parallel from the start._
+_Figure 22. Gate-driven implementation DAG (replacing revision 1's Gantt chart). The P0 proofs precede investment in the production host, and packaging runs in parallel from the start._
 
-Figure 22 shows the state of each item under this revision.
+Figure 23 shows the state of each item under this revision.
 
 ```mermaid
 kanban
@@ -919,9 +974,9 @@ kanban
     t18[B9 retirement]
 ```
 
-_Figure 22. Track B as this revision orders it (Done items from ROADMAP "Track A" and BEARING slices 4 to 7). BEARING slice 8, retained workspace observation, runs in parallel without weakening its requirements (D2)._
+_Figure 23. Track B as this revision orders it (Done items from ROADMAP "Track A" and BEARING slices 4 to 7). BEARING slice 8, retained workspace observation, runs in parallel without weakening its requirements (D2)._
 
-Figure 23 shows how the work lands as branches.
+Figure 24 shows how the work lands as branches.
 
 ```mermaid
 gitGraph
@@ -951,13 +1006,13 @@ gitGraph
     commit id: "dead symbols qualified"
 ```
 
-_Figure 23. Proposed branch and merge order (branch names illustrative). Spikes merge as recorded evidence; every merge leaves git-warp authoritative until an explicit cutover._
+_Figure 24. Proposed branch and merge order (branch names illustrative). Spikes merge as recorded evidence; every merge leaves git-warp authoritative until an explicit cutover._
 
 The migration is ROADMAP Track B with proof gates at the front, a dependency graph instead of a calendar, and cutover as a deliberate act.
 
 ## Acceptance criteria and verification
 
-Every claim this RFC makes about the finished system needs a test, recorded in a `test-plan.md` ledger in the style of agent-hub's topic ledgers. Revision 1's five requirements were a starting point; review A expanded them into the matrix in Table 7.
+Every claim this RFC makes about the finished system needs a test, recorded in a `test-plan.md` ledger in the style of agent-hub's topic ledgers. Revision 1's five requirements were a starting point; review A expanded them into the matrix in Table 8.
 
 | Test | Required evidence |
 | --- | --- |
@@ -970,7 +1025,8 @@ Every claim this RFC makes about the finished system needs a test, recorded in a
 | Crash after admission | Recovery resolves or accurately reports the original occurrence |
 | Crash during indexing | Construction resumes without losing or duplicating facts |
 | Crash after commitment | The original committed outcome is recoverable after response loss |
-| Concurrent hosts | A competing host cannot acquire WAL write authority |
+| Concurrent hosts | A competing runtime cannot acquire the WAL lease |
+| Strand isolation | Writes in one session's strand are invisible to another session and leave the base worldline unchanged |
 | Corrupt WAL | The host reports failure and never silently starts empty history |
 | Changed parser | Observations stay distinguishable across parser revisions |
 | Branch and merge history | Parent relationships and requested historical bases stay correct |
@@ -982,9 +1038,9 @@ Every claim this RFC makes about the finished system needs a test, recorded in a
 | Upgrade | Incompatible versions refuse safely; supported upgrades preserve evidence |
 | Rollback | Authority is restored by an explicit, tested procedure without silently losing newer observations |
 
-_Table 7. Verification matrix (from review A). Each row becomes one or more named tests in the ledger._
+_Table 8. Verification matrix (from review A). Each row becomes one or more named tests in the ledger._
 
-Parity is a witness, not a judge: if both substrates give the same wrong answer, parity is perfect and correctness is not. Expected results for fixtures are therefore specified independently of both substrates (M14), substrates are compared only at equivalent bases, scopes and profiles (M13), and known git-warp bugs are not preserved for the sake of matching (DONT07, D8). Figure 24 ties the first milestone's requirements to the suites that verify them.
+Parity is a witness, not a judge: if both substrates give the same wrong answer, parity is perfect and correctness is not. Expected results for fixtures are therefore specified independently of both substrates (M14), substrates are compared only at equivalent bases, scopes and profiles (M13), and known git-warp bugs are not preserved for the sake of matching (DONT07, D8). Figure 25 ties the first milestone's requirements to the suites that verify them.
 
 ```mermaid
 requirementDiagram
@@ -1012,9 +1068,9 @@ requirementDiagram
         risk: high
         verifymethod: test
     }
-    requirement exclusive_writer {
+    requirement strand_isolation {
         id: R5
-        text: "A second host cannot write the same namespace"
+        text: "Two sessions write in separate strands; neither sees or disturbs the other, and both share the base history"
         risk: high
         verifymethod: test
     }
@@ -1037,11 +1093,11 @@ requirementDiagram
     publication_suite - verifies -> truthful_coverage
     host_conformance_suite - verifies -> restart_recovery
     host_conformance_suite - verifies -> no_duplicate_on_indeterminate
-    host_conformance_suite - verifies -> exclusive_writer
+    host_conformance_suite - verifies -> strand_isolation
     oracle_fixtures - verifies -> independent_correctness
 ```
 
-_Figure 24. First-milestone requirements and the suites that verify them. Dead symbols is a good first slice because it is a negative claim: it forces Graft to get coverage right before anything else._
+_Figure 25. First-milestone requirements and the suites that verify them. Dead symbols is a good first slice because it is a negative claim: it forces Graft to get coverage right before anything else._
 
 Playback questions for the first milestone:
 
@@ -1081,7 +1137,7 @@ Review A set normative requirements in four strengths. This section restates the
 | M04 | Prove real structural graph reads against the actual pinned runtime | [P0-B](#p0-b-graph-reads-through-the-intended-corridor) |
 | M05 | A durable construction and publication protocol for structural bases | [Basis construction and publication](#basis-construction-and-publication) |
 | M06 | Distinguish incomplete coverage from complete-within-declared-scope coverage | Same |
-| M07 | Enforce exclusive WAL writer ownership, using Echo's writer lease (**CRITICAL**) | [Writer ownership](#writer-ownership) |
+| M07 | Enforce exclusive WAL writer ownership through Echo's lease: one runtime per repository, one strand per client (**CRITICAL**) | [One history, many strands](#one-history-many-strands) |
 | M08 | Idempotent retries across process failure using durable occurrence identity | [Operation outcomes and retries](#operation-outcomes-and-retries) |
 | M09 | Distinguish admission, settlement, commitment, publication and indeterminate outcomes | Same |
 | M10 | Bind parser observations to source bytes, parser, resolver and extraction configuration versions | [Observation provenance](#observation-provenance) |
@@ -1098,7 +1154,7 @@ Review A set normative requirements in four strengths. This section restates the
 | M21 | Preserve non-reconstructable legacy evidence before removing git-warp (**CRITICAL**) | [Existing git-warp data](#existing-git-warp-data) |
 | M22 | Use Ambyte as the canonical language name in new documentation, preserving historical identifiers | [Glossary](#appendix-a-glossary) |
 
-_Table 8. MUST requirements. Five are CRITICAL because they govern who may write history, what is authoritative, and what may be discarded._
+_Table 9. MUST requirements. Five are CRITICAL because they govern who may write history, what is authoritative, and what may be discarded._
 
 ### SHOULD
 
@@ -1117,14 +1173,14 @@ _Table 8. MUST requirements. Five are CRITICAL because they govern who may write
 | S11 | Preserve operation semantics across the Wesley-to-Ambyte transition, versioning incompatible identities explicitly |
 | S12 | A documented disaster-recovery procedure before enabling authoritative Echo storage |
 
-_Table 9. SHOULD recommendations. Each is expected unless the design packet records a reason not to._
+_Table 10. SHOULD recommendations. Each is expected unless the design packet records a reason not to._
 
 ### COULD
 
 | Id | Optional enhancement |
 | --- | --- |
 | C01 | Extract a shared native Echo hosting library once Jim and Graft show genuinely common requirements |
-| C02 | A repository-local host broker to reduce process startup and duplicated memory |
+| C02 | A repository-local host broker to reduce process startup and duplicated memory (now part of the design: the daemon owns the host and multiplexes clients) |
 | C03 | Cache parser outputs across repositories by content digest and observation profile, subject to isolation policy |
 | C04 | A Merkle structural manifest to speed completeness checks |
 | C05 | Receipt-backed historical query caching |
@@ -1132,7 +1188,7 @@ _Table 9. SHOULD recommendations. Each is expected unless the design packet reco
 | C07 | Structural-history export and verification tooling independent of the live host |
 | C08 | Investigate WASM after the native host is established and measured |
 
-_Table 10. COULD enhancements. None is on the critical path._
+_Table 11. COULD enhancements. None is on the critical path._
 
 ### DON'T
 
@@ -1154,13 +1210,13 @@ _Table 10. COULD enhancements. None is on the critical path._
 | DONT14 | Don't remove git-warp based solely on elapsed time or the absence of reported failures |
 | DONT15 | Don't let a transitional implementation become a permanent second application-authoring model |
 
-_Table 11. Prohibitions. DONT14 replaces revision 1's "one release of fallback telemetry" as the git-warp removal rule: removal waits on objective gates, not on time passing._
+_Table 12. Prohibitions. DONT14 replaces revision 1's "one release of fallback telemetry" as the git-warp removal rule: removal waits on objective gates, not on time passing._
 
 These requirements are the contract the implementation is reviewed against.
 
 ## Risks
 
-The proposal carries seven risks. Table 12 lists them with their mitigations.
+The proposal carries seven risks. Table 13 lists them with their mitigations.
 
 | Risk | Why it matters | Mitigation |
 | --- | --- | --- |
@@ -1172,13 +1228,13 @@ The proposal carries seven risks. Table 12 lists them with their mitigations.
 | Same-user trust | Host and TypeScript share filesystem authority; the process boundary is not a sandbox | State the boundary exactly; keep WAL paths out of app requests; Echo's writer lease |
 | Transitional package outlives its purpose | A second authoring model would split Graft's operation law | Retirement conditions in D1; S11; DONT15 |
 
-_Table 12. Risks and mitigations. The first three are capability risks that the P0 gates answer before the production host is built._
+_Table 13. Risks and mitigations. The first three are capability risks that the P0 gates answer before the production host is built._
 
 The risks are real but each has a gate or a rule that catches it early.
 
 ## Decisions
 
-Table 13 records each decision, review A's ruling and the amendment this revision applies. D1 to D5 keep their revision 1 numbers.
+Table 14 records each decision, review A's ruling and the amendment this revision applies. D1 to D5 keep their revision 1 numbers.
 
 | Id | Decision | Ruling (review A) | Amendment applied |
 | --- | --- | --- | --- |
@@ -1188,13 +1244,13 @@ Table 13 records each decision, review A's ruling and the amendment this revisio
 | D4 | Re-index instead of importing the commit index | Approved conditionally (**CRITICAL**; confirmed 2026-12-05) | Inventory writers, prove derivability per writer, record rebuilt facts as reconstructed, preserve what cannot be reproduced, keep a migration manifest |
 | D5 | The host as a separate package | Approved | Separates deployment artifacts, not domain ownership; no other restructuring |
 | D6 | Atomic basis publication | Added | [Basis construction and publication](#basis-construction-and-publication) |
-| D7 | One authoritative WAL writer per repository | Added (**CRITICAL**; revision 3 wording awaits confirmation) | Use Echo's writer lease; Graft owns one directory per repository, busy handling and storage refusal ([Writer ownership](#writer-ownership)) |
+| D7 | One history per repository; one strand per client | Added (**CRITICAL**; revision 4 wording awaits confirmation) | One runtime per repository, owned by the daemon, holds Echo's lease; the committed-history indexer is the base worldline's only writer; each client works in its own strand ([One history, many strands](#one-history-many-strands)) |
 | D8 | git-warp parity is differential evidence, not the specification | Added | Independent oracle (M14) |
 | D9 | Separate logical, content, occurrence and basis identity | Added | [Identity](#identity) |
 | D10 | Explicit substrate authority, cutover and rollback | Added (**CRITICAL**; confirmed 2026-12-05) | [Substrate authority](#substrate-authority) |
 | D11 | Graph-read and bulk-write feasibility before the full implementation | Added | [Feasibility gates](#feasibility-gates) |
 
-_Table 13. Decisions and rulings. D4, D10 and the DONT13 rule are confirmed; D7 and the M03 scope in [P0-A](#p0-a-authorship-legality-and-feature-set) await confirmation of their revision 3 wording before the ADR records them._
+_Table 14. Decisions and rulings. D4, D10, the DONT13 rule and the M03 scope in [P0-A](#p0-a-authorship-legality-and-feature-set) are confirmed; D7 awaits confirmation of its revision 4 wording before the ADR records it._
 
 All eleven decisions are ruled; five confirmations remain before the ADR.
 
@@ -1223,13 +1279,13 @@ The following were not checked, and are stated so that no reader takes them as v
 - No throughput, startup or recovery numbers exist for Graft-sized workloads.
 - Whether Echo can load a contract package at run time, rather than compiling it into the host binary, was not checked; Jim's corridor compiles it in, which is why each application ships its own host binary.
 - The Mermaid diagrams were rendered with `mmdc` 12.2.0 locally; GitHub's renderer was not checked.
-- The option scores (Figures 8, 9 and 20) are judgement.
+- The option scores (Figures 8, 9 and 21) are judgement.
 
 Each gap is a question for the P0 gates, the design packet or the maintainer, not a reason to delay the start.
 
 ## Appendix A: glossary
 
-Table 14 defines the terms this RFC uses.
+Table 15 defines the terms this RFC uses.
 
 | Term | Meaning |
 | --- | --- |
@@ -1253,7 +1309,7 @@ Table 14 defines the terms this RFC uses.
 | Authority state | Legacy, shadow, qualified, Echo authoritative or retired, per surface and repository |
 | Parity | Agreement of readings from both substrates at equivalent bases, scopes and profiles; a witness, not a judge |
 
-_Table 14. Glossary. Terms follow ROADMAP.md, Jim's README and review A where they overlap._
+_Table 15. Glossary. Terms follow ROADMAP.md, Jim's README and review A where they overlap._
 
 ## Appendix B: prior art
 
@@ -1268,7 +1324,7 @@ Jim supplies the working corridor, hello-echo the observation model, the unmerge
 
 ## Appendix C: evidence
 
-Table 15 lists the measurements and readings behind the factual claims, so each can be reproduced.
+Table 16 lists the measurements and readings behind the factual claims, so each can be reproduced.
 
 | Claim | Source |
 | --- | --- |
@@ -1289,7 +1345,7 @@ Table 15 lists the measurements and readings behind the factual claims, so each 
 | Package installation requires `native_rule_bootstrap` | Echo `crates/warp-core/src/trusted_runtime_host.rs:1945` and `contract_registry.rs:366-374` at `1aac89b8`; Jim `native/jedit-echo-host/src/host.rs:56` |
 | Echo's WAL takes an exclusive writer lock and fences writer epochs | Echo `crates/warp-core/src/causal_wal.rs:9043-9058` and `:1603-1606` at `1aac89b8` |
 
-_Table 15. Evidence for the factual claims in this RFC. Everything else is labelled as proposal, ruling, judgement or estimate._
+_Table 16. Evidence for the factual claims in this RFC. Everything else is labelled as proposal, ruling, judgement or estimate._
 
 ## Appendix D: principles from review A
 
