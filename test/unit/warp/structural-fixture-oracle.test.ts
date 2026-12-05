@@ -167,7 +167,7 @@ const REF_CASES: readonly RefCase[] = [
     id: "ref-same-file-only",
     promise: "use inside the defining file is not a reference from another file",
     guard:
-      "not calibrated on the git-warp path: its reference reading scans imports, and a file never imports itself, so no fault there can make same-file use count; kept as a guard for substrates that see same-file use",
+      "calibrated by an injected invalid observation (the reading counting the defining file itself), because the git-warp reading scans imports and a file never imports itself; see flyingrobots/graft#323",
     files: {
       "src/lib.ts": fn("alpha") + "export function user(): number { return alpha(); }\n",
     },
