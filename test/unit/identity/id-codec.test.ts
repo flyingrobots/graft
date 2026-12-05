@@ -206,4 +206,38 @@ describe("typed ID codec: kind table", () => {
     expect(new Set(prefixes).size).toBe(prefixes.length);
     for (const p of prefixes) expect(p).toMatch(/^[a-z]{2}_$/);
   });
+
+  // Frozen by the G0 contract (SURFACE_graft-managed-workspace-store.md and
+  // the slice-0 vectors): ws_/wi_/wv_/ts_/hb_/hs_/ca_/op_.
+  it("maps each kind to exactly its frozen G0 prefix", () => {
+    expect(Object.fromEntries(KINDS.map((k) => [k, ID_KINDS[k].prefix]))).toEqual({
+      workspace: "ws_",
+      incarnation: "wi_",
+      view: "wv_",
+      trackingScope: "ts_",
+      historyBinding: "hb_",
+      historyStore: "hs_",
+      consentAuthority: "ca_",
+      operationPlan: "op_",
+    });
+  });
+
+  it("encodes every kind with its frozen prefix", () => {
+    const digest = new Uint8Array(16);
+    expect(encodeTypedId("historyBinding", digest).startsWith("hb_")).toBe(true);
+    expect(encodeTypedId("operationPlan", digest).startsWith("op_")).toBe(true);
+  });
+});
+
+describe("typed ID codec: non-string guard", () => {
+  it.each([[undefined], [null], [42], [{}], [["ws_"]]])("rejects non-string %j as MALFORMED", (input) => {
+    let caught: unknown;
+    try {
+      decodeTypedId(input as unknown as string);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(IdCodecError);
+    expect((caught as IdCodecError).code).toBe("MALFORMED");
+  });
 });
