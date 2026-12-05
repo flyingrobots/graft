@@ -9,6 +9,7 @@ const ALLOWED_NODE_PATH_IMPORTS = new Set([
   "src/adapters/darwin-converter-sandbox.ts",
   "src/adapters/graft-root.ts",
   "src/adapters/node-paths.ts",
+  "src/adapters/pdf-text-converter.ts",
   "src/adapters/repo-paths.ts",
   "src/adapters/rotating-ndjson-log.ts",
   "src/api/repo-local-graft.ts",

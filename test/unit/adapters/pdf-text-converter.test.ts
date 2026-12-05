@@ -182,6 +182,8 @@ describe("adapters: pdftotext discovery", () => {
       expect(await findPdftotext([missing, notExec, good])).toBe(good);
       expect(await findPdftotext([missing, notExec])).toBeNull();
       expect(await findPdftotext(["pdftotext"])).toBeNull();
+      // A relative path that does resolve from the working directory is still rejected.
+      expect(await findPdftotext([path.relative(process.cwd(), good)])).toBeNull();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
