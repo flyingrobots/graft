@@ -1,12 +1,13 @@
 # git-warp sidecar writer inventory
 
-Graft writes to its git-warp sidecars from exactly three places, and none of their output can be rebuilt from Git alone with the same meaning. The commit index comes closest: its file bytes come from the `HEAD` blob, but its `adds`, `changes` and `removes` edges compare against whatever that sidecar last indexed, not against the commit's Git parent, and its import resolution reads the staging area rather than the `HEAD` tree. Local history records runtime events and has no Git source at all. Sidecars are also kept per repository, worktree and writer, not per repository, so one repository can have many. This report answers flyingrobots/graft#311 for ADR 0001, section 9.1 and decision D4, and was written on 2026-12-05 against `origin/main` at `dfa29e93`.
+Graft writes to its git-warp sidecars from exactly three places, and none of their output can be rebuilt from Git alone with the same meaning. The commit index comes closest: its file bytes come from the `HEAD` blob, but its `adds`, `changes` and `removes` edges compare against whatever symbol nodes that sidecar already holds for the file, including nodes local history wrote, not against the commit's Git parent, and its import resolution reads the staging area rather than the `HEAD` tree. Local history records runtime events and has no Git source at all. Sidecars are also kept per repository, worktree and writer, not per repository, so one repository can have many. This report answers flyingrobots/graft#311 for ADR 0001, section 9.1 and decision D4, and was written on 2026-12-04 against `origin/main` at `dfa29e93`.
 
 ## Contents
 
 - [Method](#method)
 - [Where writes happen](#where-writes-happen)
 - [What each writer records and whether it can be rebuilt](#what-each-writer-records-and-whether-it-can-be-rebuilt)
+- [The writers share a namespace](#the-writers-share-a-namespace)
 - [Where sidecars live](#where-sidecars-live)
 - [Consequences for the migration](#consequences-for-the-migration)
 - [Limits](#limits)
@@ -16,7 +17,7 @@ The sections move from evidence to interpretation, and the interpretation is lab
 
 ## Method
 
-The inventory reads source only; it does not open any user's sidecar. Every write to a git-warp graph goes through `patchGraph` in `src/warp/context.ts:28-34`, which wraps `WarpApp.patch`, so the writers are the callers of `patchGraph` plus every function that receives the `PatchBuilderV2` those callers create. Listing 1 shows the searches.
+The inventory reads source only; it does not open any user's sidecar. Every write to a git-warp graph goes through `patchGraph` in `src/warp/context.ts:26-32`, which wraps `WarpApp.patch`, so the writers are the callers of `patchGraph` plus every function that receives the `PatchBuilderV2` those callers create. Listing 1 shows the searches.
 
 ```bash
 grep -rn "patchGraph(" src
@@ -52,17 +53,30 @@ Each writer's output was compared against what Git can supply for the same commi
 | Commit index | `commit:{sha}` `tick` property | git-warp's Lamport clock for that writer | Not reproducible: depends on the writer's patch history | `index-head.ts:589`, `:595` |
 | Commit index | `file:` node, directory chain, outline symbols, AST nodes and AST snapshot | File bytes from `git show HEAD:<path>`, parser and grammar versions | Conditional: reproducible only under the same parser, grammar and extractor versions, which are not recorded | `index-head.ts:176-184`, `:533`, `:599-614`, `:631` |
 | Commit index | Import, re-export and qualified-reference edges | The file's AST, and `knownFiles` from `git ls-files` | Conditional: `git ls-files` lists the staging area, not the `HEAD` tree, so a file staged or removed at index time changes resolution | `index-head.ts:174-175`, `:247-253`, `:614-626` |
-| Commit index | `adds`, `changes` and `removes` edges from the commit to symbols, and removal of prior AST anchors and symbols | The symbols this sidecar recorded the last time it indexed the same file | Not reproducible from Git: they are relative to the sidecar's previous index of the file, which may be any earlier commit or none | `index-head.ts:562-570`, `:609-611`, `:633-644` |
+| Commit index | `adds`, `changes` and `removes` edges from the commit to symbols, and removal of prior AST anchors and symbols | Every `sym:` node the sidecar holds for the file: those from its previous index of the file, which may be any earlier commit or none, and those local history created | Not reproducible from Git: they depend on indexing order and on local-history activity (see [The writers share a namespace](#the-writers-share-a-namespace)) | `index-head.ts:562-570`, `:609-611`, `:633-644` |
 | Commit index | `calls` and type semantic edges | A `SemanticEnrichmentProvider` | Not written in production: no production caller passes a provider; invalidation of prior facts still runs | `index-head.ts:163-165`; `semanticProvider` appears only in `index-head.ts` and `test/unit/warp/lsp-semantic-enrichment.test.ts` |
-| Local history | Repository, worktree, session, strand, checkout-epoch, workspace-slice, actor, evidence, footprint, region and event nodes, with `follows`, `attributed_to`, `in_strand`, `captures_target` and related edges | Runtime events observed by the daemon and MCP server | Not reproducible: Git holds none of these inputs | `persisted-local-history-graph.ts:200-590` |
+| Local history | Repository, worktree, session, strand, checkout-epoch, workspace-slice, workspace-overlay, staged-target, actor, evidence, footprint, region and event nodes; `file:` and `sym:` nodes in the commit index's namespace; and `follows`, `attributed_to`, `in_strand`, `captures_target`, `references_file`, `targets_file`, `targets_symbol` and related edges | Runtime events observed by the daemon and MCP server | Not reproducible: Git holds none of these inputs | `persisted-local-history-graph.ts:81-111`, `:200-590` |
 
 _Table 2. Classification of every fact the writers record. Only the commit metadata is reproducible unconditionally; everything else needs recorded inputs that the current graph does not keep, or has no Git source at all._
 
 The inventory's central finding, which is interpretation rather than measurement, is that "rebuild the commit index from Git" would not reproduce the existing index. It would produce a different index: one whose change edges follow Git parentage instead of the order in which files happened to be indexed, and whose resolution follows the `HEAD` tree instead of the staging area. That may be the better index, but under ADR 0001 decision D4 it is a reconstruction, not the original observation.
 
+## The writers share a namespace
+
+The commit index and local history are not independent: they write into the same node namespace whenever they share a sidecar. Local history creates `file:<path>` nodes and `sym:` nodes through the same `SymIdCodec.encode` the indexer uses (`src/mcp/persisted-local-history-graph.ts:104-111`), for footprint paths (`:359-361`) and staged-target symbols (`:560-565`). Its `sym:` nodes carry only a `name`, no `signature`. Local history gets its graph from the workspace binding's `getWarp` (`src/mcp/workspace-router-runtime.ts:253-258`). The commit index finds a file's prior symbols by matching that ID pattern (`src/warp/index-head.ts:331`), then emits `adds`, `changes` and `removes` edges against them and deletes any prior symbol the current outline lacks (`:633-644`). Table 3 shows the effects when both write to one sidecar.
+
+| Local history wrote `sym:<path>:<name>`, and the next index of the file | Effect on the commit index | Effect on local history |
+| --- | --- | --- |
+| Finds the symbol in the outline | A `changes` edge, because the prior node has no signature and the current one has | Its node gains the indexer's properties |
+| Does not find the symbol | A `removes` edge for a symbol the index never recorded | Its node is deleted, so its `targets_symbol` edge loses its target |
+
+_Table 3. Interaction between the writers when they share a sidecar, traced by reading the code (not run). Whether a given pair shares a sidecar depends on their writer IDs (see [Where sidecars live](#where-sidecars-live))._
+
+The two writers' outputs therefore have to be migrated together, or separated by node origin first; neither is clean on its own.
+
 ## Where sidecars live
 
-Sidecar storage is keyed by repository, worktree and writer. `resolveWarpSidecarLocation` (`src/warp/sidecar.ts:322-347`) builds `<graph root>/<project>/<worktree>/<actor>/warp.git`, with the actor directory keyed by writer ID. Table 3 lists the writer IDs that production code creates.
+Sidecar storage is keyed by repository, worktree and writer. `resolveWarpSidecarLocation` (`src/warp/sidecar.ts:322-347`) builds `<graph root>/<project>/<worktree>/<actor>/warp.git`, with the actor directory keyed by writer ID. Table 4 lists the writer IDs that production code creates.
 
 | Writer ID | Built by | Used for |
 | --- | --- | --- |
@@ -70,13 +84,13 @@ Sidecar storage is keyed by repository, worktree and writer. `resolveWarpSidecar
 | `graft_session_<digest>` | `buildSessionWarpWriterId` (`writer-id.ts:24`) | Per-session bindings, and the CLI (`src/cli/warp-sidecar.ts:14`) |
 | `graft_monitor_<digest>` | `buildMonitorWarpWriterId` (`writer-id.ts:28`) | The background monitor's indexing (`src/mcp/persistent-monitor-runtime.ts:350`) |
 
-_Table 3. Writer IDs and their sidecars. Each ID gets its own bare repository, so one worktree accumulates one sidecar for the default writer, one for the monitor and one per session that wrote._
+_Table 4. Writer IDs and their sidecars. Each ID gets its own bare repository, so one worktree accumulates one sidecar for the default writer, one for the monitor and one per session that wrote._
 
 A repository's structural history is therefore split across many sidecars, each with its own indexing order and Lamport clock. ADR 0001 decision D7 calls for one authoritative logical history per registered repository, so migration has to decide how these sidecars map onto it.
 
 ## Consequences for the migration
 
-The findings change three assumptions in RFC 0001 and the migration plan. Table 4 states each and what follows.
+The findings change three assumptions in RFC 0001 and the migration plan. Table 5 states each and what follows.
 
 | Assumption | Finding | Consequence |
 | --- | --- | --- |
@@ -84,7 +98,7 @@ The findings change three assumptions in RFC 0001 and the migration plan. Table 
 | ROADMAP's six writers are the full list | The resolvers and enrichment write inside the commit index's patch; local history is a separate writer ROADMAP omits | Gate B7 inventories two writers, the commit index and local history, plus the unused full AST emitter |
 | One sidecar per repository | One sidecar per repository, worktree and writer ID | Migration maps many sidecars onto one history per registered repository; per-session and per-worktree content is a candidate for strands or retained observations (ADR 0001 sections 4 and 5) |
 
-_Table 4. Consequences for gates B6 and B7 and decision D4. None changes the ADR's decisions; all of them narrow what "reconstructable" can mean._
+_Table 5. Consequences for gates B6 and B7 and decision D4. None changes the ADR's decisions; all of them narrow what "reconstructable" can mean._
 
 Local history is the only data with no possible reconstruction, and it is also spread across per-session sidecars, so it is the part of the migration that most needs a provenance-preserving import.
 
@@ -102,7 +116,7 @@ These limits bound the inventory to Graft's own write paths in current source.
 
 The inventory feeds the migration work directly. These steps follow:
 
-1. Treat Table 2 as the classification input for flyingrobots/graft#230 and gate B7, which this inventory blocks.
+1. Treat Tables 2 and 3 as the classification input for flyingrobots/graft#230 and gate B7, which this inventory blocks.
 2. Record the observation profile (parser, grammar, extractor and resolver versions, and the file-list source) on every new observation, as ADR 0001 section 6 requires, so that future indexes are reconstructable.
 3. Decide, in the B6 and B7 design, how per-worktree and per-session sidecars map onto one repository history.
 4. Before B7 starts, sample real sidecars from long-running installations to find facts written by earlier versions.
