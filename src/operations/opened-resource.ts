@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+// © James Ross Ω FLYING•ROBOTS <https://github.com/flyingrobots>
+
+import type { WorkspaceReadView } from "./workspace-read-view.js";
+
+/**
+ * Handle-backed resources: an opened root and an opened file object (G2.5).
+ *
+ * Some authorized operations have no workspace. A docs-only grant may hold a
+ * directory without authority to discover the repository above it, and a
+ * file-handle grant holds one object and nothing else. Both are served here by
+ * holding what was opened, never by rediscovering it from a host path and
+ * never by inventing a workspace to satisfy a receipt.
+ *
+ * Neither handle exposes a host path. The resource scope names only an opaque
+ * id, so a receipt or diagnostic built from it cannot disclose the root or
+ * its parent. Knowing an id grants nothing: ids resolve only through
+ * `OpenedResourceTable` for the holder that opened them.
+ *
+ * Traversal beneath an opened root is delegated to a `BeneathRootOpener`. The
+ * race-safe per-platform implementations are G2.6; until a platform has one,
+ * `refusingBeneathRootOpener` fails closed rather than falling back to a
+ * pathname read.
+ */
+
+export type OpenedRootScope = { readonly kind: "opened-root"; readonly rootId: string };
+export type FileObjectScope = { readonly kind: "file-object"; readonly objectId: string };
+export type OpenedResourceScope = OpenedRootScope | FileObjectScope;
+
+export type OpenedResourceRefusalCode =
+  | "PATH_OUTSIDE_ROOT"
+  | "TRAVERSAL_UNSUPPORTED"
+  | "DUPLICATE_HANDLE_ID";
+
+/** A refused handle operation. Messages never carry host paths. */
+export class OpenedResourceRefusal extends Error {
+  constructor(
+    readonly code: OpenedResourceRefusalCode,
+    detail: string,
+  ) {
+    super(`opened resource refused (${code}): ${detail}`);
+    this.name = "OpenedResourceRefusal";
+  }
+}
+
+/**
+ * Opens a file beneath a root that is already held open.
+ *
+ * Receives only a root-relative path that has passed lexical validation. An
+ * implementation must still guarantee the opened object lies beneath the root
+ * when components change during traversal (symlinks, mounts, renames); that
+ * guarantee is G2.6. An implementation that cannot provide it must refuse.
+ */
+export interface BeneathRootOpener {
+  openBeneath(relativePath: string): Promise<Uint8Array>;
+}
+
+/** Reads an object that was opened when the handle was granted. It has no path. */
+export interface OpenedObjectReader {
+  readBytes(): Promise<Uint8Array>;
+}
+
+/** The opener for platforms without race-safe traversal: every read is refused. */
+export function refusingBeneathRootOpener(): BeneathRootOpener {
+  return {
+    openBeneath: () => Promise.reject(new OpenedResourceRefusal(
+      "TRAVERSAL_UNSUPPORTED",
+      "no race-safe beneath-root traversal is available on this platform",
+    )),
+  };
+}
+
+/**
+ * Lexical containment for a root-relative path. This is a floor, not the
+ * guarantee: it rejects spellings that name something outside or ambiguous,
+ * so the opener never sees them. Canonical scope encoding is G2.3.
+ */
+function assertRootRelative(path: string): void {
+  const invalid = path.length === 0
+    || path.startsWith("/")
+    || path.includes("\\")
+    || path.includes("\0")
+    || path.split("/").some((segment) => segment === "" || segment === "." || segment === "..");
+  if (invalid) {
+    throw new OpenedResourceRefusal(
+      "PATH_OUTSIDE_ROOT",
+      "path must be a non-empty root-relative path without '.', '..', empty segments, backslashes or NUL",
+    );
+  }
+}
+
+/**
+ * A directory held open on behalf of a grant. Implements `WorkspaceReadView`
+ * so existing analysis can read through it with no workspace behind it.
+ * Relative paths resolve against this root, never the daemon's cwd.
+ */
+export class OpenedRoot implements WorkspaceReadView {
+  constructor(
+    readonly rootId: string,
+    private readonly opener: BeneathRootOpener,
+  ) {}
+
+  resourceScope(): OpenedRootScope {
+    return { kind: "opened-root", rootId: this.rootId };
+  }
+
+  async readBytes(path: string): Promise<Uint8Array> {
+    assertRootRelative(path);
+    return this.opener.openBeneath(path);
+  }
+}
+
+/** One file object held open on behalf of a grant. It cannot reach anything else. */
+export class FileObjectHandle {
+  constructor(
+    readonly objectId: string,
+    private readonly reader: OpenedObjectReader,
+  ) {}
+
+  resourceScope(): FileObjectScope {
+    return { kind: "file-object", objectId: this.objectId };
+  }
+
+  readBytes(): Promise<Uint8Array> {
+    return this.reader.readBytes();
+  }
+}
+
+export interface ObjectOnlyReceiptFields {
+  readonly resourceScope: FileObjectScope;
+  readonly workspace: null;
+  readonly workspaceView: null;
+  readonly incarnation: null;
+  readonly storage: { readonly registry: "none"; readonly cache: "memory" };
+}
+
+/** The receipt fields for an object-only operation: no workspace is invented. */
+export function objectOnlyReceiptFields(handle: FileObjectHandle): ObjectOnlyReceiptFields {
+  return {
+    resourceScope: handle.resourceScope(),
+    workspace: null,
+    workspaceView: null,
+    incarnation: null,
+    storage: { registry: "none", cache: "memory" },
+  };
+}
+
+/** Supplies opaque handle ids. Ids must not be derived from host paths. */
+export interface OpenedResourceIdPort {
+  next(kind: OpenedResourceScope["kind"]): string;
+}
+
+type OpenedResource = OpenedRoot | FileObjectHandle;
+
+/**
+ * The handles each holder has opened. A holder is an opaque session identity
+ * (G2.1 authenticates it). An id resolves only for its holder, so learning an
+ * id from a receipt or another session confers no access.
+ */
+export class OpenedResourceTable {
+  private readonly entries = new Map<string, { holder: string; resource: OpenedResource }>();
+
+  constructor(private readonly ids: OpenedResourceIdPort) {}
+
+  openRoot(holder: string, opener: BeneathRootOpener): OpenedRoot {
+    const root = new OpenedRoot(this.issue("opened-root"), opener);
+    this.entries.set(root.rootId, { holder, resource: root });
+    return root;
+  }
+
+  openObject(holder: string, reader: OpenedObjectReader): FileObjectHandle {
+    const object = new FileObjectHandle(this.issue("file-object"), reader);
+    this.entries.set(object.objectId, { holder, resource: object });
+    return object;
+  }
+
+  resolve(holder: string, id: string): OpenedResource | null {
+    const entry = this.entries.get(id);
+    return entry !== undefined && entry.holder === holder ? entry.resource : null;
+  }
+
+  /** Releases a handle. Returns false when the holder does not hold it. */
+  release(holder: string, id: string): boolean {
+    if (this.resolve(holder, id) === null) return false;
+    return this.entries.delete(id);
+  }
+
+  private issue(kind: OpenedResourceScope["kind"]): string {
+    const id = this.ids.next(kind);
+    if (this.entries.has(id)) {
+      throw new OpenedResourceRefusal("DUPLICATE_HANDLE_ID", "id port reissued a live handle id");
+    }
+    return id;
+  }
+}
