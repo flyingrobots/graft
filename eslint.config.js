@@ -235,6 +235,27 @@ export default tseslint.config(
           selector: "ImportSpecifier[imported.name='homedir']",
           message: "Derive per-user paths from graftRootPath() in src/adapters/graft-root.ts.",
         },
+        // The hardened invocation builder skips the repo-local store preflight.
+        // Only src/git/hardened-git.ts may load its module, by any import form;
+        // everything else runs Git against a store through runInRepoLocalStore.
+        ...["ImportDeclaration", "ImportExpression", "ExportAllDeclaration", "ExportNamedDeclaration"].map((node) => ({
+          selector: `${node}[source.value=/hardened-git-invocation/]`,
+          message: "Run Git against a repo-local store through runInRepoLocalStore, which runs the preflight.",
+        })),
+      ],
+    },
+  },
+  {
+    // The one module allowed to load the hardened invocation builder. This
+    // restates the src/** homedir restriction, which it would otherwise drop.
+    files: ["src/git/hardened-git.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "ImportSpecifier[imported.name='homedir']",
+          message: "Derive per-user paths from graftRootPath() in src/adapters/graft-root.ts.",
+        },
       ],
     },
   },

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { runCli } from "../../../src/cli/main.js";
@@ -62,5 +63,32 @@ describe("cli: daemon status integration", () => {
     expect(stdout.text()).not.toContain("authorize workspace");
     expect(stdout.text()).not.toContain("pause monitor");
     expect(stdout.text()).not.toContain("resume monitor");
+  });
+  it("reports a legacy daemon that predates protocol negotiation as running with restart guidance instead of failing", async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "graft-daemon-legacy-root-"));
+    roots.push(rootDir);
+    const socketPath = path.join(rootDir, "daemon.sock");
+    const legacy = http.createServer((_req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise<void>((resolve) => legacy.listen(socketPath, resolve));
+    try {
+      const stdout = createBufferWriter();
+      const stderr = createBufferWriter();
+      const priorExitCode = process.exitCode;
+      await runCli({ cwd: rootDir, args: ["daemon", "status", "--socket", socketPath], stdout, stderr });
+      const exitCode = process.exitCode;
+      process.exitCode = priorExitCode;
+
+      expect(exitCode).toBeUndefined();
+      expect(stderr.text()).toBe("");
+      expect(stdout.text()).toContain(socketPath);
+      expect(stdout.text().toLowerCase()).toContain("running");
+      expect(stdout.text().toLowerCase()).toContain("legacy");
+      expect(stdout.text()).toContain("kill -TERM");
+    } finally {
+      await new Promise<void>((resolve) => legacy.close(() => { resolve(); }));
+    }
   });
 });

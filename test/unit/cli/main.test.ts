@@ -8,6 +8,7 @@ import {
   type RunCliOptions,
 } from "../../../src/cli/main.js";
 import type { DaemonStatusReadSnapshot } from "../../../src/cli/daemon-status-model.js";
+import { DAEMON_PROTOCOL_VERSION, DaemonProtocolIncompatibleError } from "../../../src/mcp/daemon-protocol.js";
 import { GRAFT_VERSION } from "../../../src/version.js";
 import { cleanupTestRepo, createTestRepo, git } from "../../helpers/git.js";
 import { createBufferWriter } from "../../helpers/init.js";
@@ -227,6 +228,43 @@ describe("cli: graft grouped surface", () => {
     expect(stderr.text()).toContain("No graft daemon is listening");
     expect(stderr.text()).toContain("Usage: graft serve [--runtime <repo-local|daemon>]");
     expect(process.exitCode).toBe(1);
+  });
+
+  it("prints the client protocol version without a git or daemon dependency", async () => {
+    const stdout = createBufferWriter();
+    await runCli({
+      cwd: "/tmp/example",
+      args: ["protocol-version"],
+      stdout,
+      stderr: createBufferWriter(),
+    });
+    expect(JSON.parse(stdout.text())).toEqual({
+      clientVersion: GRAFT_VERSION,
+      protocol: DAEMON_PROTOCOL_VERSION,
+    });
+  });
+
+  it("fails daemon serve clearly on protocol incompatibility and never falls back to repo-local", async () => {
+    const stdout = createBufferWriter();
+    const stderr = createBufferWriter();
+    let localStarts = 0;
+    await runCli({
+      cwd: "/tmp/example",
+      args: ["serve", "--runtime", "daemon"],
+      stdout,
+      stderr,
+      startServer: () => {
+        localStarts += 1;
+        return Promise.resolve();
+      },
+      startDaemonBridge: () => Promise.reject(new DaemonProtocolIncompatibleError(
+        "/tmp/example/graft.sock",
+        { compatible: false, reason: "major-mismatch", message: "Daemon protocol 9.0 is incompatible." },
+      )),
+    });
+    expect(localStarts).toBe(0);
+    expect(process.exitCode).toBe(1);
+    expect(stderr.text()).not.toBe("");
   });
 
   it("routes explicit daemon through the daemon starter", async () => {

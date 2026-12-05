@@ -1,46 +1,14 @@
-# GitHub Issues visibility and METHOD backlog mirroring
+# GitHub Issues as Graft's work tracker
 
-Graft keeps **execution truth** in `docs/method/backlog/` and `docs/design/`.
-GitHub Issues is the public entry layer for visibility, conversation, and
-triage.
+Graft keeps its pending work in GitHub Issues, each carrying `issue-dag/2` frontmatter that Taskalisk compiles into a dependency graph. Design and execution evidence stays in the repository: design packets in `docs/design/`, retros and witnesses under `docs/method/`. The METHOD backlog lanes and cards are retired (flyingrobots/graft#322); `docs/method/backlog/` is a frozen archive.
 
-## Is this already done by METHOD MCP?
+## Labels
 
-Not in this repo yet.
+Lanes and backlog cards are retired (flyingrobots/graft#322). Issues are the only tracker, and their order comes from `taskalisk plan`, not from labels. The `scope:*` and `p0`–`p3` labels remain optional triage hints; existing `lane:*` labels are historical.
 
-We currently have a `METHOD` process and MCP-compatible workflow data sources
-for METHOD lane views, but there is **no native in-repo daemon/bridge that
-auto-syncs GitHub Issues to `docs/method/backlog` and `docs/design`** yet.
-
-For now, synchronization is manual and deliberate:
-
-- issue opened or updated by humans
-- maintainer mirrors intent to markdown cards/designs before implementation
-- implementation work and retros continue in repo-native files
-
-## Why this split exists
-
-- Issues lowers the barrier for external contributors.
-- Backlog cards preserve high-fidelity process (`asap`, design packet,
-  red/green, retro, and release gates).
-- The mapping keeps one source of truth without hiding the project from
-  non-Method participants.
-
-## Label and lane mapping
-
-- `lane:asap` -> `docs/method/backlog/asap/`
-- `lane:up-next` -> `docs/method/backlog/up-next/`
-- `lane:bad-code` -> `docs/method/backlog/bad-code/`
-- `lane:cool-idea` -> `docs/method/backlog/cool-ideas/`
-- `p0`/`p1`/`p2`/`p3` -> severity in `docs/method/backlog/*` frontmatter
-
-These labels are the initial bootstrap set to create:
+These labels are the bootstrap set the label script creates:
 
 ```bash
-gh label create "lane:asap" --description "Track in docs/method/backlog/asap"
-gh label create "lane:up-next" --description "Track in docs/method/backlog/up-next"
-gh label create "lane:bad-code" --description "Track explicit technical debt in docs/method/backlog/bad-code"
-gh label create "lane:cool-idea" --description "Track non-blocking idea in docs/method/backlog/cool-ideas"
 gh label create "scope:core" --description "Core system scope"
 gh label create "scope:warp" --description "WARP ontology/path/causal scope"
 gh label create "scope:surface" --description "MCP/CLI/daemon surface scope"
@@ -82,7 +50,7 @@ That command is intentionally conservative:
 
 - Every open Issue carries `issue-dag/2` frontmatter; `taskalisk doctor` reports any that does not.
 - Every task Issue fills the template's Outcome, Scope, Out of scope, Prerequisites, Safe intermediate state and Acceptance sections.
-- The lane labels (`lane:*`) predate Taskalisk; how they relate to the Taskalisk frontier is open in a separate issue.
+- Decision (graft#322): METHOD lanes and backlog cards are retired. Issues are the only tracker and `lane:*` labels are not required. `docs/method/backlog/` is a frozen archive.
 
 ## Suggested issue template usage
 
@@ -105,12 +73,11 @@ An Issue opened without a template is unmodeled until it is given
 
 When opening a PR, include:
 
-- source Issue URL (if any),
-- created/updated backlog path(s),
+- the Taskalisk issue(s) it closes (`Closes flyingrobots/graft#N`),
 - design packet path (if required by METHOD),
 - what changed in terms of quality gates and tests.
 
 ## Operator quick command
 
 Run `pnpm gh:issues` on first setup or when labels drift.
-Run `pnpm gh:issues:check` to validate template/label and issue-backlog sync posture.
+Run `pnpm gh:issues:check` to check the issue templates and that every open issue carries `issue-dag/2` frontmatter.
