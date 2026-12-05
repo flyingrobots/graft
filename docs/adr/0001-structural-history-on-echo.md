@@ -7,14 +7,14 @@ audience: Graft maintainers and contributors implementing ROADMAP Track B
 visibility: public
 status: draft
 authors: [James Ross, Claude Opus 5.5]
-created: 2026-12-05T13:00:00-08:00
-updated: 2026-12-05T18:00:00-08:00
+created: 2026-12-04T20:30:01-08:00
+updated: 2026-12-04T23:50:00-08:00
 related: [../rfc/0001-structural-history-on-echo.md, ../../ROADMAP.md, ../BEARING.md, ../../schemas/graft-structural-history.graphql]
 ---
 
 # ADR 0001: Structural history on Echo
 
-Graft MUST migrate its structural history from git-warp to Echo through a pinned native Rust host, `graft-echo-host`, that installs a Wesley-generated contract-host package. This record is the editor's edition of ADR 0001, written on 2026-12-05 to replace the previous edition (commit `c417daf8` on branch `docs/rfc-echo-substrate`). It is a draft until it is ratified, and ratification records its actual approval date and revision in the front matter.
+Graft MUST migrate its structural history from git-warp to Echo through a pinned native Rust host, `graft-echo-host`, that installs a Wesley-generated contract-host package. This record is the editor's edition of ADR 0001, written on 2026-12-04 to replace the previous edition (commit `c417daf8` on branch `docs/rfc-echo-substrate`). It is a draft until it is ratified, and ratification records its actual approval date and revision in the front matter.
 
 ## Contents
 
@@ -73,7 +73,7 @@ Graft's dependency on git-warp is contained, and Jim has shown that the Echo cor
 
 _Table 2.1. Starting facts. Each gap in the last row becomes a gate in section 11._
 
-The previous edition of this ADR cited Echo `1aac89b8`, `docs/invariants/STRAND-CONTRACT.md`, `docs/topics/StrandsAndBraids.md`, `docs/topics/WAL.md`, `crates/warp-core/src/causal_wal.rs:9043-9058` and `crates/warp-core/src/trusted_runtime_host.rs:1945`. These are starting evidence references, not independently reverified capabilities. Relevant claims MUST be reproduced against the pin actually chosen. A newer pin requires the same conformance evidence; sharing Jim's pin is preferred, not mandatory.
+The previous edition of this ADR cited Echo `1aac89b8`, `docs/invariants/STRAND-CONTRACT.md`, `docs/topics/StrandsAndBraids.md`, `docs/topics/WAL.md`, `crates/warp-core/src/causal_wal.rs:9043-9058` and `crates/warp-core/src/trusted_runtime_host.rs:1946`. These are starting evidence references, not independently reverified capabilities. Relevant claims MUST be reproduced against the pin actually chosen. A newer pin requires the same conformance evidence; sharing Jim's pin is preferred, not mandatory.
 
 The evidence so far justifies starting, and every capability it does not prove is assigned to a gate.
 

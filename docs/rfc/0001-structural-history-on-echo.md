@@ -7,17 +7,17 @@ audience: Graft maintainers deciding and executing Track B in ROADMAP.md
 visibility: public
 status: accepted
 authors: [James Ross, Claude Opus 5.5]
-created: 2026-12-04T00:00:00-08:00
-updated: 2026-12-05T12:00:00-08:00
+created: 2026-12-04T17:01:57-08:00
+updated: 2026-12-04T23:50:00-08:00
 related: [../../ROADMAP.md, ../BEARING.md, ../design/CORE_first-retained-workspace-observation.md, ../../schemas/graft-structural-history.graphql, flyingrobots/graft#228, flyingrobots/echo#1097]
 ---
 
 # RFC 0001: Structural history on Echo
 
-This RFC moves Graft's structural history from git-warp to Echo now, by copying the corridor that Jim (the editor in the `jedit` repository) has shipped: a pinned native Rust host that registers a Wesley-generated Echo package and talks to TypeScript over JSON Lines. Graft is an application built on top of Echo, in the same way Jim is. Review A accepted the direction with normative amendments; revision 2 incorporated them, revision 3 applied the maintainer's first confirmations, and revision 4 replaces revision 3's writer-ownership design with Echo's model of one history per repository and one strand per agent. The governing distinction is the reviewer's: **Jim proved the corridor; Jim did not prove Graft's workload.** Implementation therefore starts with feasibility proofs for graph reads and bulk writes, and no production cutover is authorized until the gates in this document pass. Revision 1 was written on 2026-12-04 against Graft `origin/main` at `31681a19`, Jim at `b701341`, and Echo at the commit Jim pins, `1aac89b8`; revisions 2 and 3 were written on 2026-12-05, after review A and after the maintainer's confirmations.
+This RFC moves Graft's structural history from git-warp to Echo now, by copying the corridor that Jim (the editor in the `flyingrobots/jim-editor` repository, formerly `jedit`) has shipped: a pinned native Rust host that registers a Wesley-generated Echo package and talks to TypeScript over JSON Lines. Graft is an application built on top of Echo, in the same way Jim is. Review A accepted the direction with normative amendments; revision 2 incorporated them, revision 3 applied the maintainer's first confirmations, and revision 4 replaces revision 3's writer-ownership design with Echo's model of one history per repository and one strand per agent. The governing distinction is the reviewer's: **Jim proved the corridor; Jim did not prove Graft's workload.** Implementation therefore starts with feasibility proofs for graph reads and bulk writes, and no production cutover is authorized until the gates in this document pass. Revision 1 was written on 2026-12-04 against Graft `origin/main` at `31681a19`, Jim at `b701341`, and Echo at the commit Jim pins, `1aac89b8`; revisions 2 and 3 were written on 2026-12-04, after review A and after the maintainer's confirmations.
 
 > [!IMPORTANT]
-> Five items are marked **CRITICAL** because they can lose recorded history, change which data is authoritative, or run an unreviewed binary. The maintainer confirmed four on 2026-12-05: D4, D10, the host binary rule (DONT13) and the scope of the `native_rule_bootstrap` exception (M03). One remains open: D7, which revision 4 rewrites around Echo's model of one history per repository with each agent in its own strand.
+> Five items are marked **CRITICAL** because they can lose recorded history, change which data is authoritative, or run an unreviewed binary. The maintainer confirmed all five on 2026-12-04: D4, D10, the host binary rule (DONT13) and the scope of the `native_rule_bootstrap` exception (M03) explicitly, and D7 by accepting this RFC as-is. [ADR 0001](../adr/0001-structural-history-on-echo.md) records the decisions and governs where it refines them, as its D7 and D12 do for strands.
 
 ## Contents
 
@@ -74,22 +74,22 @@ The decisions are D1 to D11 in [Decisions](#decisions): five from revision 1, ac
 
 ## Status and resolution
 
-Review A (2026-12-05) accepted option C with normative amendments and authorized the P0 feasibility work, packaging and lifecycle experiments immediately, while withholding production cutover. Table 2 records the resolution as this document applies it.
+Review A (2026-12-04) accepted option C with normative amendments and authorized the P0 feasibility work, packaging and lifecycle experiments immediately, while withholding production cutover. Table 2 records the resolution as this document applies it.
 
 | Item | State |
 | --- | --- |
 | Direction (option C) | Accepted by review A |
 | D1, D2, D3, D5, D6, D8, D9, D11 | Accepted by review A with the amendments recorded in [Decisions](#decisions) |
-| D4, D10 | **CRITICAL**; accepted by review A and confirmed by the maintainer (2026-12-05) |
-| DONT13 host binary rule | **CRITICAL**; confirmed by the maintainer (2026-12-05) |
-| D7 one history, many strands | **CRITICAL**; revision 3 wording rejected by the maintainer; revision 4 rewritten around strands, awaiting confirmation |
-| M03 `native_rule_bootstrap` | **CRITICAL**; scope in P0-A confirmed by the maintainer (2026-12-05) |
+| D4, D10 | **CRITICAL**; accepted by review A and confirmed by the maintainer (2026-12-04) |
+| DONT13 host binary rule | **CRITICAL**; confirmed by the maintainer (2026-12-04) |
+| D7 one history, many strands | **CRITICAL**; revision 3 wording rejected by the maintainer; revision 4 wording confirmed by acceptance of this RFC (2026-12-04), and refined by ADR 0001 D7 and D12 |
+| M03 `native_rule_bootstrap` | **CRITICAL**; scope in P0-A confirmed by the maintainer (2026-12-04) |
 | Language name | Ambyte, confirmed by the maintainer (rename in progress) |
 | P0 feasibility, packaging and lifecycle experiments | Authorized to start |
 | Production cutover (B8) and git-warp removal (B9) | Not authorized |
-| Next document | An ADR recording the accepted decisions, then the implementation design packet in `docs/design/` |
+| Next document | [ADR 0001](../adr/0001-structural-history-on-echo.md), which records the decisions, then the implementation design packet in `docs/design/` |
 
-_Table 2. Resolution state. The document stays in `draft` status until the maintainer confirms D7 and M03 and approves this draft; the ADR follows that approval._
+_Table 2. Resolution state. The maintainer accepted this RFC as-is on 2026-12-04; ADR 0001 is the normative record from then on._
 
 Review A states that no further conceptual design round is needed; the remaining unknowns are evidence questions that the P0 gates answer.
 
@@ -218,7 +218,7 @@ git-warp is a contained dependency: one directory, one graph, nine tools and six
 
 ## What Jim proved
 
-Jim is a modal editor whose text lives in Echo, not in files. On 2026-12-01 its repository pinned Echo `1aac89b8`, and its README's "Current posture" section states that the production text path is Echo-hosted with no local fallback. Jim's path is the corridor ROADMAP's review ruling asked for ("a pinned Graft-owned Rust host"), and it runs against a real Echo build. This section describes the corridor and its limits precisely, because the proposal copies the corridor and must not inherit claims Jim never made.
+Jim is a modal editor whose text lives in Echo, not in files. On 2026-12-01 its repository pinned Echo `1aac89b8`, and its README's "Current posture" section[^2] states that the production text path is Echo-hosted with no local fallback. Jim's path is the corridor ROADMAP's review ruling asked for ("a pinned Graft-owned Rust host"), and it runs against a real Echo build. This section describes the corridor and its limits precisely, because the proposal copies the corridor and must not inherit claims Jim never made.
 
 ### The corridor
 
@@ -263,7 +263,7 @@ Jim proves that the corridor works against real Echo with restart recovery; ever
 
 ## What changed, and why now
 
-ROADMAP.md was adopted on 2026-10-21 with Track B ("off git-warp, onto Echo, authored in Edict") gated on language features and on Echo work that had not merged. Several of those gates have since opened, and the one that remains closed is the one this RFC routes around. Figure 7 puts the events in order.
+ROADMAP.md[^1] was adopted on 2026-10-21 with Track B ("off git-warp, onto Echo, authored in Edict") gated on language features and on Echo work that had not merged. Several of those gates have since opened, and the one that remains closed is the one this RFC routes around. Figure 7 puts the events in order.
 
 ```mermaid
 timeline
@@ -276,7 +276,7 @@ timeline
     2026-12-01 : Jim pins Echo 1aac89b8
                : Jim's production text path runs through Echo's tick
     2026-12-04 : RFC 0001 revision 1
-    2026-12-05 : Review A accepts option C with amendments
+    2026-12-04 : Review A accepts option C with amendments
                : RFC 0001 revision 2
                : Maintainer confirms D4, D10, DONT13 and the Ambyte name
                : RFC 0001 revision 3
@@ -285,7 +285,7 @@ timeline
 
 _Figure 7. The events behind this RFC. Both Echo prerequisites that ROADMAP item B3 names merged within two days of adoption; the remaining wait is on the application language's invocation corridor._
 
-ROADMAP item B3 lists its prerequisites as echo#921 merged, which it is (merged 2026-10-21), plus "the Edict features jedit's reference marks `PROPOSED`". Jim did not wait for those features: it shipped through a Wesley contract-host package and kept the application language as the replacement. ROADMAP principle 4 cites Echo ADR 0014, which forbids hand-written native Rust rules as an application authoring path and names Wesley as an approved contract language, so a Wesley-generated package is inside that rule. ADR 0014 also says the `native_rule_bootstrap` feature, which Jim enables, is limited to generated bootstrap code, internal fixtures and transitional engine tests, and that product crates must not use it as an authoring bypass; whether Graft may enable it is gate P0-A.
+ROADMAP item B3 lists its prerequisites as echo#921 merged, which it is (merged 2026-10-21), plus "the Edict features jedit's reference marks `PROPOSED`". Jim did not wait for those features: it shipped through a Wesley contract-host package and kept the application language as the replacement. ROADMAP principle 4 cites Echo ADR 0014[^3], which forbids hand-written native Rust rules as an application authoring path and names Wesley as an approved contract language, so a Wesley-generated package is inside that rule. ADR 0014 also says the `native_rule_bootstrap` feature, which Jim enables, is limited to generated bootstrap code, internal fixtures and transitional engine tests, and that product crates must not use it as an authoring bypass; whether Graft may enable it is gate P0-A.
 
 Graft already has most of what option C needs. `schemas/graft-structural-history.graphql` (310 lines) declares the structural types, eight read-only `@wes_op` queries and one mutation, `recordGitWarpImportBatch`. `src/echo/` holds 1,776 lines of codecs, a typed client and a reading adapter, written against a protocol (`graft.echo-kernel-command.v1`) that no Echo build implements and tested only against an in-memory fake. Option C keeps the schema and the reading adapter's mapping and replaces the invented protocol with Jim's.
 
@@ -370,7 +370,7 @@ Review A ranked graph-read capability as the primary feasibility risk, ahead of 
 
 ### P0-A: authorship legality and feature set
 
-This gate is now half answered by Echo's source. At `1aac89b8`, the only way to install any contract package, generated or not, is `TrustedRuntimeHost::register_contract_package`, which is compiled only with both `native_rule_bootstrap` and `trusted_runtime` enabled (`crates/warp-core/src/trusted_runtime_host.rs:1945`). Package preparation, which verifies the generated registry artifact before installing its handlers and observers, sits behind the same feature (`crates/warp-core/src/contract_registry.rs:366-374`). Jim's host calls `register_contract_package(installed_package())` (`native/jedit-echo-host/src/host.rs:56`). So Graft's host cannot install its package without the feature.
+This gate is now half answered by Echo's source. At `1aac89b8`, the only way to install any contract package, generated or not, is `TrustedRuntimeHost::register_contract_package`, which is compiled only with both `native_rule_bootstrap` and `trusted_runtime` enabled (`crates/warp-core/src/trusted_runtime_host.rs:1946`). Package preparation, which verifies the generated registry artifact before installing its handlers and observers, sits behind the same feature (`crates/warp-core/src/contract_registry.rs:366-374`). Jim's host calls `register_contract_package(installed_package())` (`native/jedit-echo-host/src/host.rs:56`). So Graft's host cannot install its package without the feature.
 
 The feature is a policy boundary, not an access-control seal (ADR 0014). Enabling it also makes raw rule construction available, which ADR 0014 forbids product crates from using as an authoring path. The exception Graft needs is therefore narrow:
 
@@ -379,11 +379,11 @@ The feature is a policy boundary, not an access-control seal (ADR 0014). Enablin
 3. **Enforced:** a repository check, like Jim's production cutover guard, fails the build if the host's non-generated Rust names those constructors or registration calls.
 4. **Removal condition:** the exception ends when Echo offers package installation outside `native_rule_bootstrap`, or when Ambyte's invocation corridor replaces the Wesley package (D1).
 
-What remains for P0-A is to confirm with Echo's owner that installing a Wesley-generated package counts as "generated bootstrap code" under ADR 0014, as it does for Jim. **CRITICAL**: this uses a capability Echo's policy reserves; the maintainer confirmed the scope above on 2026-12-05 (M03).
+What remains for P0-A is to confirm with Echo's owner that installing a Wesley-generated package counts as "generated bootstrap code" under ADR 0014, as it does for Jim. **CRITICAL**: this uses a capability Echo's policy reserves; the maintainer confirmed the scope above on 2026-12-04 (M03).
 
 ### P0-B: graph reads through the intended corridor
 
-At Echo `1aac89b8`, whether graph reads belong to Echo's bounded-read contract is undecided. Echo's decision record C012 says the compiler's Target IR emission refuses a bounded-read configuration that declares `graphReads` with `InvalidBound`, while Echo's lowerer accepts it, and that flyingrobots/echo#1097 reserves the rule for Echo's owner (`docs/architecture/one-admission-path-decisions.md`, C012 entries, at `1aac89b8`). The spike must exercise, against the real pinned runtime:
+At Echo `1aac89b8`, whether graph reads belong to Echo's bounded-read contract is undecided[^4]. Echo's decision record C012 says the compiler's Target IR emission refuses a bounded-read configuration that declares `graphReads` with `InvalidBound`, while Echo's lowerer accepts it, and that flyingrobots/echo#1097 reserves the rule for Echo's owner (`docs/architecture/one-admission-path-decisions.md`, C012 entries, at `1aac89b8`). The spike must exercise, against the real pinned runtime:
 
 1. one generated structural graph mutation;
 2. several symbol and relation nodes;
@@ -974,7 +974,7 @@ kanban
     t18[B9 retirement]
 ```
 
-_Figure 23. Track B as this revision orders it (Done items from ROADMAP "Track A" and BEARING slices 4 to 7). BEARING slice 8, retained workspace observation, runs in parallel without weakening its requirements (D2)._
+_Figure 23. Track B as this revision orders it (Done items from ROADMAP "Track A" and BEARING slices 4 to 7). BEARING slice 8, retained workspace observation[^5], runs in parallel without weakening its requirements (D2)._
 
 Figure 24 shows how the work lands as branches.
 
@@ -1241,18 +1241,18 @@ Table 14 records each decision, review A's ruling and the amendment this revisio
 | D1 | Transitional Wesley contract-host package | Approved | Retirement conditions: the move to Ambyte is complete when equivalent operation semantics, admissibility, effects, receipts and recovery are demonstrated, not when a compiler feature ships. Operation identities stay stable or are versioned explicitly (S11, DONT15) |
 | D2 | Reorder BEARING slices 8 and 9 | Approved | Run in parallel; slice 8's retained workspace observation requirements are not weakened |
 | D3 | Prebuilt host binaries through npm | Approved | Release identity, verified publish order, explicit platform matrix, installation and upgrade tests |
-| D4 | Re-index instead of importing the commit index | Approved conditionally (**CRITICAL**; confirmed 2026-12-05) | Inventory writers, prove derivability per writer, record rebuilt facts as reconstructed, preserve what cannot be reproduced, keep a migration manifest |
+| D4 | Re-index instead of importing the commit index | Approved conditionally (**CRITICAL**; confirmed 2026-12-04) | Inventory writers, prove derivability per writer, record rebuilt facts as reconstructed, preserve what cannot be reproduced, keep a migration manifest |
 | D5 | The host as a separate package | Approved | Separates deployment artifacts, not domain ownership; no other restructuring |
 | D6 | Atomic basis publication | Added | [Basis construction and publication](#basis-construction-and-publication) |
-| D7 | One history per repository; one strand per client | Added (**CRITICAL**; revision 4 wording awaits confirmation) | One runtime per repository, owned by the daemon, holds Echo's lease; the committed-history indexer is the base worldline's only writer; each client works in its own strand ([One history, many strands](#one-history-many-strands)) |
+| D7 | One history per repository; one strand per client | Added (**CRITICAL**; confirmed by acceptance of this RFC, 2026-12-04; ADR 0001 D12 allocates strands per divergent context instead of per client) | One runtime per repository, owned by the daemon, holds Echo's lease; the committed-history indexer is the base worldline's only writer; each client works in its own strand ([One history, many strands](#one-history-many-strands)) |
 | D8 | git-warp parity is differential evidence, not the specification | Added | Independent oracle (M14) |
 | D9 | Separate logical, content, occurrence and basis identity | Added | [Identity](#identity) |
-| D10 | Explicit substrate authority, cutover and rollback | Added (**CRITICAL**; confirmed 2026-12-05) | [Substrate authority](#substrate-authority) |
+| D10 | Explicit substrate authority, cutover and rollback | Added (**CRITICAL**; confirmed 2026-12-04) | [Substrate authority](#substrate-authority) |
 | D11 | Graph-read and bulk-write feasibility before the full implementation | Added | [Feasibility gates](#feasibility-gates) |
 
-_Table 14. Decisions and rulings. D4, D10, the DONT13 rule and the M03 scope in [P0-A](#p0-a-authorship-legality-and-feature-set) are confirmed; D7 awaits confirmation of its revision 4 wording before the ADR records it._
+_Table 14. Decisions and rulings. All are confirmed; ADR 0001 records them as D1 to D14 and governs where it differs._
 
-All eleven decisions are ruled; five confirmations remain before the ADR.
+All eleven decisions are ruled and confirmed, and ADR 0001 carries them forward.
 
 ## Non-goals
 
@@ -1278,7 +1278,7 @@ The following were not checked, and are stated so that no reader takes them as v
 - The list of sidecar writers comes from ROADMAP and has not been re-inventoried.
 - No throughput, startup or recovery numbers exist for Graft-sized workloads.
 - Whether Echo can load a contract package at run time, rather than compiling it into the host binary, was not checked; Jim's corridor compiles it in, which is why each application ships its own host binary.
-- The Mermaid diagrams were rendered with `mmdc` 12.2.0 locally; GitHub's renderer was not checked.
+- The Mermaid diagrams render with Mermaid 12.1.0, the version GitHub uses, through `@mermaid-js/mermaid-cli` 12.0.0 run locally on 2026-12-04; the rendering on github.com itself was not viewed.
 - The option scores (Figures 8, 9 and 21) are judgement.
 
 Each gap is a question for the P0 gates, the design packet or the maintainer, not a reason to delay the start.
@@ -1297,7 +1297,7 @@ Table 15 defines the terms this RFC uses.
 | EINT | Echo's binary intent envelope (Figure 13) |
 | Wesley | The GraphQL-based contract language and generator that produces Echo packages |
 | Contract-host package | Wesley output (`echo-wesley-gen --contract-host`) with codecs, operation ids and generated rules for a host to register |
-| Ambyte | The official name of the application-operation authoring language (confirmed by the maintainer, 2026-12-05; rename in progress). Earlier names were Edict, used by ROADMAP and BEARING, and Amblicit, used by its repository at the time of writing. Historical identifiers such as `edict.*` wire names keep their old spelling |
+| Ambyte | The official name of the application-operation authoring language (confirmed by the maintainer, 2026-12-04; rename in progress). Earlier names were Edict, used by ROADMAP and BEARING, and Amblicit, used by its repository at the time of writing. Historical identifiers such as `edict.*` wire names keep their old spelling |
 | git-warp | The Git-backed causal graph library Graft uses today |
 | Sidecar | The bare Git repository where Graft stores its git-warp graph |
 | Basis | A structural world: the observed state of a repository at a source point under an observation profile |
@@ -1315,7 +1315,7 @@ _Table 15. Glossary. Terms follow ROADMAP.md, Jim's README and review A where th
 
 Four earlier efforts shaped this proposal, and each contributes a different part.
 
-- **Jim (`jedit`).** The corridor: GraphQL contract, `echo-wesley-gen --contract-host`, a pinned Rust host, JSONL over stdio, WAL recovery and fail-closed startup. Graft copies it and must prove bulk writes, graph reads, publication and distribution itself.
+- **Jim (`flyingrobots/jim-editor`, formerly `jedit`).** The corridor: GraphQL contract, `echo-wesley-gen --contract-host`, a pinned Rust host, JSONL over stdio, WAL recovery and fail-closed startup. Graft copies it and must prove bulk writes, graph reads, publication and distribution itself.
 - **hello-echo.** ROADMAP cites its workspace observer, which ran through a generated Rust host linking `warp-core` and passed retry, conflict, replay and refusal tests on 2026-10-19. It is the model for slice 8, which runs in parallel.
 - **Graft's unmerged `cycle/real-echo-structural-history-provider` branch (`5b9c4a86`).** A real process transport for Graft's invented kernel protocol. Not revived, because that protocol has no Echo implementation; its tests may be reusable for the conformance suite.
 - **esbuild, Biome and SWC.** The per-platform `optionalDependencies` distribution pattern.
@@ -1342,7 +1342,7 @@ Table 16 lists the measurements and readings behind the factual claims, so each 
 | echo#921 and echo#889 merged | `gh pr view` on 2026-12-04: merged 2026-10-21 and 2026-10-20 |
 | ADR 0014 names Wesley as approved and restricts `native_rule_bootstrap` | Echo `docs/adr/0014-generated-rule-authorship-and-footprints.md` |
 | The language repository published as Amblicit at the time of writing | `flyingrobots/amblicit` `README.md` at `origin/main` `f1928dc8` |
-| Package installation requires `native_rule_bootstrap` | Echo `crates/warp-core/src/trusted_runtime_host.rs:1945` and `contract_registry.rs:366-374` at `1aac89b8`; Jim `native/jedit-echo-host/src/host.rs:56` |
+| Package installation requires `native_rule_bootstrap` | Echo `crates/warp-core/src/trusted_runtime_host.rs:1946` and `contract_registry.rs:366-374` at `1aac89b8`; Jim `native/jedit-echo-host/src/host.rs:56` |
 | Echo's WAL takes an exclusive writer lock and fences writer epochs | Echo `crates/warp-core/src/causal_wal.rs:9043-9058` and `:1603-1606` at `1aac89b8` |
 
 _Table 16. Evidence for the factual claims in this RFC. Everything else is labelled as proposal, ruling, judgement or estimate._
@@ -1365,7 +1365,7 @@ Each principle maps to requirements in [Normative requirements](#normative-requi
 
 [^1]: flyingrobots, "Graft roadmap: onto Echo, with answers that state their terms," `ROADMAP.md`, Graft repository, 2026. Supports the Track B items, principles and review rulings this RFC builds on.
 
-[^2]: flyingrobots, "Current posture," `README.md`, Jim (`jedit`) repository, 2026. Supports the description of Jim's Echo corridor and its limits.
+[^2]: flyingrobots, "Current posture," `README.md`, Jim (`flyingrobots/jim-editor`, formerly `jedit`) repository, 2026. Supports the description of Jim's Echo corridor and its limits.
 
 [^3]: flyingrobots, "ADR 0014: Generated rule authorship and footprints," `docs/adr/0014-generated-rule-authorship-and-footprints.md`, Echo repository, 2026-07-13. Supports the authorship rule and the `native_rule_bootstrap` restriction.
 
