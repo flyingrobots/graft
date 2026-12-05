@@ -11,6 +11,14 @@ import {
   type JSONRPCMessage,
   type JSONRPCRequest,
 } from "@modelcontextprotocol/sdk/types.js";
+import {
+  DaemonProtocolIncompatibleError,
+  DaemonProtocolProbeFailedError,
+  assessDaemonProbe,
+  parseAdvertisedProtocol,
+  type DaemonProbeResult,
+} from "./daemon-protocol.js";
+import * as nodePath from "node:path";
 import { defaultDaemonRoot, resolveSocketPath } from "./daemon-bootstrap.js";
 
 const DEFAULT_READY_TIMEOUT_MS = 5_000;
@@ -89,6 +97,45 @@ async function isDaemonHealthy(socketPath: string): Promise<boolean> {
   }
 }
 
+const PROBE_TIMEOUT_MS = 2_000;
+
+export async function probeDaemonProtocol(
+  socketPath: string,
+  timeoutMs: number = PROBE_TIMEOUT_MS,
+): Promise<DaemonProbeResult> {
+  try {
+    const response = await createLocalSocketFetch(socketPath)(
+      new URL(`http://graft${HEALTH_PATH}`),
+      {
+        method: "GET",
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+    );
+    if (!response.ok) {
+      await response.arrayBuffer().catch(() => undefined);
+      return { status: "failed", detail: `health check returned HTTP ${String(response.status)}` };
+    }
+    const body: unknown = await response.json();
+    return { status: "answered", protocol: parseAdvertisedProtocol(body) };
+  } catch (error) {
+    // Nothing listening (refused or no such socket) will not fix itself by waiting; only timeouts and bad replies are retried.
+    const code = errorCode(error) ?? errorCode((error as { cause?: unknown } | undefined)?.cause);
+    const gone = code === "ECONNREFUSED" || code === "ENOENT";
+    return {
+      status: "failed",
+      detail: error instanceof Error ? error.message : String(error),
+      ...(gone ? { retryable: false } : {}),
+    };
+  }
+}
+
+function errorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" ? code : undefined;
+}
+
 function resolveGraftBinPath(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), "../../bin/graft.js");
 }
@@ -121,6 +168,7 @@ export interface EnsureDaemonReadyOptions {
   spawnIfMissing?: boolean;
   spawnDaemon?: ((socketPath: string) => ChildProcess | undefined) | undefined;
   healthCheck?: ((socketPath: string) => Promise<boolean>) | undefined;
+  probeProtocol?: ((socketPath: string) => Promise<DaemonProbeResult>) | undefined;
 }
 
 export async function ensureDaemonReady(options: EnsureDaemonReadyOptions = {}): Promise<string> {
@@ -128,9 +176,46 @@ export async function ensureDaemonReady(options: EnsureDaemonReadyOptions = {}):
   const timeoutMs = options.timeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const healthCheck = options.healthCheck ?? isDaemonHealthy;
+  const probeProtocol = options.probeProtocol ?? probeDaemonProtocol;
+  let lastProbeFailure = "no probe answer";
+  // Returns the socket once the daemon is verified; undefined while the probe has not answered yet.
+  const verified = async (): Promise<string | undefined> => {
+    const probe = await probeProtocol(socketPath);
+    if (probe.status === "failed") {
+      lastProbeFailure = probe.detail;
+      if (probe.retryable === false) {
+        throw new DaemonProtocolProbeFailedError(socketPath, probe.detail);
+      }
+      return undefined;
+    }
+    const assessment = assessDaemonProbe(probe);
+    if (!assessment.compatible) {
+      throw new DaemonProtocolIncompatibleError(
+        socketPath,
+        assessment,
+        // A custom --socket does not reveal the daemon's root, so only the default socket maps to a known owner file.
+        options.socketPath === undefined ? nodePath.join(defaultDaemonRoot(), "daemon-owner.json") : undefined,
+      );
+    }
+    return socketPath;
+  };
+  const deadline = Date.now() + timeoutMs;
+  // The daemon already answered its health check; a slow protocol probe is "not ready yet", not a refusal.
+  const awaitVerified = async (): Promise<string> => {
+    for (;;) {
+      const ready = await verified();
+      if (ready !== undefined) {
+        return ready;
+      }
+      if (Date.now() > deadline) {
+        throw new DaemonProtocolProbeFailedError(socketPath, lastProbeFailure);
+      }
+      await delay(pollIntervalMs);
+    }
+  };
 
   if (await healthCheck(socketPath)) {
-    return socketPath;
+    return await awaitVerified();
   }
 
   if (options.spawnIfMissing === false) {
@@ -146,10 +231,9 @@ export async function ensureDaemonReady(options: EnsureDaemonReadyOptions = {}):
     spawnError = error;
   }
 
-  const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
     if (await healthCheck(socketPath)) {
-      return socketPath;
+      return await awaitVerified();
     }
     await delay(pollIntervalMs);
   }
