@@ -19,7 +19,7 @@ export type DaemonProtocolAssessment =
   | { readonly compatible: true }
   | {
     readonly compatible: false;
-    readonly reason: "daemon-missing-protocol" | "major-mismatch" | "daemon-minor-too-old";
+    readonly reason: "daemon-probe-failed" | "daemon-missing-protocol" | "major-mismatch" | "daemon-minor-too-old";
     readonly message: string;
   };
 
@@ -34,6 +34,25 @@ export function parseAdvertisedProtocol(health: unknown): DaemonProtocolVersion 
   }
   const parsed = daemonProtocolSchema.safeParse(health.protocol);
   return parsed.success ? parsed.data : undefined;
+}
+
+/** Outcome of asking a daemon for its protocol: no usable answer, or an answer (possibly without `protocol`). */
+export type DaemonProbeResult =
+  | { readonly status: "failed"; readonly detail: string }
+  | { readonly status: "answered"; readonly protocol: DaemonProtocolVersion | undefined };
+
+export function assessDaemonProbe(
+  probe: DaemonProbeResult,
+  client: DaemonProtocolVersion = DAEMON_PROTOCOL_VERSION,
+): DaemonProtocolAssessment {
+  if (probe.status === "failed") {
+    return {
+      compatible: false,
+      reason: "daemon-probe-failed",
+      message: `Could not read the daemon's protocol version (${probe.detail}).`,
+    };
+  }
+  return assessDaemonProtocol(probe.protocol, client);
 }
 
 export function assessDaemonProtocol(
@@ -69,10 +88,17 @@ export class DaemonProtocolIncompatibleError extends Error {
   constructor(
     readonly socketPath: string,
     readonly assessment: Extract<DaemonProtocolAssessment, { compatible: false }>,
+    ownerFilePath?: string,
   ) {
-    super(
-      `${assessment.message} Restart the daemon (\`graft daemon --socket ${socketPath}\`) after upgrading, or use repo-local \`graft serve --runtime repo-local\`. The client does not fall back automatically.`,
-    );
+    const owner = ownerFilePath ?? "daemon-owner.json in the daemon root";
+    super([
+      `${assessment.message} The client does not fall back automatically.`,
+      "To use a matching daemon:",
+      `1. Find the running daemon's PID: \`graft daemon inspect --socket ${socketPath}\` (prints "Daemon: PID <n>" if the daemon supports inspection), or read "pid" from ${owner}.`,
+      "2. Stop it gracefully with `kill -TERM <pid>` (it removes its socket on shutdown).",
+      `3. Start the new one: \`graft daemon --socket ${socketPath}\`, or rerun \`graft serve --runtime daemon\`, which auto-starts it.`,
+      "Alternatively run `graft serve --runtime repo-local`.",
+    ].join("\n"));
     this.name = "DaemonProtocolIncompatibleError";
   }
 }

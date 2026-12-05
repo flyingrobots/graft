@@ -1,13 +1,16 @@
+import * as fs from "node:fs";
+import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   DAEMON_PROTOCOL_VERSION,
   DaemonProtocolIncompatibleError,
+  assessDaemonProbe,
   assessDaemonProtocol,
   parseAdvertisedProtocol,
 } from "../../../src/mcp/daemon-protocol.js";
-import { ensureDaemonReady } from "../../../src/mcp/daemon-stdio-bridge.js";
+import { ensureDaemonReady, probeDaemonProtocol } from "../../../src/mcp/daemon-stdio-bridge.js";
 
 const client = { major: 2, minor: 3 };
 
@@ -48,7 +51,7 @@ describe("mcp: daemon protocol negotiation", () => {
     await expect(ensureDaemonReady({
       socketPath,
       healthCheck: () => Promise.resolve(true),
-      probeProtocol: () => Promise.resolve({ major: DAEMON_PROTOCOL_VERSION.major + 1, minor: 0 }),
+      probeProtocol: () => Promise.resolve({ status: "answered", protocol: { major: DAEMON_PROTOCOL_VERSION.major + 1, minor: 0 } }),
       spawnDaemon: () => {
         spawns += 1;
         return undefined;
@@ -61,7 +64,7 @@ describe("mcp: daemon protocol negotiation", () => {
     await expect(ensureDaemonReady({
       socketPath,
       healthCheck: () => Promise.resolve(true),
-      probeProtocol: () => Promise.resolve(undefined),
+      probeProtocol: () => Promise.resolve({ status: "answered", protocol: undefined }),
     })).rejects.toMatchObject({ code: "DAEMON_PROTOCOL_INCOMPATIBLE" });
   });
 
@@ -72,7 +75,7 @@ describe("mcp: daemon protocol negotiation", () => {
       pollIntervalMs: 1,
       timeoutMs: 200,
       healthCheck: () => Promise.resolve(healthy),
-      probeProtocol: () => Promise.resolve({ ...DAEMON_PROTOCOL_VERSION }),
+      probeProtocol: () => Promise.resolve({ status: "answered", protocol: { ...DAEMON_PROTOCOL_VERSION } }),
       spawnDaemon: () => {
         healthy = true;
         return undefined;
@@ -88,11 +91,72 @@ describe("mcp: daemon protocol negotiation", () => {
       pollIntervalMs: 1,
       timeoutMs: 200,
       healthCheck: () => Promise.resolve(healthy),
-      probeProtocol: () => Promise.resolve(undefined),
+      probeProtocol: () => Promise.resolve({ status: "answered", protocol: undefined }),
       spawnDaemon: () => {
         healthy = true;
         return undefined;
       },
     })).rejects.toBeInstanceOf(DaemonProtocolIncompatibleError);
+  });
+
+  it("distinguishes a failed probe from a daemon that answers without a protocol", () => {
+    expect(assessDaemonProbe({ status: "failed", detail: "boom" }))
+      .toMatchObject({ compatible: false, reason: "daemon-probe-failed" });
+    expect(assessDaemonProbe({ status: "answered", protocol: undefined }))
+      .toMatchObject({ compatible: false, reason: "daemon-missing-protocol" });
+  });
+
+  describe("real probe against a local socket", () => {
+    async function withServer(
+      handler: http.RequestListener,
+      run: (sock: string) => Promise<void>,
+    ): Promise<void> {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "graft-probe-"));
+      const sock = path.join(dir, "p.sock");
+      const server = http.createServer(handler);
+      await new Promise<void>((resolve) => server.listen(sock, resolve));
+      try {
+        await run(sock);
+      } finally {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    it("reports an advertised protocol", async () => {
+      await withServer((_req, res) => {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ protocol: { major: 1, minor: 0 } }));
+      }, async (sock) => {
+        expect(await probeDaemonProtocol(sock)).toEqual({ status: "answered", protocol: { major: 1, minor: 0 } });
+      });
+    });
+
+    it("reports an answer without protocol as answered/undefined", async () => {
+      await withServer((_req, res) => {
+        res.end(JSON.stringify({ ok: true }));
+      }, async (sock) => {
+        expect(await probeDaemonProtocol(sock)).toEqual({ status: "answered", protocol: undefined });
+      });
+    });
+
+    it("reports non-OK, invalid JSON, hangs and missing sockets as failed", async () => {
+      await withServer((_req, res) => {
+        res.statusCode = 500;
+        res.end("{}");
+      }, async (sock) => {
+        expect((await probeDaemonProtocol(sock)).status).toBe("failed");
+      });
+      await withServer((_req, res) => {
+        res.end("not json");
+      }, async (sock) => {
+        expect((await probeDaemonProtocol(sock)).status).toBe("failed");
+      });
+      await withServer(() => undefined, async (sock) => {
+        expect((await probeDaemonProtocol(sock, 50)).status).toBe("failed");
+      });
+      expect((await probeDaemonProtocol(path.join(os.tmpdir(), "graft-no-such.sock"))).status).toBe("failed");
+    });
   });
 });

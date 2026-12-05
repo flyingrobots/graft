@@ -13,10 +13,11 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import {
   DaemonProtocolIncompatibleError,
-  assessDaemonProtocol,
+  assessDaemonProbe,
   parseAdvertisedProtocol,
-  type DaemonProtocolVersion,
+  type DaemonProbeResult,
 } from "./daemon-protocol.js";
+import * as nodePath from "node:path";
 import { defaultDaemonRoot, resolveSocketPath } from "./daemon-bootstrap.js";
 
 const DEFAULT_READY_TIMEOUT_MS = 5_000;
@@ -95,16 +96,29 @@ async function isDaemonHealthy(socketPath: string): Promise<boolean> {
   }
 }
 
-async function probeDaemonProtocol(socketPath: string): Promise<DaemonProtocolVersion | undefined> {
+const PROBE_TIMEOUT_MS = 2_000;
+
+export async function probeDaemonProtocol(
+  socketPath: string,
+  timeoutMs: number = PROBE_TIMEOUT_MS,
+): Promise<DaemonProbeResult> {
   try {
     const response = await createLocalSocketFetch(socketPath)(
       new URL(`http://graft${HEALTH_PATH}`),
-      { method: "GET", headers: { accept: "application/json" } },
+      {
+        method: "GET",
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      },
     );
+    if (!response.ok) {
+      await response.arrayBuffer().catch(() => undefined);
+      return { status: "failed", detail: `health check returned HTTP ${String(response.status)}` };
+    }
     const body: unknown = await response.json();
-    return parseAdvertisedProtocol(body);
-  } catch {
-    return undefined;
+    return { status: "answered", protocol: parseAdvertisedProtocol(body) };
+  } catch (error) {
+    return { status: "failed", detail: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -140,7 +154,7 @@ export interface EnsureDaemonReadyOptions {
   spawnIfMissing?: boolean;
   spawnDaemon?: ((socketPath: string) => ChildProcess | undefined) | undefined;
   healthCheck?: ((socketPath: string) => Promise<boolean>) | undefined;
-  probeProtocol?: ((socketPath: string) => Promise<DaemonProtocolVersion | undefined>) | undefined;
+  probeProtocol?: ((socketPath: string) => Promise<DaemonProbeResult>) | undefined;
 }
 
 export async function ensureDaemonReady(options: EnsureDaemonReadyOptions = {}): Promise<string> {
@@ -150,9 +164,13 @@ export async function ensureDaemonReady(options: EnsureDaemonReadyOptions = {}):
   const healthCheck = options.healthCheck ?? isDaemonHealthy;
   const probeProtocol = options.probeProtocol ?? probeDaemonProtocol;
   const verified = async (): Promise<string> => {
-    const assessment = assessDaemonProtocol(await probeProtocol(socketPath));
+    const assessment = assessDaemonProbe(await probeProtocol(socketPath));
     if (!assessment.compatible) {
-      throw new DaemonProtocolIncompatibleError(socketPath, assessment);
+      throw new DaemonProtocolIncompatibleError(
+        socketPath,
+        assessment,
+        nodePath.join(defaultDaemonRoot(), "daemon-owner.json"),
+      );
     }
     return socketPath;
   };

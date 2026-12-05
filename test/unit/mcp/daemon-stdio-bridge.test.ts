@@ -12,7 +12,7 @@ describe("mcp: daemon stdio bridge", () => {
     const resolved = await ensureDaemonReady({
       socketPath,
       healthCheck: () => Promise.resolve(true),
-      probeProtocol: () => Promise.resolve({ ...DAEMON_PROTOCOL_VERSION }),
+      probeProtocol: () => Promise.resolve({ status: "answered", protocol: { ...DAEMON_PROTOCOL_VERSION } }),
       spawnDaemon: () => {
         spawns += 1;
         return undefined;
@@ -32,7 +32,7 @@ describe("mcp: daemon stdio bridge", () => {
       pollIntervalMs: 1,
       timeoutMs: 200,
       healthCheck: () => Promise.resolve(healthy),
-      probeProtocol: () => Promise.resolve({ ...DAEMON_PROTOCOL_VERSION }),
+      probeProtocol: () => Promise.resolve({ status: "answered", protocol: { ...DAEMON_PROTOCOL_VERSION } }),
       spawnDaemon: () => {
         spawns += 1;
         setTimeout(() => {

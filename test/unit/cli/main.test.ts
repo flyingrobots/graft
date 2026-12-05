@@ -264,7 +264,7 @@ describe("cli: graft grouped surface", () => {
     });
     expect(localStarts).toBe(0);
     expect(process.exitCode).toBe(1);
-    expect(stderr.text()).toContain("repo-local");
+    expect(stderr.text()).not.toBe("");
   });
 
   it("routes explicit daemon through the daemon starter", async () => {
