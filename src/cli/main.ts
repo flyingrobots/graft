@@ -7,7 +7,7 @@ import {
   cliCommandMcpTool,
 } from "../contracts/output-schemas.js";
 import { ensureGitVersionSupportsGraft } from "../git/version-guard.js";
-import { DAEMON_PROTOCOL_VERSION, DaemonProtocolIncompatibleError } from "../mcp/daemon-protocol.js";
+import { DAEMON_PROTOCOL_VERSION } from "../mcp/daemon-protocol.js";
 import { startDaemonServer, type GraftDaemonServer } from "../mcp/daemon-server.js";
 import { startDaemonBackedStdioBridge, type StartDaemonBackedStdioBridgeOptions } from "../mcp/daemon-stdio-bridge.js";
 import { startStdioServer } from "../mcp/stdio-server.js";
@@ -18,6 +18,7 @@ import {
   parseServeCommand,
 } from "./command-parser.js";
 import { describeCliFailure, writeCliError } from "./cli-error.js";
+import { classifyDaemonProtocolFailure, renderDaemonProtocolStatus } from "./daemon-status-protocol.js";
 import { readDaemonStatusSnapshot, type ReadDaemonStatusOptions } from "./daemon-status.js";
 import { buildDaemonStatusModel, type DaemonStatusReadSnapshot } from "./daemon-status-model.js";
 import { renderDaemonStatus } from "./daemon-status-render.js";
@@ -195,18 +196,17 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
             ...(parsedDaemon.socketPath !== undefined ? { socketPath: parsedDaemon.socketPath } : {}),
           });
         } catch (statusError: unknown) {
-          if (!(statusError instanceof DaemonProtocolIncompatibleError)) {
+          const report = classifyDaemonProtocolFailure(statusError);
+          if (report === undefined) {
             throw statusError;
           }
-          // The daemon is up but speaks another (or no) protocol: report it instead of failing.
-          writeLine(stdout, [
-            "Daemon Status",
-            `socket: ${statusError.socketPath}`,
-            "state: running",
-            "protocol: legacy/incompatible",
-            "",
-            statusError.message,
-          ].join("\n"));
+          // The daemon is up but its protocol is legacy, incompatible or unreadable: report it, don't crash.
+          if (report.exitCode === 0) {
+            writeLine(stdout, renderDaemonProtocolStatus(report));
+          } else {
+            writeLine(stderr, renderDaemonProtocolStatus(report));
+            process.exitCode = report.exitCode;
+          }
           return;
         }
         writeLine(stdout, renderDaemonStatus(buildDaemonStatusModel({ cwd, snapshot })));

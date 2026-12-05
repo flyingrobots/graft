@@ -13,6 +13,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import {
   DaemonProtocolIncompatibleError,
+  DaemonProtocolProbeFailedError,
   assessDaemonProbe,
   parseAdvertisedProtocol,
   type DaemonProbeResult,
@@ -163,8 +164,15 @@ export async function ensureDaemonReady(options: EnsureDaemonReadyOptions = {}):
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const healthCheck = options.healthCheck ?? isDaemonHealthy;
   const probeProtocol = options.probeProtocol ?? probeDaemonProtocol;
-  const verified = async (): Promise<string> => {
-    const assessment = assessDaemonProbe(await probeProtocol(socketPath));
+  let lastProbeFailure = "no probe answer";
+  // Returns the socket once the daemon is verified; undefined while the probe has not answered yet.
+  const verified = async (): Promise<string | undefined> => {
+    const probe = await probeProtocol(socketPath);
+    if (probe.status === "failed") {
+      lastProbeFailure = probe.detail;
+      return undefined;
+    }
+    const assessment = assessDaemonProbe(probe);
     if (!assessment.compatible) {
       throw new DaemonProtocolIncompatibleError(
         socketPath,
@@ -175,9 +183,23 @@ export async function ensureDaemonReady(options: EnsureDaemonReadyOptions = {}):
     }
     return socketPath;
   };
+  const deadline = Date.now() + timeoutMs;
+  // The daemon already answered its health check; a slow protocol probe is "not ready yet", not a refusal.
+  const awaitVerified = async (): Promise<string> => {
+    for (;;) {
+      const ready = await verified();
+      if (ready !== undefined) {
+        return ready;
+      }
+      if (Date.now() > deadline) {
+        throw new DaemonProtocolProbeFailedError(socketPath, lastProbeFailure);
+      }
+      await delay(pollIntervalMs);
+    }
+  };
 
   if (await healthCheck(socketPath)) {
-    return await verified();
+    return await awaitVerified();
   }
 
   if (options.spawnIfMissing === false) {
@@ -193,10 +215,9 @@ export async function ensureDaemonReady(options: EnsureDaemonReadyOptions = {}):
     spawnError = error;
   }
 
-  const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
     if (await healthCheck(socketPath)) {
-      return await verified();
+      return await awaitVerified();
     }
     await delay(pollIntervalMs);
   }

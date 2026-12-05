@@ -120,6 +120,17 @@ workspace authorization/bind posture, monitor summary, scheduler
 pressure, and worker pressure. It does not authorize, revoke, bind,
 rebind, pause, resume, start, or stop daemon resources.
 
+Restart your daemon after upgrading Graft. The daemon advertises a protocol
+version and the bridge refuses a daemon that predates negotiation or speaks an
+incompatible protocol; it does not fall back automatically. `daemon status`
+reports such a daemon as legacy or incompatible with restart guidance, or as
+unknown (non-zero exit) when its protocol cannot be read. Print this client's
+protocol with:
+
+```bash
+npx @flyingrobots/graft protocol-version
+```
+
 Practical daemon-backed MCP first-use sequence:
 
 1. configure your MCP client with `graft serve --runtime daemon`

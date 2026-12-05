@@ -21,6 +21,8 @@ export type DaemonProtocolAssessment =
     readonly compatible: false;
     readonly reason: "daemon-probe-failed" | "daemon-missing-protocol" | "major-mismatch" | "daemon-minor-too-old";
     readonly message: string;
+    /** The version the daemon advertised, when it advertised one. */
+    readonly daemon?: DaemonProtocolVersion;
   };
 
 export function formatProtocolVersion(version: DaemonProtocolVersion): string {
@@ -70,6 +72,7 @@ export function assessDaemonProtocol(
     return {
       compatible: false,
       reason: "major-mismatch",
+      daemon,
       message: `Daemon protocol ${formatProtocolVersion(daemon)} is incompatible with client protocol ${formatProtocolVersion(client)}.`,
     };
   }
@@ -77,10 +80,23 @@ export function assessDaemonProtocol(
     return {
       compatible: false,
       reason: "daemon-minor-too-old",
+      daemon,
       message: `Daemon protocol ${formatProtocolVersion(daemon)} is older than the client requires (${formatProtocolVersion(client)}).`,
     };
   }
   return { compatible: true };
+}
+
+/** The daemon answered its health check but its protocol could not be read before the deadline. */
+export class DaemonProtocolProbeFailedError extends Error {
+  readonly code = "DAEMON_PROTOCOL_PROBE_FAILED";
+  constructor(
+    readonly socketPath: string,
+    readonly detail: string,
+  ) {
+    super(`The daemon on ${socketPath} is up, but its protocol version could not be read: ${detail}. It may be busy; retry shortly.`);
+    this.name = "DaemonProtocolProbeFailedError";
+  }
 }
 
 export class DaemonProtocolIncompatibleError extends Error {
