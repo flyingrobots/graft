@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `/EmbeddedFile`, `/OpenAction` and others, including `#xx`-escaped forms)
   are refused before conversion. No converter or public surface ships yet.
 
+- **Daemon protocol negotiation (G12.1)**: `/healthz` advertises a daemon
+  `protocol` version (`major.minor`); the stdio bridge verifies it before
+  bridging and refuses an incompatible or pre-negotiation daemon with a clear
+  error instead of silently falling back. `graft protocol-version` prints the
+  client protocol version. After upgrading, restart your daemon: a daemon
+  started by an older Graft does not advertise a protocol and is refused by the
+  bridge; `graft daemon status` reports it as legacy with restart guidance.
 - **Daemon session reaper**: `DaemonSessionHost` tracks inactivity on MCP sessions
   and reaps idle sessions exceeding `sessionInactivityTtlMs` (default 30 min) on a
   background sweep. Each concurrent request holds an independent activity

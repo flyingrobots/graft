@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DAEMON_PROTOCOL_VERSION, parseAdvertisedProtocol } from "../../../src/mcp/daemon-protocol.js";
 import * as fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -298,6 +299,7 @@ describe("mcp: daemon transport and lifecycle", () => {
 
     const initialHealth = await requestUnixJson(socketPath, "GET", "/healthz");
     expect(initialHealth.statusCode).toBe(200);
+    expect(parseAdvertisedProtocol(parseJson(initialHealth))).toEqual(DAEMON_PROTOCOL_VERSION);
     const initialStatus = parseJson(initialHealth) as {
       activeSessions: number;
       boundSessions: number;
