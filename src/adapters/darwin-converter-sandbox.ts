@@ -1,12 +1,231 @@
-import type { ConverterSandbox } from "../ports/converter-sandbox.js";
+// ---------------------------------------------------------------------------
+// Darwin converter sandbox: implements the ConverterSandbox port on macOS
+// with a kernel sandbox profile (sandbox-exec) for network, subprocess and
+// file-write denial, plus supervisor-enforced time, output and sampled
+// memory limits. Every other platform is refused, never run unsandboxed.
+// ---------------------------------------------------------------------------
+
+import { execFile, spawn } from "node:child_process";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { findPdfActiveContent } from "../policy/pdf-active-content.js";
+import type {
+  ConverterLimitName,
+  ConverterLimits,
+  ConverterRunRequest,
+  ConverterRunResult,
+  ConverterSandbox,
+  SandboxGuarantees,
+} from "../ports/converter-sandbox.js";
 
 export interface DarwinConverterSandboxOptions {
+  /** Existing directory under which each run gets a private scratch directory. */
   readonly scratchRoot: string;
   readonly platform?: NodeJS.Platform;
   readonly sandboxExecPath?: string;
   readonly memorySampleIntervalMs?: number;
 }
 
-export function createDarwinConverterSandbox(_options: DarwinConverterSandboxOptions): ConverterSandbox {
-  return { run: () => Promise.reject(new Error("not implemented")) };
+const DEFAULT_SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+const DEFAULT_MEMORY_SAMPLE_INTERVAL_MS = 50;
+const PS_PATH = "/bin/ps";
+
+function sandboxString(value: string): string {
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")}"`;
+}
+
+/** The kernel sandbox profile. Exported for review; not a public contract. */
+export function darwinSandboxProfile(scratchDir: string): string {
+  return [
+    "(version 1)",
+    "(allow default)",
+    "(deny network*)",
+    "(deny process-fork)",
+    "(deny file-write*)",
+    `(allow file-write* (subpath ${sandboxString(scratchDir)}) (literal "/dev/null"))`,
+  ].join("\n");
+}
+
+function invalidLimits(limits: ConverterLimits): string[] {
+  const problems: string[] = [];
+  const positive: [string, number][] = [
+    ["timeoutMs", limits.timeoutMs],
+    ["maxOutputBytes", limits.maxOutputBytes],
+    ["maxMemoryBytes", limits.maxMemoryBytes],
+  ];
+  for (const [name, value] of positive) {
+    if (!Number.isSafeInteger(value) || value <= 0) problems.push(`${name} must be a positive integer`);
+  }
+  if (!Number.isSafeInteger(limits.maxStderrBytes) || limits.maxStderrBytes < 0) {
+    problems.push("maxStderrBytes must be a non-negative integer");
+  }
+  return problems;
+}
+
+async function isExecutable(file: string): Promise<boolean> {
+  try {
+    await fs.access(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function residentBytes(pid: number): Promise<number | null> {
+  return new Promise((resolve) => {
+    execFile(PS_PATH, ["-o", "rss=", "-p", String(pid)], { env: {} }, (error, stdout) => {
+      if (error !== null) {
+        resolve(null);
+        return;
+      }
+      const kib = Number.parseInt(stdout.trim(), 10);
+      resolve(Number.isFinite(kib) ? kib * 1024 : null);
+    });
+  });
+}
+
+class DarwinConverterSandbox implements ConverterSandbox {
+  private readonly platform: NodeJS.Platform;
+  private readonly sandboxExecPath: string;
+  private readonly sampleIntervalMs: number;
+
+  constructor(private readonly options: DarwinConverterSandboxOptions) {
+    this.platform = options.platform ?? process.platform;
+    this.sandboxExecPath = options.sandboxExecPath ?? DEFAULT_SANDBOX_EXEC;
+    this.sampleIntervalMs = options.memorySampleIntervalMs ?? DEFAULT_MEMORY_SAMPLE_INTERVAL_MS;
+  }
+
+  async run(request: ConverterRunRequest): Promise<ConverterRunResult> {
+    if (this.platform !== "darwin") {
+      return refused("unsupported_platform", [
+        `no converter sandbox with network isolation is implemented for ${this.platform}`,
+      ]);
+    }
+    if (!(await isExecutable(this.sandboxExecPath))) {
+      return refused("unsupported_platform", ["kernel sandbox tool is unavailable"]);
+    }
+    const problems = invalidLimits(request.limits);
+    if (!path.isAbsolute(request.executable)) problems.push("executable must be an absolute path");
+    if (problems.length > 0) return refused("invalid_request", problems);
+
+    const format: string = request.sourceFormat;
+    if (format !== "pdf") return refused("unsupported_source_format", [format]);
+    const active = findPdfActiveContent(request.input);
+    if (active.length > 0) return refused("active_content", active);
+
+    const scratchDir = await fs.realpath(
+      await fs.mkdtemp(path.join(this.options.scratchRoot, "run-")),
+    );
+    try {
+      return await this.supervise(request, scratchDir);
+    } finally {
+      await fs.rm(scratchDir, { recursive: true, force: true });
+    }
+  }
+
+  private guarantees(): SandboxGuarantees {
+    return {
+      network: "denied-by-kernel-sandbox",
+      subprocesses: "denied-by-kernel-sandbox",
+      fileWrites: "scratch-directory-only",
+      fileReads: "unrestricted",
+      environment: "fixed-sanitized",
+      time: "supervisor-kill",
+      output: "supervisor-kill",
+      memory: { mechanism: "sampled-rss", sampleIntervalMs: this.sampleIntervalMs },
+      activeContentScreen: "uncompressed-bytes-only",
+    };
+  }
+
+  private supervise(request: ConverterRunRequest, scratchDir: string): Promise<ConverterRunResult> {
+    const { limits } = request;
+    const guarantees = this.guarantees();
+    const child = spawn(
+      this.sandboxExecPath,
+      ["-p", darwinSandboxProfile(scratchDir), request.executable, ...request.args],
+      {
+        cwd: scratchDir,
+        env: { PATH: "/usr/bin:/bin", LC_ALL: "C", HOME: scratchDir, TMPDIR: scratchDir },
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
+
+    return new Promise((resolve) => {
+      const stdoutChunks: Buffer[] = [];
+      let stdoutBytes = 0;
+      let stderr = Buffer.alloc(0);
+      let stderrTruncated = false;
+      let breached: ConverterLimitName | null = null;
+      let spawnError: Error | null = null;
+
+      const breach = (limit: ConverterLimitName): void => {
+        breached ??= limit;
+        child.kill("SIGKILL");
+      };
+
+      const deadline = setTimeout(() => { breach("time"); }, limits.timeoutMs);
+      const sampler = setInterval(() => {
+        const pid = child.pid;
+        if (pid === undefined) return;
+        void residentBytes(pid).then((bytes) => {
+          if (bytes !== null && bytes > limits.maxMemoryBytes) breach("memory");
+        });
+      }, this.sampleIntervalMs);
+
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (breached !== null) return;
+        stdoutBytes += chunk.length;
+        if (stdoutBytes > limits.maxOutputBytes) {
+          breach("output");
+          return;
+        }
+        stdoutChunks.push(chunk);
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        const room = limits.maxStderrBytes - stderr.length;
+        if (chunk.length > room) stderrTruncated = true;
+        if (room > 0) stderr = Buffer.concat([stderr, chunk.subarray(0, room)]);
+      });
+      // A converter may exit without reading its input; that is not an error.
+      child.stdin.on("error", () => undefined);
+      child.stdin.end(Buffer.from(request.input));
+
+      child.on("error", (error) => { spawnError = error; });
+      child.on("close", (code, signal) => {
+        clearTimeout(deadline);
+        clearInterval(sampler);
+        const stderrText = stderr.toString("utf-8");
+        if (breached !== null) {
+          resolve({ outcome: "limit_exceeded", limit: breached, stderr: stderrText, guarantees });
+        } else if (code === 0 && spawnError === null) {
+          resolve({
+            outcome: "completed",
+            stdout: new Uint8Array(Buffer.concat(stdoutChunks)),
+            stderr: stderrText,
+            stderrTruncated,
+            guarantees,
+          });
+        } else {
+          resolve({
+            outcome: "failed",
+            exitCode: code,
+            signal,
+            stderr: spawnError === null ? stderrText : `${stderrText}${String(spawnError)}`,
+            guarantees,
+          });
+        }
+      });
+    });
+  }
+}
+
+function refused(
+  reason: "active_content" | "unsupported_platform" | "unsupported_source_format" | "invalid_request",
+  details: readonly string[],
+): ConverterRunResult {
+  return { outcome: "refused", reason, details };
+}
+
+export function createDarwinConverterSandbox(options: DarwinConverterSandboxOptions): ConverterSandbox {
+  return new DarwinConverterSandbox(options);
 }

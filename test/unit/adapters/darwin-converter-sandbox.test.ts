@@ -46,6 +46,10 @@ function sh(script: string, overrides: Partial<ConverterRunRequest> = {}): Conve
   return request({ executable: "/bin/sh", args: ["-c", script], ...overrides });
 }
 
+function perl(script: string, ...args: string[]): ConverterRunRequest {
+  return request({ executable: "/usr/bin/perl", args: ["-e", script, ...args] });
+}
+
 function scratchRoot(): string {
   const dir = path.join(root, "scratch");
   fs.mkdirSync(dir, { recursive: true });
@@ -140,22 +144,27 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
       expect(result).toMatchObject({ outcome: "failed" });
       expect(connections).toBe(0);
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => { resolve(); }));
     }
   });
 
   it("denies starting subprocesses", async () => {
     const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
-    const result = await sandbox.run(sh("(/usr/bin/true) && echo forked; echo done"));
-    expect(result.outcome).toBe("completed");
-    if (result.outcome !== "completed") return;
-    expect(DECODER.decode(result.stdout)).toBe("done\n");
+    // The shell forks to run /bin/echo because it is not the last command.
+    const result = await sandbox.run(sh("/bin/echo forked; exit 0"));
+    expect(result.outcome).toBe("failed");
+    if (result.outcome !== "failed") return;
+    expect(result.stderr).toContain("fork");
   });
 
   it("confines writes to the scratch directory", async () => {
     const outside = path.join(root, "outside");
     const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
-    const result = await sandbox.run(sh(`echo x > ${outside}; echo inside > ./inside && cat ./inside`));
+    const result = await sandbox.run(perl(
+      "open(my $o, '>', $ARGV[0]) and print \"outside-written\\n\";"
+        + " open(my $i, '>', 'inside') or die; print $i 'x'; close $i; print \"inside\\n\";",
+      outside,
+    ));
     expect(result.outcome).toBe("completed");
     if (result.outcome !== "completed") return;
     expect(DECODER.decode(result.stdout)).toBe("inside\n");
@@ -210,9 +219,12 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
   it("gives concurrent runs separate scratch directories and removes them afterwards", async () => {
     const scratch = scratchRoot();
     const sandbox = createDarwinConverterSandbox({ scratchRoot: scratch });
-    const results = await Promise.all([0, 1, 2].map((n) =>
-      sandbox.run(sh(`ls -A; echo ${String(n)} > mine; pwd`))));
-    const dirs = results.map((r) => r.outcome === "completed" ? DECODER.decode(r.stdout).trim() : r.outcome);
+    const script = "use Cwd; opendir(my $d, '.') or die; my @e = grep { !/^\\.\\.?$/ } readdir $d;"
+      + " open(my $f, '>', 'mine') or die; print scalar(@e), ' ', getcwd();";
+    const results = await Promise.all([0, 1, 2].map(() => sandbox.run(perl(script))));
+    const lines = results.map((r) => r.outcome === "completed" ? DECODER.decode(r.stdout) : r.outcome);
+    expect(lines.map((line) => line.split(" ")[0])).toEqual(["0", "0", "0"]);
+    const dirs = lines.map((line) => line.slice(2));
     expect(new Set(dirs).size).toBe(3);
     for (const dir of dirs) expect(path.dirname(dir)).toBe(scratch);
     expect(fs.readdirSync(scratch)).toEqual([]);
