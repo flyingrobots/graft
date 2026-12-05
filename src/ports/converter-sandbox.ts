@@ -18,7 +18,12 @@ export interface ConverterLimits {
 }
 
 export interface ConverterRunRequest {
-  /** Absolute path of the converter executable. */
+  /**
+   * Absolute path of the converter executable. It must be a native binary:
+   * the sandbox allows exec of this path only, so a `#!` script (whose
+   * interpreter is a second exec) or a launcher shim that execs another
+   * program is denied.
+   */
   readonly executable: string;
   readonly args: readonly string[];
   readonly sourceFormat: ConverterSourceFormat;
@@ -35,6 +40,10 @@ export interface SandboxGuarantees {
   readonly exec: "converter-only";
   /** Mach service lookups (system IPC) are denied. */
   readonly ipc: "mach-lookup-denied";
+  /** The converter may signal only itself. */
+  readonly signals: "self-only";
+  /** POSIX shared memory and semaphores are denied. */
+  readonly posixIpc: "denied";
   readonly fileWrites: "scratch-directory-only";
   readonly fileReads: "unrestricted";
   readonly environment: "fixed-sanitized";

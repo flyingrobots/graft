@@ -43,6 +43,8 @@ directory and never receives a workspace path.
 | No subprocesses | Kernel sandbox profile (`deny process-fork`) | Refused |
 | Exec | Kernel sandbox profile: `deny process-exec` except the converter executable (as given and resolved) | Refused |
 | System IPC | Kernel sandbox profile: `deny mach-lookup` | Refused |
+| Signals | Kernel sandbox profile: `deny signal`, then `allow signal (target self)`. `(deny signal (target others))` alone was observed not to deny signals to the parent, so it is not used | Refused |
+| POSIX IPC | Kernel sandbox profile: `deny ipc-posix*` (shared memory and semaphores) | Refused |
 | File writes | Kernel sandbox profile: only the scratch directory and `/dev/null` | Refused |
 | Environment | Fixed: `PATH=/usr/bin:/bin`, `LC_ALL=C`, `HOME` and `TMPDIR` set to the scratch directory; nothing inherited | Refused |
 | Time | Supervisor kills the process at the deadline | Refused |
@@ -58,7 +60,7 @@ system files each converter reads, which belongs with the first real
 converter (G11.2) and the read-restriction work. Because exec is limited to
 the converter, a converter that is a shell wrapper (for example macOS
 `/bin/sh`, which execs another shell) does not run; converters must be
-invoked as their real executable.
+native binaries invoked as their real executable; `#!` scripts are denied.
 
 macOS ignores `RLIMIT_AS` (`ulimit -v` fails with `Invalid argument`), so a
 kernel memory limit is not available there; the result reports the sampled
@@ -89,6 +91,8 @@ defense in depth and a clear refusal for the common case.
 - A converter cannot start a subprocess.
 - A converter cannot exec another program.
 - A converter cannot look up system (Mach) services.
+- A converter cannot signal any process but itself.
+- A converter cannot open POSIX shared memory.
 - A converter cannot write outside its scratch directory.
 - A converter sees only the fixed environment.
 - Time, output and memory breaches end the run as `limit_exceeded` with the

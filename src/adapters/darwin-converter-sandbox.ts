@@ -47,6 +47,13 @@ export function darwinSandboxProfile(scratchDir: string, executables: readonly s
     `(allow process-exec ${execAllow})`,
     // No IPC to system services (which could perform network or file work on its behalf).
     "(deny mach-lookup)",
+    // Signals only to itself, so a converter cannot signal the supervisor or
+    // daemon. `(deny signal (target others))` alone does not deny signals to
+    // the parent under sandbox-exec, so deny all and re-allow self.
+    "(deny signal)",
+    "(allow signal (target self))",
+    // No POSIX shared memory or semaphores.
+    "(deny ipc-posix*)",
     "(deny file-write*)",
     `(allow file-write* (subpath ${sandboxString(scratchDir)}) (literal "/dev/null"))`,
   ].join("\n");
@@ -144,6 +151,8 @@ class DarwinConverterSandbox implements ConverterSandbox {
       subprocesses: "denied-by-kernel-sandbox",
       exec: "converter-only",
       ipc: "mach-lookup-denied",
+      signals: "self-only",
+      posixIpc: "denied",
       fileWrites: "scratch-directory-only",
       fileReads: "unrestricted",
       environment: "fixed-sanitized",
