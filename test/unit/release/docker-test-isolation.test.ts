@@ -67,7 +67,7 @@ describe("Docker-isolated test validation", () => {
     expect(baseImage).toMatch(
       /^FROM node:22-alpine@sha256:[0-9a-f]{64} AS deps$/u,
     );
-    expect(dockerfile).toContain("RUN apk add --no-cache git=2.54.0-r0");
+    expect(dockerfile).toContain("RUN apk add --no-cache git~2.54");
   });
 
   it("preflights Docker availability before building the isolated image", async () => {
