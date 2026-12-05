@@ -6,7 +6,7 @@ title: "Design packet — docs/topics layout"
 
 This packet proposes that Graft's user documentation move into `docs/topics/<topic>/` pages, each paired with a `test-plan.md` ledger, with a docs check that fails on broken links and unlisted pages. It is a plan only: no page moves or changes in this packet's pull request. Implementation tasks are filed from it. It closes [flyingrobots/graft#318](https://github.com/flyingrobots/graft/issues/318).
 
-Status: draft for review, written 2026-12-05 against `main` at `1a9b4dc5`. A human editorial pass and a target-reader review have not happened. The page assignments in [section 4](#4-proposed-layout-and-page-mapping) come from page titles, headings and the existing entry tables in `README.md` and `docs/design-system/README.md`. The source pages were not read line by line, so each move task re-confirms its assignment.
+Status: draft for review; the six decisions in section 12 are made (codex re-review queued), written 2026-12-05 against `main` at `1a9b4dc5`. A human editorial pass and a target-reader review have not happened. The page assignments in [section 4](#4-proposed-layout-and-page-mapping) come from page titles, headings and the existing entry tables in `README.md` and `docs/design-system/README.md`. The source pages were not read line by line, so each move task re-confirms its assignment.
 
 ## Contents
 
@@ -21,7 +21,7 @@ Status: draft for review, written 2026-12-05 against `main` at `1a9b4dc5`. A hum
 - [9. Playback questions](#9-playback-questions)
 - [10. Non-goals](#10-non-goals)
 - [11. Implementation tasks to file](#11-implementation-tasks-to-file)
-- [12. Open decisions](#12-open-decisions)
+- [12. Decisions](#12-decisions)
 
 ## 1. Hill
 
@@ -55,7 +55,7 @@ Topics derive from what Graft does, not from `src/` directories. Ten topics foll
 | `daemon` | Run and operate the shared daemon: runtime selection, concurrency, between-commit activity | `ADVANCED_GUIDE.md`; "Deployment Posture" and "MCP runtime selection" in `docs/SETUP.md`; "Execution Authority: The Daemon" in `ARCHITECTURE.md` stays and links here |
 | `structural-history` (provisional) | Query symbol history and structural memory | structural-history parts of `ARCHITECTURE.md` and `docs/MCP.md`; `docs/adr/0001-structural-history-on-echo.md` stays as the record |
 | `security` | Know the trust boundaries and what Graft refuses | `docs/strategy/security-model.md`; `SECURITY.md` stays at the root for GitHub and links here |
-| `projection` | Open decision, see [section 12](#12-open-decisions) | provisionally `docs/three-surface-capability-matrix.md` and `docs/strategy/causal-provenance.md` |
+| `projection` | Decided in [section 12](#12-decisions): how one capability appears on API, CLI and MCP | `docs/three-surface-capability-matrix.md` and `docs/strategy/causal-provenance.md` |
 | `architecture` | Explain the system model to a contributor | `ARCHITECTURE.md` (slimmed to the system model); `docs/repo-topology.md`; `docs/TECHNICAL_TEARDOWN.md` |
 
 _Table 1. Proposed topics, reader jobs and source pages. Each topic gets a `README.md` of one type and a `test-plan.md`; where a source page serves two jobs it is split, not moved whole._
@@ -84,7 +84,7 @@ Every user-facing page that exists today has a home in Table 2, or appears in [s
 | `docs/TECHNICAL_TEARDOWN.md` | `docs/topics/architecture/`, split by section; stale line-number claims dropped, not carried |
 | `docs/three-surface-capability-matrix.md` | `docs/topics/projection/` (provisional) |
 | `docs/strategy/security-model.md` | `docs/topics/security/` |
-| `docs/strategy/causal-provenance.md` | `docs/topics/projection/` (provisional) or `structural-history`, per [section 12](#12-open-decisions) |
+| `docs/strategy/causal-provenance.md` | `docs/topics/structural-history/` (provisional), per [section 12](#12-decisions) |
 | `docs/github-issues-mirroring.md` | Contributor material: stays under `docs/` as a record, linked from `docs/README.md` |
 | `docs/design-system/README.md` | Folded into the `docs/README.md` writing rules and the output posture of `cli` and `mcp`; then removed |
 | `docs/VISION.md` | Stays, see section 5 |
@@ -143,7 +143,7 @@ This packet is accepted when:
 2. Every page named in the `AGENTS.md` map is assigned a topic or listed as a record.
 3. The forwarding plan names how `package.json` `files`, `AGENTS.md` and the README are kept working.
 4. The docs check states what it fails on and how it is itself tested.
-5. Open decisions are listed in [section 12](#12-open-decisions), each with a recommendation.
+5. The coordinator decisions are recorded in [section 12](#12-decisions).
 6. Implementation tasks are filed from [section 11](#11-implementation-tasks-to-file) after merge.
 
 The layout implementation is accepted separately, per its own tasks: every old path resolves, `pnpm pack:check` lists the new pages, and the check passes in CI.
@@ -179,22 +179,24 @@ File these as `issue-dag/2` issues after the packet merges. Task 1 blocks the re
 6. Build `reading` from `GUIDE.md`.
 7. Move `security`.
 8. Build `architecture`, including the `docs/TECHNICAL_TEARDOWN.md` split.
-9. Build `structural-history` and `projection`, once [section 12](#12-open-decisions) decisions are made.
+9. Build `structural-history` and `projection`, per the [section 12](#12-decisions) decisions.
 10. Update `package.json` `files`, `AGENTS.md` and the README; remove stubs one minor release later.
 
 Each move task carries its own `test-plan.md` ledger work and updates `CHANGELOG.md` if the package contents change.
 
-## 12. Open decisions
+## 12. Decisions
 
-| Decision | Recommendation |
+The coordinator decided all six questions on #354 and took each recommendation. Re-review of these decisions: codex re-review queued.
+
+| Decision | Outcome |
 | --- | --- |
-| What `projection` covers. The issue names the topic, but no current page is titled for it. | Define it as how one capability appears on API, CLI and MCP (the three-surface matrix) plus causal provenance; confirm or rename before task 9 |
-| Where `docs/strategy/causal-provenance.md` goes: `projection` or `structural-history` | `structural-history`, since it describes transport sessions and strands that the Echo migration touches; marked provisional either way |
-| Whether `docs/TECHNICAL_TEARDOWN.md` is split or retired. Its own text says line numbers and defaults are a snapshot. | Split what is current into `architecture`; drop snapshot claims rather than carry them |
-| Whether root `ARCHITECTURE.md` stays as the full page or becomes a stub | Keep a slimmed root page for GitHub readers; the topic holds the detail |
+| What `projection` covers | How one capability appears on API, CLI and MCP (the three-surface matrix); no current page is titled for it |
+| Where `docs/strategy/causal-provenance.md` goes | `structural-history`, marked provisional, since it describes transport sessions and strands that the Echo migration touches |
+| Whether `docs/TECHNICAL_TEARDOWN.md` is split or retired | Split what is current into `architecture`; drop snapshot claims rather than carry them |
+| Whether root `ARCHITECTURE.md` stays or becomes a stub | Keep a slimmed root page for GitHub readers; the topic holds the detail |
 | How long forwarding stubs ship | One minor release, then removal noted in the changelog |
-| Whether the docs check lives in the vitest suite or as a `pnpm` script wired into `release:check` | Vitest suite, so it runs on every pull request; also reachable from `release:check` through `pnpm test` |
+| Where the docs check lives | The vitest suite, so it runs on every pull request; it asserts links, anchors and topic membership, not prose |
 
-_Table 4. Decisions the packet leaves open. Each has a recommendation; the packet does not make them._
+_Table 4. Decisions made by the coordinator, all matching the packet's earlier recommendations. Re-review is queued._
 
-These are the points a reviewer should settle before tasks 8 and 9 start.
+Tasks 8 and 9 can start from these outcomes.
