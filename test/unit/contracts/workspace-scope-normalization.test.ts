@@ -3,6 +3,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   normalizeScopeDescriptor,
+  MAX_SCOPE_PATH_BYTES,
+  MAX_SCOPE_RULES,
   type ScopeDescriptor,
 } from "../../../src/contracts/workspace-scope.js";
 
@@ -120,59 +122,79 @@ describe("scope normalization: canonical form", () => {
 
   it("property: every accepted scope is relative, slash-only, NFC and free of dot segments", () => {
     const next = rng(7);
+    const mostlyValid = (): string => (next() < 0.1 ? randomPath(next) : randomValidPath(next));
+    let accepted = 0;
+    let rejected = 0;
     for (let i = 0; i < 3000; i += 1) {
       const result = normalizeScopeDescriptor({
-        root: randomPath(next),
-        include: [randomPath(next), randomPath(next)],
-        exclude: [randomPath(next)],
+        root: mostlyValid().replaceAll(/[*?]/g, "q"),
+        include: [mostlyValid(), mostlyValid()],
+        exclude: [mostlyValid()],
       });
-      if (!result.ok) continue;
+      if (!result.ok) {
+        rejected += 1;
+        continue;
+      }
+      accepted += 1;
       const all = [result.scope.root, ...result.scope.include, ...result.scope.exclude];
       for (const p of all) {
         expect(p.startsWith("/")).toBe(false);
         expect(p).not.toMatch(/[\\\0\n]/);
         expect(p.normalize("NFC")).toBe(p);
-        for (const seg of p.split("/").filter((_, idx, arr) => !(idx === arr.length - 1 && p === ""))) {
-          if (p.endsWith("/") && seg === "") continue;
-          expect(seg === "." || seg === ".." ).toBe(false);
-        }
+        const segments = p === "" ? [] : p.replace(/\/$/, "").split("/");
+        expect(segments.every((s) => s !== "" && s !== "." && s !== "..")).toBe(true);
       }
     }
+    expect(accepted).toBeGreaterThan(1000);
+    expect(rejected).toBeGreaterThan(100);
   });
 });
 
 describe("scope normalization: rejects malformed input", () => {
   it.each([
-    ["absolute root", { ...base, root: "/etc/" }],
-    ["windows drive root", { ...base, root: "C:/x/" }],
-    ["UNC root", { ...base, root: "//host/share/" }],
-    ["parent segment in root", { ...base, root: "docs/../src/" }],
-    ["dot segment in root", { ...base, root: "docs/./api/" }],
-    ["empty segment in root", { ...base, root: "docs//api/" }],
-    ["backslash separator", { ...base, root: "docs\\api/" }],
-    ["NUL in root", { ...base, root: "docs\0/" }],
-    ["control character in root", { ...base, root: "do\ncs/" }],
-    ["glob metacharacter in root", { ...base, root: "docs/*/" }],
-    ["non-NFC root", { ...base, root: "e\u0301/" }],
-    ["lone surrogate", { ...base, root: "\uD800/" }],
-    ["absolute include", { ...base, include: ["/abs/**"] }],
-    ["traversal include", { ...base, include: ["../x/**"] }],
-    ["traversal exclude", { ...base, exclude: ["a/../../b"] }],
-    ["NUL in rule", { ...base, include: ["a\0b"] }],
-    ["empty rule", { ...base, include: [""] }],
-    ["empty include set", { ...base, include: [] }],
-    ["partial globstar segment", { ...base, include: ["a**b"] }],
-    ["non-NFC rule", { ...base, exclude: ["e\u0301"] }],
-    ["unknown key", { ...base, extra: 1 }],
-    ["missing key", { root: "docs/", include: ["**/*"] }],
-    ["non-string rule", { ...base, include: [1] }],
-    ["non-array include", { ...base, include: "**/*" }],
-    ["null", null],
-    ["string", "docs/"],
-    ["array", []],
-    ["over-long path", { ...base, root: `${"a".repeat(5000)}/` }],
-  ])("rejects %s", (_name, input) => {
-    expect(reason(input)).toEqual(expect.any(String));
+    ["absolute root", { ...base, root: "/etc/" }, "ABSOLUTE_PATH"],
+    ["absolute include (distinct from empty segment)", { ...base, include: ["/abs/**"] }, "ABSOLUTE_PATH"],
+    ["windows drive root", { ...base, root: "C:/x/" }, "DRIVE_QUALIFIED_PATH"],
+    ["drive prefix refuses POSIX c:notes", { ...base, include: ["c:notes"] }, "DRIVE_QUALIFIED_PATH"],
+    ["UNC root", { ...base, root: "//host/share/" }, "ABSOLUTE_PATH"],
+    ["parent segment in root", { ...base, root: "docs/../src/" }, "DOT_SEGMENT"],
+    ["dot segment in root", { ...base, root: "docs/./api/" }, "DOT_SEGMENT"],
+    ["empty segment in root", { ...base, root: "docs//api/" }, "EMPTY_SEGMENT"],
+    ["backslash separator", { ...base, root: "docs\\api/" }, "BACKSLASH"],
+    ["NUL in root", { ...base, root: "docs\0/" }, "CONTROL_CHARACTER"],
+    ["control character in root", { ...base, root: "do\ncs/" }, "CONTROL_CHARACTER"],
+    ["glob metacharacter in root", { ...base, root: "docs/*/" }, "GLOB_IN_ROOT"],
+    ["non-NFC root", { ...base, root: "e\u0301/" }, "NOT_NFC"],
+    ["lone surrogate", { ...base, root: "\uD800/" }, "MALFORMED_UNICODE"],
+    ["traversal include", { ...base, include: ["../x/**"] }, "DOT_SEGMENT"],
+    ["traversal exclude", { ...base, exclude: ["a/../../b"] }, "DOT_SEGMENT"],
+    ["NUL in rule", { ...base, include: ["a\0b"] }, "CONTROL_CHARACTER"],
+    ["empty rule", { ...base, include: [""] }, "EMPTY_RULE"],
+    ["empty include set", { ...base, include: [] }, "EMPTY_INCLUDE"],
+    ["partial globstar segment", { ...base, include: ["a**b"] }, "PARTIAL_GLOBSTAR"],
+    ["non-NFC rule", { ...base, exclude: ["e\u0301"] }, "NOT_NFC"],
+    ["unknown key", { ...base, extra: 1 }, "BAD_KEYS"],
+    ["missing key", { root: "docs/", include: ["**/*"] }, "BAD_KEYS"],
+    ["non-string rule", { ...base, include: [1] }, "NON_STRING_RULE"],
+    ["non-string root", { ...base, root: 1 }, "NOT_STRING"],
+    ["non-array include", { ...base, include: "**/*" }, "NOT_ARRAY"],
+    ["null", null, "NOT_OBJECT"],
+    ["string", "docs/", "NOT_OBJECT"],
+    ["array", [], "NOT_OBJECT"],
+  ])("rejects %s", (_name, input, code) => {
+    expect(reason(input)).toBe(code);
+  });
+
+  it("enforces size limits exactly at the boundary", () => {
+    const rules = (n: number): string[] => Array.from({ length: n }, (_, i) => `r${String(i)}`);
+    expect(normalizeScopeDescriptor({ ...base, include: rules(MAX_SCOPE_RULES) }).ok).toBe(true);
+    expect(reason({ ...base, include: rules(MAX_SCOPE_RULES + 1) })).toBe("TOO_MANY_RULES");
+    expect(reason({ ...base, exclude: rules(MAX_SCOPE_RULES + 1) })).toBe("TOO_MANY_RULES");
+    const bytes = (n: number): string => "a".repeat(n - 2) + "é"; // é is 2 UTF-8 bytes
+    expect(normalizeScopeDescriptor({ ...base, include: [bytes(MAX_SCOPE_PATH_BYTES)] }).ok).toBe(true);
+    expect(reason({ ...base, include: [bytes(MAX_SCOPE_PATH_BYTES + 1)] })).toBe("PATH_TOO_LONG");
+    expect(normalizeScopeDescriptor({ ...base, root: bytes(MAX_SCOPE_PATH_BYTES) }).ok).toBe(true);
+    expect(reason({ ...base, root: bytes(MAX_SCOPE_PATH_BYTES + 1) })).toBe("PATH_TOO_LONG");
   });
 
   it("never throws on arbitrary values", () => {

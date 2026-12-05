@@ -12,6 +12,13 @@
 // - The root is a literal path (no glob metacharacters), canonically ""
 //   (workspace root) or "a/b/" with a trailing slash.
 // - include/exclude rules are deduplicated and ordered by UTF-8 byte order.
+// - A leading "X:" (single ASCII letter and colon) is refused as a Windows
+//   drive prefix. This deliberately also refuses valid POSIX names such as
+//   "c:notes"; failing closed beats platform-dependent interpretation.
+// - Glob syntax is NOT validated here (unbalanced "[" or "{", stray "?").
+//   Rules are opaque strings checked only for path safety; syntax validation
+//   is deferred to the scope algebra (G2.4), which returns `unknown` for
+//   patterns it cannot prove.
 
 export interface ScopeDescriptor {
   readonly root: string;
@@ -19,72 +26,102 @@ export interface ScopeDescriptor {
   readonly exclude: readonly string[];
 }
 
+export const SCOPE_REJECTIONS = [
+  "NOT_OBJECT",
+  "BAD_KEYS",
+  "NOT_STRING",
+  "NOT_ARRAY",
+  "NON_STRING_RULE",
+  "MALFORMED_UNICODE",
+  "NOT_NFC",
+  "CONTROL_CHARACTER",
+  "BACKSLASH",
+  "PATH_TOO_LONG",
+  "TOO_MANY_RULES",
+  "EMPTY_INCLUDE",
+  "EMPTY_RULE",
+  "ABSOLUTE_PATH",
+  "DRIVE_QUALIFIED_PATH",
+  "EMPTY_SEGMENT",
+  "DOT_SEGMENT",
+  "PARTIAL_GLOBSTAR",
+  "GLOB_IN_ROOT",
+] as const;
+
+export type ScopeRejection = (typeof SCOPE_REJECTIONS)[number];
+
 export type ScopeNormalization =
   | { readonly ok: true; readonly scope: ScopeDescriptor }
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly reason: ScopeRejection; readonly field: string };
 
-const MAX_PATH_BYTES = 4096;
-const MAX_RULES = 1024;
+export const MAX_SCOPE_PATH_BYTES = 4096;
+export const MAX_SCOPE_RULES = 1024;
+
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const encoder = new TextEncoder();
+
+type Checked<T> = { readonly value: T } | { readonly reason: ScopeRejection; readonly field: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function checkText(text: string, label: string): string | null {
-  if (LONE_SURROGATE.test(text)) return `${label}: not well-formed Unicode`;
-  if (text.normalize("NFC") !== text) return `${label}: not NFC-normalized`;
+function checkText(text: string): ScopeRejection | null {
+  if (LONE_SURROGATE.test(text)) return "MALFORMED_UNICODE";
+  if (text.normalize("NFC") !== text) return "NOT_NFC";
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(text)) return `${label}: contains a control character`;
-  if (text.includes("\\")) return `${label}: contains a backslash`;
-  if (encoder.encode(text).length > MAX_PATH_BYTES) return `${label}: too long`;
+  if (/[\u0000-\u001f\u007f]/.test(text)) return "CONTROL_CHARACTER";
+  if (text.includes("\\")) return "BACKSLASH";
+  if (encoder.encode(text).length > MAX_SCOPE_PATH_BYTES) return "PATH_TOO_LONG";
   return null;
 }
 
-function checkSegments(segments: readonly string[], label: string, glob: boolean): string | null {
+function checkPath(text: string): ScopeRejection | null {
+  const textReason = checkText(text);
+  if (textReason !== null) return textReason;
+  if (text.startsWith("/")) return "ABSOLUTE_PATH";
+  if (/^[A-Za-z]:/.test(text)) return "DRIVE_QUALIFIED_PATH";
+  return null;
+}
+
+function checkSegments(segments: readonly string[], glob: boolean): ScopeRejection | null {
   for (const segment of segments) {
-    if (segment === "") return `${label}: empty segment`;
-    if (segment === "." || segment === "..") return `${label}: dot segment`;
+    if (segment === "") return "EMPTY_SEGMENT";
+    if (segment === "." || segment === "..") return "DOT_SEGMENT";
     if (glob) {
-      if (segment.includes("**") && segment !== "**") return `${label}: partial globstar`;
+      if (segment.includes("**") && segment !== "**") return "PARTIAL_GLOBSTAR";
     } else if (/[*?[\]{}]/.test(segment)) {
-      return `${label}: glob metacharacter in literal path`;
+      return "GLOB_IN_ROOT";
     }
   }
   return null;
 }
 
-function normalizeRoot(value: unknown): { root: string } | { error: string } {
-  if (typeof value !== "string") return { error: "root: not a string" };
-  const textError = checkText(value, "root");
-  if (textError !== null) return { error: textError };
-  if (value === "") return { root: "" };
-  if (value.startsWith("/")) return { error: "root: absolute path" };
-  if (/^[A-Za-z]:/.test(value)) return { error: "root: drive-qualified path" };
+function normalizeRoot(value: unknown): Checked<string> {
+  const field = "root";
+  if (typeof value !== "string") return { reason: "NOT_STRING", field };
+  const pathReason = checkPath(value);
+  if (pathReason !== null) return { reason: pathReason, field };
+  if (value === "") return { value: "" };
   const trimmed = value.endsWith("/") ? value.slice(0, -1) : value;
-  const segmentError = checkSegments(trimmed.split("/"), "root", false);
-  if (segmentError !== null) return { error: segmentError };
-  return { root: `${trimmed}/` };
+  const segmentReason = checkSegments(trimmed.split("/"), false);
+  if (segmentReason !== null) return { reason: segmentReason, field };
+  return { value: `${trimmed}/` };
 }
 
-function normalizeRules(value: unknown, label: string, allowEmptySet: boolean): { rules: string[] } | { error: string } {
-  if (!Array.isArray(value)) return { error: `${label}: not an array` };
-  if (value.length > MAX_RULES) return { error: `${label}: too many rules` };
-  if (value.length === 0 && !allowEmptySet) return { error: `${label}: empty` };
+function normalizeRules(value: unknown, field: string, allowEmptySet: boolean): Checked<string[]> {
+  if (!Array.isArray(value)) return { reason: "NOT_ARRAY", field };
+  if (value.length > MAX_SCOPE_RULES) return { reason: "TOO_MANY_RULES", field };
+  if (value.length === 0 && !allowEmptySet) return { reason: "EMPTY_INCLUDE", field };
   const seen = new Set<string>();
   for (const rule of value as unknown[]) {
-    if (typeof rule !== "string") return { error: `${label}: non-string rule` };
-    if (rule === "") return { error: `${label}: empty rule` };
-    const textError = checkText(rule, label);
-    if (textError !== null) return { error: textError };
-    if (rule.startsWith("/")) return { error: `${label}: absolute path` };
-    if (/^[A-Za-z]:/.test(rule)) return { error: `${label}: drive-qualified path` };
-    const segmentError = checkSegments(rule.split("/"), label, true);
-    if (segmentError !== null) return { error: segmentError };
+    if (typeof rule !== "string") return { reason: "NON_STRING_RULE", field };
+    if (rule === "") return { reason: "EMPTY_RULE", field };
+    const pathReason = checkPath(rule) ?? checkSegments(rule.split("/"), true);
+    if (pathReason !== null) return { reason: pathReason, field };
     seen.add(rule);
   }
-  return { rules: [...seen].sort(compareUtf8) };
+  return { value: [...seen].sort(compareUtf8) };
 }
 
 /** Orders strings by their UTF-8 bytes (equals code point order), never UTF-16 units. */
@@ -102,16 +139,16 @@ export function compareUtf8(a: string, b: string): number {
 const KEYS = ["exclude", "include", "root"];
 
 export function normalizeScopeDescriptor(input: unknown): ScopeNormalization {
-  if (!isRecord(input)) return { ok: false, reason: "scope: not an object" };
+  if (!isRecord(input)) return { ok: false, reason: "NOT_OBJECT", field: "scope" };
   const keys = Object.keys(input).sort();
   if (keys.length !== KEYS.length || keys.some((k, i) => k !== KEYS[i])) {
-    return { ok: false, reason: "scope: keys must be exactly root, include, exclude" };
+    return { ok: false, reason: "BAD_KEYS", field: "scope" };
   }
   const root = normalizeRoot(input["root"]);
-  if ("error" in root) return { ok: false, reason: root.error };
+  if ("reason" in root) return { ok: false, ...root };
   const include = normalizeRules(input["include"], "include", false);
-  if ("error" in include) return { ok: false, reason: include.error };
+  if ("reason" in include) return { ok: false, ...include };
   const exclude = normalizeRules(input["exclude"], "exclude", true);
-  if ("error" in exclude) return { ok: false, reason: exclude.error };
-  return { ok: true, scope: { root: root.root, include: include.rules, exclude: exclude.rules } };
+  if ("reason" in exclude) return { ok: false, ...exclude };
+  return { ok: true, scope: { root: root.value, include: include.value, exclude: exclude.value } };
 }
