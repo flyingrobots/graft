@@ -265,17 +265,25 @@ describe("the window between preflight and use", () => {
     const commit = writeCommit();
     must(ambientGit(["update-ref", "refs/heads/main", commit]));
     const refsHeads = path.join(store, "refs", "heads");
+    let restoredMtime = false;
     const read = withStableRepoLocalStore(store, async (run) => {
-      const before = fs.statSync(refsHeads);
+      const before = fs.statSync(refsHeads, { bigint: true });
       fs.writeFileSync(path.join(refsHeads, "planted"), `${commit}\n`);
       const listed = (await run(["for-each-ref", "--format=%(refname)"])).stdout;
       fs.rmSync(path.join(refsHeads, "planted"));
-      fs.utimesSync(refsHeads, before.atime, before.mtime);
+      // Node's utimes rounds to microseconds; restore the exact nanoseconds.
+      const restored = spawnSync("python3", [
+        "-c", "import os, sys; os.utime(sys.argv[1], ns=(int(sys.argv[2]), int(sys.argv[3])))",
+        refsHeads, String(before.atimeNs), String(before.mtimeNs),
+      ]);
+      if (restored.status !== 0) throw new Error(`restoring mtime failed: ${String(restored.stderr)}`);
+      restoredMtime = fs.statSync(refsHeads, { bigint: true }).mtimeNs === before.mtimeNs;
       return listed;
     }, { env: ambient });
 
     // Only the ctime, which utimes cannot reset, still records the change.
     await expect(read).rejects.toThrow(RepoLocalStoreChangedError);
+    expect(restoredMtime).toBe(true);
   });
 
   it("returns the result when the store did not change during the read", async () => {
