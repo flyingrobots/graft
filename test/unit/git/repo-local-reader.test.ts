@@ -393,6 +393,37 @@ describe("the window between preflight and use", () => {
     expect(sleeps).toEqual([]);
   });
 
+  it("caps each sleep at two seconds when the newest timestamp is just inside the future tolerance", async () => {
+    writeCommit();
+    const newest = latestStampNs(store);
+    let now = newest - 1_000_000_000n;
+    const sleeps: number[] = [];
+    const clock = {
+      nowNs: (): bigint => now,
+      sleep: (ms: number): Promise<void> => {
+        sleeps.push(ms);
+        now += BigInt(ms) * 1_000_000n;
+        return Promise.resolve();
+      },
+    };
+    await expect(withStableRepoLocalStore(store, () => Promise.resolve("read"), { env: ambient, trustedRoot, clock }))
+      .resolves.toBe("read");
+    expect(Math.max(...sleeps)).toBe(2_000);
+  });
+
+  it("refuses rather than waits forever when the clock does not advance", async () => {
+    writeCommit();
+    const frozen = latestStampNs(store);
+    const sleeps: number[] = [];
+    const clock = {
+      nowNs: (): bigint => frozen,
+      sleep: (ms: number): Promise<void> => { sleeps.push(ms); return Promise.resolve(); },
+    };
+    const read = withStableRepoLocalStore(store, () => Promise.resolve("read"), { env: ambient, trustedRoot, clock });
+    expect(await refusalReasons(read)).toEqual(["the timestamp wait exceeded its bound"]);
+    expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(4_000);
+  });
+
   it("refuses a store with a timestamp in the future instead of waiting for it", async () => {
     fs.utimesSync(path.join(store, "HEAD"), new Date("2099-01-01T00:00:00Z"), new Date("2099-01-01T00:00:00Z"));
     const sleeps: number[] = [];

@@ -337,7 +337,13 @@ export interface StableReadOptions {
   /** Environment to take PATH from; defaults to the process environment. */
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly bounds?: StoreWalkBounds;
-  /** The trusted directory the store lives under, such as the repository root. */
+  /**
+   * The trusted directory the store lives under. Pass the Graft-managed
+   * directory (for example `<repo>/.graft`), not the repository root: the
+   * root's own mtime and ctime are fingerprinted, so any entry created or
+   * removed directly in it during a read fails that read as changed. The
+   * root's ancestors are trusted and not checked.
+   */
   readonly trustedRoot: string;
   /** Wall clock for the granularity wait; defaults to the system clock. */
   readonly clock?: StoreClock;
@@ -364,10 +370,11 @@ export async function withStableRepoLocalStore<T>(
   const pathBefore = await walkStorePath(gitDir, options.trustedRoot);
   if (pathBefore.reasons.length > 0) throw new RepoLocalStoreRefusedError(gitDir, pathBefore.reasons);
   const before = await preflightRepoLocalStore(gitDir, env, bounds);
-  await waitPastGranularity(
+  const waitReason = await waitPastGranularity(
     clock,
     before.newestStampNs > pathBefore.newestStampNs ? before.newestStampNs : pathBefore.newestStampNs,
   );
+  if (waitReason !== null) throw new RepoLocalStoreRefusedError(gitDir, [waitReason]);
   const result = await read((args, runOptions = {}) =>
     runHardenedGit(hardenedGitInvocation(gitDir, args, env), runOptions));
   const pathAfter = await walkStorePath(gitDir, options.trustedRoot);
@@ -408,12 +415,30 @@ const TIMESTAMP_GRANULARITY_NS = 1_000_000_000n;
  * undoing of a swap, carries a timestamp newer than every one the preflight
  * recorded. Stores untouched for over a second do not wait at all.
  */
-async function waitPastGranularity(clock: StoreClock, newestStampNs: bigint): Promise<void> {
+async function waitPastGranularity(clock: StoreClock, newestStampNs: bigint): Promise<string | null> {
+  const start = clock.nowNs();
+  if (newestStampNs > start + FUTURE_STAMP_TOLERANCE_NS) return "a store timestamp is in the future";
   const target = newestStampNs + TIMESTAMP_GRANULARITY_NS;
-  for (let now = clock.nowNs(); now <= target; now = clock.nowNs()) {
-    await clock.sleep(Number((target - now) / 1_000_000n) + 1);
+  // Bounded by the sleep time requested, not by the clock, so a clock that
+  // stops advancing cannot keep the loop alive.
+  let slept = 0;
+  for (let now = start; now <= target; now = clock.nowNs()) {
+    if (slept >= MAX_TOTAL_WAIT_MS) return "the timestamp wait exceeded its bound";
+    const ms = Math.min(Number((target - now) / 1_000_000n) + 1, MAX_SLEEP_MS);
+    slept += ms;
+    await clock.sleep(ms);
   }
+  return null;
 }
+
+/**
+ * A timestamp further ahead of the clock than this is refused rather than
+ * waited for, so a planted 2099 mtime cannot stall a read.
+ */
+const FUTURE_STAMP_TOLERANCE_NS = 1_000_000_000n;
+/** Longest single sleep, and longest total wait, in milliseconds. */
+const MAX_SLEEP_MS = 2_000;
+const MAX_TOTAL_WAIT_MS = 2_500;
 
 /**
  * Check and fingerprint every path component from below `trustedRoot` down to
@@ -428,8 +453,23 @@ async function walkStorePath(gitDir: string, trustedRoot: string): Promise<Store
   }
   const reasons: string[] = [];
   const prints: string[] = [];
-  let newestStampNs = 0n;
   let current = path.resolve(trustedRoot);
+  let rootStat: BigIntStats;
+  let rootReal: string;
+  try {
+    rootStat = await fs.lstat(current, { bigint: true });
+    rootReal = await fs.realpath(current);
+  } catch {
+    return { reasons: ["the trusted root is missing"], fingerprint: "", newestStampNs: 0n };
+  }
+  if (rootStat.isSymbolicLink()) {
+    return { reasons: ["the trusted root is a symlink"], fingerprint: "", newestStampNs: 0n };
+  }
+  if (!rootStat.isDirectory()) {
+    return { reasons: ["the trusted root is not a directory"], fingerprint: "", newestStampNs: 0n };
+  }
+  prints.push([rootReal, rootStat.dev, rootStat.ino, rootStat.mtimeNs, rootStat.ctimeNs].join("\0"));
+  let newestStampNs = rootStat.mtimeNs > rootStat.ctimeNs ? rootStat.mtimeNs : rootStat.ctimeNs;
   const components = relative.split(path.sep);
   for (let i = 0; i < components.length; i++) {
     current = path.join(current, components[i] ?? "");

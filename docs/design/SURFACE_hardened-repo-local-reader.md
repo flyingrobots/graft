@@ -36,8 +36,11 @@ before it.
   - the store has more entries, deeper nesting or a larger file than the
     walk bounds allow.
 - `withStableRepoLocalStore` runs a group of read-only Git commands. The
-  caller names a trusted root (such as the repository root). Every path
-  component from below that root down to the store must be a real directory.
+  caller names a trusted root: the Graft-managed directory (for example
+  `<repo>/.graft`), not the repository root. The root itself must be a real
+  directory, not a symlink; its ancestors are trusted and not checked. Every
+  path component from below that root down to the store must be a real
+  directory.
   It fingerprints those components and the store (kind, device, inode, link
   count, size, mtime and ctime of every entry) in the preflight and again
   after the commands. It runs Git only once the clock is more than one second
@@ -77,7 +80,13 @@ before it.
   `.graft`) for a symlink to another store and back leaves the store's own
   entries untouched, so the store walk alone misses it. Every component below
   the caller's trusted root is fingerprinted too; the rename back changes the
-  restored directory's ctime. Opening the store once and running Git against a
+  restored directory's ctime. The root itself is fingerprinted as well (real
+  path, device, inode, mtime and ctime), because swapping the root for a
+  symlink and back changes only the root's own ctime. The cost is that any
+  entry created or removed directly in the root during a read fails that read
+  as changed; it fails safe and the caller retries. That is why callers pass
+  `<repo>/.graft` rather than the repository root, where ordinary edits happen.
+  Opening the store once and running Git against a
   directory handle was rejected: macOS has no portable `/proc/self/fd` path
   that Git can use as `--git-dir`.
 - **Hard links are refused.** A file with a second link can be rewritten
@@ -86,7 +95,11 @@ before it.
   to the second, a change in the same second as the preflight can carry the
   same timestamp. Before running Git, the stable read waits until the wall
   clock is more than one second past the newest timestamp it saw, so any later
-  change gets a newer one. Stores untouched for a second do not wait.
+  change gets a newer one. Stores untouched for a second do not wait. A
+  timestamp more than one second ahead of the clock is refused rather than
+  waited for, so a planted future mtime cannot stall a read. No single sleep
+  exceeds two seconds, and the wait is refused once the requested sleeps
+  reach 2.5 seconds in total, so a clock that stops advancing cannot hang it.
   Filesystems coarser than one second (FAT's two-second mtime) are not
   supported. The alternative, refusing when sub-second stamps cannot be shown,
   was rejected because it cannot tell a coarse filesystem from a store whose
