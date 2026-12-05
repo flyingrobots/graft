@@ -330,6 +330,15 @@ export interface StableReadOptions {
   /** Environment to take PATH from; defaults to the process environment. */
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly bounds?: StoreWalkBounds;
+  /** The trusted directory the store lives under, such as the repository root. */
+  readonly trustedRoot: string;
+  readonly clock?: StoreClock;
+}
+
+/** Wall clock used to wait out timestamp granularity; injectable for tests. */
+export interface StoreClock {
+  nowNs(): bigint;
+  sleep(ms: number): Promise<void>;
 }
 
 /**
@@ -345,7 +354,7 @@ export interface StableReadOptions {
 export async function withStableRepoLocalStore<T>(
   gitDir: string,
   read: (run: RepoLocalStoreRunner) => Promise<T>,
-  options: StableReadOptions = {},
+  options: StableReadOptions,
 ): Promise<T> {
   const env = options.env ?? process.env;
   const bounds = options.bounds ?? {};

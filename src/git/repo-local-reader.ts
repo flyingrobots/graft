@@ -139,7 +139,7 @@ async function objectHeader(
 /** List refs: at most `maxRefs` (default 10 000), each under `refs/` with a full object ID. */
 export async function listStoreRefs(
   gitDir: string,
-  options: StoreReadOptions & { readonly maxRefs?: number } = {},
+  options: StoreReadOptions & { readonly maxRefs?: number },
 ): Promise<readonly StoreRef[]> {
   const maxRefs = options.maxRefs ?? DEFAULT_MAX_REFS;
   return withStableRepoLocalStore(gitDir, async (run) => {
@@ -171,7 +171,7 @@ export async function readStoreObject(
   gitDir: string,
   oid: string,
   type: StoreObjectType,
-  options: StoreReadOptions & { readonly maxBytes?: number } = {},
+  options: StoreReadOptions & { readonly maxBytes?: number },
 ): Promise<string> {
   requireObjectId(oid);
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_OBJECT_BYTES;
@@ -222,7 +222,7 @@ async function readTreeWith(
 export async function readStoreTree(
   gitDir: string,
   oid: string,
-  options: StoreReadOptions & { readonly maxEntries?: number } = {},
+  options: StoreReadOptions & { readonly maxEntries?: number },
 ): Promise<readonly StoreTreeEntry[]> {
   requireObjectId(oid);
   return withStableRepoLocalStore(
@@ -241,7 +241,7 @@ export async function readStoreTree(
 export async function walkStoreTree(
   gitDir: string,
   rootOid: string,
-  options: StoreReadOptions & { readonly maxDepth?: number; readonly maxEntries?: number } = {},
+  options: StoreReadOptions & { readonly maxDepth?: number; readonly maxEntries?: number },
 ): Promise<readonly StoreTreePath[]> {
   requireObjectId(rootOid);
   const maxDepth = options.maxDepth ?? DEFAULT_MAX_TREE_DEPTH;

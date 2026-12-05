@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as zlib from "node:zlib";
+import { createHash } from "node:crypto";
 import {
   assertNeutralRepoLocalStore,
   RepoLocalStoreChangedError,
@@ -32,6 +34,8 @@ interface Run {
 
 let root: string;
 let store: string;
+/** The repository root: the trusted directory the store lives under. */
+let trustedRoot: string;
 let outside: string;
 let ambient: Record<string, string>;
 
@@ -65,6 +69,26 @@ function writeCommit(): string {
   return must(ambientGit(["commit-tree", tree, "-m", "c"]));
 }
 
+/** A commit in the store under `dir`, for decoy stores. */
+function writeBlobCommit(dir: string): string {
+  const gitDir = path.join(dir, "store.git");
+  const blob = writeBlob("decoy\n", gitDir);
+  const tree = must(spawn([`--git-dir=${gitDir}`, "mktree"], `100644 blob ${blob}\tdecoy.txt\n`));
+  return must(spawn([`--git-dir=${gitDir}`, "commit-tree", tree, "-m", "d"]));
+}
+
+/** The newest mtime or ctime of any entry from the store's parent down. */
+function latestStampNs(dir: string): bigint {
+  let newest = 0n;
+  const visit = (entry: string): void => {
+    const stat = fs.lstatSync(entry, { bigint: true });
+    for (const stamp of [stat.mtimeNs, stat.ctimeNs]) if (stamp > newest) newest = stamp;
+    if (stat.isDirectory()) for (const name of fs.readdirSync(entry)) visit(path.join(entry, name));
+  };
+  visit(dir);
+  return newest;
+}
+
 /** Move a store path outside the store and leave a symlink in its place. */
 function replaceWithSymlink(relative: string, target: string): void {
   fs.rmSync(path.join(store, relative), { recursive: true, force: true });
@@ -91,10 +115,13 @@ async function refusalReasons(promise: Promise<unknown>): Promise<readonly strin
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "graft-repo-local-reader-"));
-  store = path.join(root, "store.git");
+  trustedRoot = path.join(root, "repo");
+  store = path.join(trustedRoot, ".graft", "store.git");
   outside = path.join(root, "outside");
   const home = path.join(root, "home");
-  for (const dir of [outside, home, path.join(root, "xdg")]) fs.mkdirSync(dir);
+  for (const dir of [outside, home, path.join(root, "xdg"), path.join(trustedRoot, ".graft")]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
   ambient = {
     PATH: process.env["PATH"] ?? "",
     HOME: home,
@@ -214,6 +241,18 @@ describe("store walk: symlinks Git would read through", () => {
 });
 
 describe("store walk: special files and bounds", () => {
+  it("refuses a hard-linked packed-refs that another path can rewrite", async () => {
+    const commit = writeCommit();
+    const file = path.join(outside, "packed-refs");
+    fs.writeFileSync(file, `${commit} refs/heads/one\n`);
+    fs.linkSync(file, path.join(store, "packed-refs"));
+
+    // Calibration: writing the outside path changes what Git reports for the store.
+    fs.writeFileSync(file, `${commit} refs/heads/leaked\n`);
+    expect(must(ambientGit(["for-each-ref", "--format=%(refname)"]))).toBe("refs/heads/leaked");
+    expect(await refusalReasons(assertNeutralRepoLocalStore(store, ambient))).toContain("packed-refs has 2 hard links");
+  });
+
   it("refuses a FIFO in place of packed-refs, which would block Git", async () => {
     mkfifo(path.join(store, "packed-refs"));
 
@@ -254,7 +293,7 @@ describe("the window between preflight and use", () => {
       fs.rmSync(path.join(store, "packed-refs"));
       fs.writeFileSync(path.join(store, "packed-refs"), original);
       return seenDuringRead;
-    }, { env: ambient });
+    }, { env: ambient, trustedRoot });
 
     await expect(read).rejects.toThrow(RepoLocalStoreChangedError);
     // Calibration: Git did read through the planted symlink inside the window.
@@ -279,11 +318,76 @@ describe("the window between preflight and use", () => {
       if (restored.status !== 0) throw new Error(`restoring mtime failed: ${String(restored.stderr)}`);
       restoredMtime = fs.statSync(refsHeads, { bigint: true }).mtimeNs === before.mtimeNs;
       return listed;
-    }, { env: ambient });
+    }, { env: ambient, trustedRoot });
 
     // Only the ctime, which utimes cannot reset, still records the change.
     await expect(read).rejects.toThrow(RepoLocalStoreChangedError);
     expect(restoredMtime).toBe(true);
+  });
+
+  it("refuses a result when a parent directory was swapped for a symlink and restored during the read", async () => {
+    const commit = writeCommit();
+    must(ambientGit(["update-ref", "refs/heads/main", commit]));
+    const graft = path.join(trustedRoot, ".graft");
+    const decoy = path.join(outside, "decoy");
+    fs.mkdirSync(decoy);
+    must(spawn(["init", "--bare", "--quiet", path.join(decoy, "store.git")]));
+    must(spawn([`--git-dir=${path.join(decoy, "store.git")}`, "update-ref", "refs/heads/leaked", writeBlobCommit(decoy)]));
+
+    let seenDuringRead = "";
+    const read = withStableRepoLocalStore(store, async (run) => {
+      fs.renameSync(graft, path.join(trustedRoot, ".graft-away"));
+      fs.symlinkSync(decoy, graft);
+      seenDuringRead = (await run(["for-each-ref", "--format=%(refname)"])).stdout.trim();
+      fs.rmSync(graft);
+      fs.renameSync(path.join(trustedRoot, ".graft-away"), graft);
+      return seenDuringRead;
+    }, { env: ambient, trustedRoot });
+
+    await expect(read).rejects.toThrow(RepoLocalStoreChangedError);
+    // Calibration: Git read the decoy store through the swapped parent.
+    expect(seenDuringRead).toBe("refs/heads/leaked");
+  });
+
+  it("refuses a store reached through a symlinked directory below the trusted root", async () => {
+    const graft = path.join(trustedRoot, ".graft");
+    fs.renameSync(graft, path.join(outside, "real-graft"));
+    fs.symlinkSync(path.join(outside, "real-graft"), graft);
+    const read = withStableRepoLocalStore(store, () => Promise.resolve("read"), { env: ambient, trustedRoot });
+    expect(await refusalReasons(read)).toEqual([".graft is a symlink"]);
+  });
+
+  it("refuses a store outside the trusted root", async () => {
+    const read = withStableRepoLocalStore(store, () => Promise.resolve("read"), { env: ambient, trustedRoot: outside });
+    expect(await refusalReasons(read)).toEqual(["the store is not below the trusted root"]);
+  });
+
+  it("does not run Git until the clock has passed the newest store timestamp by the granularity bound", async () => {
+    writeCommit();
+    const newest = latestStampNs(store);
+    let now = newest - 500_000_000n;
+    const sleeps: number[] = [];
+    const clock = {
+      nowNs: (): bigint => now,
+      sleep: (ms: number): Promise<void> => {
+        sleeps.push(ms);
+        now += BigInt(ms) * 1_000_000n;
+        return Promise.resolve();
+      },
+    };
+    let ranAt = 0n;
+    await withStableRepoLocalStore(store, async (run) => {
+      ranAt = now;
+      return (await run(["rev-parse", "--git-dir"])).status;
+    }, { env: ambient, trustedRoot, clock });
+    expect(sleeps.length).toBeGreaterThan(0);
+    expect(ranAt > newest + 1_000_000_000n).toBe(true);
+
+    // Control: a clock already past the bound does not wait.
+    sleeps.length = 0;
+    now = newest + 5_000_000_000n;
+    await withStableRepoLocalStore(store, () => Promise.resolve(0), { env: ambient, trustedRoot, clock });
+    expect(sleeps).toEqual([]);
   });
 
   it("returns the result when the store did not change during the read", async () => {
@@ -292,7 +396,7 @@ describe("the window between preflight and use", () => {
     const value = await withStableRepoLocalStore(
       store,
       async (run) => (await run(["rev-parse", "refs/heads/main"])).stdout.trim(),
-      { env: ambient },
+      { env: ambient, trustedRoot },
     );
     expect(value).toBe(commit);
   });
@@ -303,7 +407,7 @@ describe("refs as hostile input", () => {
     const commit = writeCommit();
     must(ambientGit(["update-ref", "refs/heads/main", commit]));
     must(ambientGit(["update-ref", "refs/graft/history", commit]));
-    expect(await listStoreRefs(store, { env: ambient })).toEqual([
+    expect(await listStoreRefs(store, { env: ambient, trustedRoot })).toEqual([
       { name: "refs/graft/history", oid: commit },
       { name: "refs/heads/main", oid: commit },
     ]);
@@ -313,27 +417,42 @@ describe("refs as hostile input", () => {
     const commit = writeCommit();
     const lines = Array.from({ length: 11 }, (_, i) => `${commit} refs/heads/r${String(i)}\n`).join("");
     fs.writeFileSync(path.join(store, "packed-refs"), lines);
-    await expect(listStoreRefs(store, { env: ambient, maxRefs: 10 })).rejects.toThrow(RepoLocalReadRefusedError);
-    await expect(listStoreRefs(store, { env: ambient, maxRefs: 11 })).resolves.toHaveLength(11);
+    await expect(listStoreRefs(store, { env: ambient, trustedRoot, maxRefs: 10 })).rejects.toThrow(RepoLocalReadRefusedError);
+    await expect(listStoreRefs(store, { env: ambient, trustedRoot, maxRefs: 11 })).resolves.toHaveLength(11);
   });
 });
 
 describe("objects as hostile input", () => {
   it("reads an object of the expected type within the size bound", async () => {
     const blob = writeBlob("manifest\n");
-    expect(await readStoreObject(store, blob, "blob", { env: ambient })).toBe("manifest\n");
+    expect(await readStoreObject(store, blob, "blob", { env: ambient, trustedRoot })).toBe("manifest\n");
   });
 
   it("refuses an object larger than the bound before reading its content", async () => {
     const blob = writeBlob("x".repeat(4096));
     expect(must(ambientGit(["cat-file", "-s", blob]))).toBe("4096");
     // The header check refuses it; the output bound (a separate code) is not reached.
-    expect(await readRefusal(readStoreObject(store, blob, "blob", { env: ambient, maxBytes: 1024 }))).toBe("too-large");
+    expect(await readRefusal(readStoreObject(store, blob, "blob", { env: ambient, trustedRoot, maxBytes: 1024 }))).toBe("too-large");
+  });
+
+  it("refuses an object whose header understates its size at the output bound", async () => {
+    const content = Buffer.from("x".repeat(4096));
+    const raw = Buffer.concat([Buffer.from("blob 5\0"), content]);
+    const oid = createHash("sha1").update(raw).digest("hex");
+    const fanout = path.join(store, "objects", oid.slice(0, 2));
+    fs.mkdirSync(fanout, { recursive: true });
+    fs.writeFileSync(path.join(fanout, oid.slice(2)), zlib.deflateSync(raw));
+
+    // Calibration: Git trusts the header for the size and still emits all of the content.
+    expect(must(ambientGit(["cat-file", "-s", oid]))).toBe("5");
+    expect(ambientGit(["cat-file", "blob", oid]).stdout).toHaveLength(4096);
+    expect(await readRefusal(readStoreObject(store, oid, "blob", { env: ambient, trustedRoot, maxBytes: 1024 })))
+      .toBe("output-exceeded");
   });
 
   it("refuses an object of a different type than expected", async () => {
     const commit = writeCommit();
-    expect(await readRefusal(readStoreObject(store, commit, "blob", { env: ambient }))).toBe("wrong-type");
+    expect(await readRefusal(readStoreObject(store, commit, "blob", { env: ambient, trustedRoot }))).toBe("wrong-type");
   });
 
   it.each(["HEAD", "refs/heads/main", "--batch-all-objects", "abc", "G".repeat(40), `${"a".repeat(40)}\n`])(
@@ -341,24 +460,24 @@ describe("objects as hostile input", () => {
     async (oid) => {
       must(ambientGit(["update-ref", "refs/heads/main", writeCommit()]));
       // Refused by the ID check itself, not by Git failing to resolve it.
-      expect(await readRefusal(readStoreObject(store, oid, "commit", { env: ambient }))).toBe("invalid-object-id");
+      expect(await readRefusal(readStoreObject(store, oid, "commit", { env: ambient, trustedRoot }))).toBe("invalid-object-id");
     },
   );
 });
 
 describe("trees as hostile input", () => {
-  it.each(["..", ".", ".git", ".GIT", ".Git", "a\\b", ".git. ", ".g\u200cit", "GIT~1"])("refuses a tree entry named %j", async (name) => {
+  it.each(["..", ".", ".git", ".GIT", ".Git", "a\\b", ".git. ", ".g\u200cit", "GIT~1", ".git::$INDEX_ALLOCATION", ".git . ::$DATA"])("refuses a tree entry named %j", async (name) => {
     const blob = writeBlob("x\n");
     const tree = mktree(`100644 blob ${blob}\tok\n100644 blob ${blob}\t${name}\n`);
     // Calibration: Git stores and lists the name as given.
     expect(must(ambientGit(["ls-tree", "-z", "--name-only", tree])).split("\0")).toContain(name);
-    await expect(readStoreTree(store, tree, { env: ambient })).rejects.toThrow(RepoLocalReadRefusedError);
+    await expect(readStoreTree(store, tree, { env: ambient, trustedRoot })).rejects.toThrow(RepoLocalReadRefusedError);
   });
 
   it("reads a tree of safe entries", async () => {
     const blob = writeBlob("x\n");
     const tree = mktree(`100644 blob ${blob}\ta.txt\n100755 blob ${blob}\trun\n`);
-    expect(await readStoreTree(store, tree, { env: ambient })).toEqual([
+    expect(await readStoreTree(store, tree, { env: ambient, trustedRoot })).toEqual([
       { name: "a.txt", mode: "100644", type: "blob", oid: blob },
       { name: "run", mode: "100755", type: "blob", oid: blob },
     ]);
@@ -368,7 +487,7 @@ describe("trees as hostile input", () => {
     const blob = writeBlob("x\n");
     const lines = Array.from({ length: 6 }, (_, i) => `100644 blob ${blob}\tf${String(i)}\n`).join("");
     const tree = mktree(lines);
-    await expect(readStoreTree(store, tree, { env: ambient, maxEntries: 5 })).rejects.toThrow(RepoLocalReadRefusedError);
+    await expect(readStoreTree(store, tree, { env: ambient, trustedRoot, maxEntries: 5 })).rejects.toThrow(RepoLocalReadRefusedError);
   });
 
   it("walks nested trees with paths, and stops at the depth and entry bounds", async () => {
@@ -376,11 +495,11 @@ describe("trees as hostile input", () => {
     let tree = mktree(`100644 blob ${blob}\tleaf\n`);
     for (const dir of ["c", "b", "a"]) tree = mktree(`040000 tree ${tree}\t${dir}\n`);
 
-    const walked = await walkStoreTree(store, tree, { env: ambient });
+    const walked = await walkStoreTree(store, tree, { env: ambient, trustedRoot });
     expect(walked.map((entry) => entry.path)).toEqual(["a", "a/b", "a/b/c", "a/b/c/leaf"]);
-    await expect(walkStoreTree(store, tree, { env: ambient, maxDepth: 3 })).rejects.toThrow(RepoLocalReadRefusedError);
-    await expect(walkStoreTree(store, tree, { env: ambient, maxDepth: 4 })).resolves.toHaveLength(4);
-    await expect(walkStoreTree(store, tree, { env: ambient, maxEntries: 3 })).rejects.toThrow(RepoLocalReadRefusedError);
+    await expect(walkStoreTree(store, tree, { env: ambient, trustedRoot, maxDepth: 3 })).rejects.toThrow(RepoLocalReadRefusedError);
+    await expect(walkStoreTree(store, tree, { env: ambient, trustedRoot, maxDepth: 4 })).resolves.toHaveLength(4);
+    await expect(walkStoreTree(store, tree, { env: ambient, trustedRoot, maxEntries: 3 })).rejects.toThrow(RepoLocalReadRefusedError);
   });
 });
 
