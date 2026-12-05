@@ -90,7 +90,7 @@ export class DaemonProtocolIncompatibleError extends Error {
     readonly assessment: Extract<DaemonProtocolAssessment, { compatible: false }>,
     ownerFilePath?: string,
   ) {
-    const owner = ownerFilePath ?? "daemon-owner.json in the daemon root";
+    const owner = ownerFilePath ?? "the daemon root's daemon-owner.json";
     super([
       `${assessment.message} The client does not fall back automatically.`,
       "To use a matching daemon:",

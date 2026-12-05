@@ -169,7 +169,8 @@ export async function ensureDaemonReady(options: EnsureDaemonReadyOptions = {}):
       throw new DaemonProtocolIncompatibleError(
         socketPath,
         assessment,
-        nodePath.join(defaultDaemonRoot(), "daemon-owner.json"),
+        // A custom --socket does not reveal the daemon's root, so only the default socket maps to a known owner file.
+        options.socketPath === undefined ? nodePath.join(defaultDaemonRoot(), "daemon-owner.json") : undefined,
       );
     }
     return socketPath;

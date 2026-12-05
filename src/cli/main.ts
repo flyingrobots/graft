@@ -7,7 +7,7 @@ import {
   cliCommandMcpTool,
 } from "../contracts/output-schemas.js";
 import { ensureGitVersionSupportsGraft } from "../git/version-guard.js";
-import { DAEMON_PROTOCOL_VERSION } from "../mcp/daemon-protocol.js";
+import { DAEMON_PROTOCOL_VERSION, DaemonProtocolIncompatibleError } from "../mcp/daemon-protocol.js";
 import { startDaemonServer, type GraftDaemonServer } from "../mcp/daemon-server.js";
 import { startDaemonBackedStdioBridge, type StartDaemonBackedStdioBridgeOptions } from "../mcp/daemon-stdio-bridge.js";
 import { startStdioServer } from "../mcp/stdio-server.js";
@@ -188,10 +188,27 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
     try {
       const parsedDaemon = parseDaemonCommand(cwd, argv.slice(1));
       if (parsedDaemon.action === "status") {
-        const snapshot = await (options.readDaemonStatus ?? readDaemonStatusSnapshot)({
-          cwd,
-          ...(parsedDaemon.socketPath !== undefined ? { socketPath: parsedDaemon.socketPath } : {}),
-        });
+        let snapshot: DaemonStatusReadSnapshot;
+        try {
+          snapshot = await (options.readDaemonStatus ?? readDaemonStatusSnapshot)({
+            cwd,
+            ...(parsedDaemon.socketPath !== undefined ? { socketPath: parsedDaemon.socketPath } : {}),
+          });
+        } catch (statusError: unknown) {
+          if (!(statusError instanceof DaemonProtocolIncompatibleError)) {
+            throw statusError;
+          }
+          // The daemon is up but speaks another (or no) protocol: report it instead of failing.
+          writeLine(stdout, [
+            "Daemon Status",
+            `socket: ${statusError.socketPath}`,
+            "state: running",
+            "protocol: legacy/incompatible",
+            "",
+            statusError.message,
+          ].join("\n"));
+          return;
+        }
         writeLine(stdout, renderDaemonStatus(buildDaemonStatusModel({ cwd, snapshot })));
         return;
       }
