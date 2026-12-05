@@ -133,6 +133,8 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
       subprocesses: "denied-by-kernel-sandbox",
       exec: "converter-only",
       ipc: "mach-lookup-denied",
+      signals: "self-only",
+      posixIpc: "denied",
       fileWrites: "scratch-directory-only",
       fileReads: "unrestricted",
       environment: "fixed-sanitized",
@@ -183,6 +185,33 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
     // getpwuid for a directory-service account resolves through a Mach service.
     const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
     const result = await sandbox.run(perl("print defined(scalar getpwuid($<)) ? 'resolved' : 'denied';"));
+    expect(result.outcome).toBe("completed");
+    if (result.outcome !== "completed") return;
+    expect(DECODER.decode(result.stdout)).toBe("denied");
+  });
+
+  it("denies signalling any process other than the converter itself", async () => {
+    // Signal 0 checks permission without delivering a signal; the parent is
+    // the supervisor (this test process), owned by the same user.
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+    const result = await sandbox.run(perl(
+      "use POSIX qw(EPERM); print kill(0, getppid()) ? 'allowed' : ($! == EPERM ? 'EPERM' : 'other');"
+        + " print kill(0, $$) ? ' self-ok' : ' self-denied';",
+    ));
+    expect(result.outcome).toBe("completed");
+    if (result.outcome !== "completed") return;
+    expect(DECODER.decode(result.stdout)).toBe("EPERM self-ok");
+  });
+
+  it("denies POSIX shared memory and semaphores", async () => {
+    // Perl has no shm_open builtin; 266 and 267 are SYS_shm_open and
+    // SYS_shm_unlink on macOS.
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+    const result = await sandbox.run(perl(
+      "use POSIX qw(O_CREAT O_RDWR); my $n = \"/graft-sandbox-probe-$$\";"
+        + " my $fd = syscall(266, $n, O_CREAT | O_RDWR, 0600);"
+        + " if ($fd >= 0) { syscall(267, $n); print 'allowed'; } else { print 'denied'; }",
+    ));
     expect(result.outcome).toBe("completed");
     if (result.outcome !== "completed") return;
     expect(DECODER.decode(result.stdout)).toBe("denied");
