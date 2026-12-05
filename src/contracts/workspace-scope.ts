@@ -5,7 +5,8 @@
 //
 // Posture:
 // - Paths are workspace-relative, "/"-separated, and never contain "." or
-//   ".." segments, empty segments, NUL, C0/DEL controls, or backslashes.
+//   ".." segments, empty segments, NUL, C0/DEL/C1 controls, bidi override or isolate characters, U+FEFF, or
+//   backslashes.
 // - Case is significant. Segments are compared byte-for-byte; no case folding.
 // - Text must already be Unicode NFC and well-formed UTF-16. Non-NFC input is
 //   rejected, not rewritten, so two spellings never alias one scope.
@@ -35,6 +36,9 @@ export const SCOPE_REJECTIONS = [
   "MALFORMED_UNICODE",
   "NOT_NFC",
   "CONTROL_CHARACTER",
+  "C1_CONTROL_CHARACTER",
+  "BIDI_CONTROL",
+  "BYTE_ORDER_MARK",
   "BACKSLASH",
   "PATH_TOO_LONG",
   "TOO_MANY_RULES",
@@ -71,6 +75,9 @@ function checkText(text: string): ScopeRejection | null {
   if (text.normalize("NFC") !== text) return "NOT_NFC";
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f]/.test(text)) return "CONTROL_CHARACTER";
+  if (/[\u0080-\u009f]/.test(text)) return "C1_CONTROL_CHARACTER";
+  if (/[\u202a-\u202e\u2066-\u2069]/.test(text)) return "BIDI_CONTROL";
+  if (text.includes("\uFEFF")) return "BYTE_ORDER_MARK";
   if (text.includes("\\")) return "BACKSLASH";
   if (encoder.encode(text).length > MAX_SCOPE_PATH_BYTES) return "PATH_TOO_LONG";
   return null;
@@ -106,7 +113,11 @@ function normalizeRoot(value: unknown): Checked<string> {
   const trimmed = value.endsWith("/") ? value.slice(0, -1) : value;
   const segmentReason = checkSegments(trimmed.split("/"), false);
   if (segmentReason !== null) return { reason: segmentReason, field };
-  return { value: `${trimmed}/` };
+  const canonical = `${trimmed}/`;
+  // The limit applies to the canonical form (with its trailing "/"), so a
+  // root that fits only before the slash is rejected, keeping normalization idempotent.
+  if (encoder.encode(canonical).length > MAX_SCOPE_PATH_BYTES) return { reason: "PATH_TOO_LONG", field };
+  return { value: canonical };
 }
 
 function normalizeRules(value: unknown, field: string, allowEmptySet: boolean): Checked<string[]> {

@@ -168,11 +168,29 @@ describe("scope normalization: rejects malformed input", () => {
     ["lone surrogate", { ...base, root: "\uD800/" }, "MALFORMED_UNICODE"],
     ["traversal include", { ...base, include: ["../x/**"] }, "DOT_SEGMENT"],
     ["traversal exclude", { ...base, exclude: ["a/../../b"] }, "DOT_SEGMENT"],
+    ["C1 control in root", { ...base, root: "do\u0085cs/" }, "C1_CONTROL_CHARACTER"],
+    ["C1 control U+009F in rule", { ...base, include: ["a\u009fb"] }, "C1_CONTROL_CHARACTER"],
+    ["bidi override in root", { ...base, root: "do\u202Ecs/" }, "BIDI_CONTROL"],
+    ["bidi isolate in rule", { ...base, include: ["a\u2067b"] }, "BIDI_CONTROL"],
+    ["byte order mark in root", { ...base, root: "\uFEFFdocs/" }, "BYTE_ORDER_MARK"],
+    ["byte order mark in exclude", { ...base, exclude: ["a\uFEFF"] }, "BYTE_ORDER_MARK"],
     ["NUL in rule", { ...base, include: ["a\0b"] }, "CONTROL_CHARACTER"],
     ["empty rule", { ...base, include: [""] }, "EMPTY_RULE"],
     ["empty include set", { ...base, include: [] }, "EMPTY_INCLUDE"],
     ["partial globstar segment", { ...base, include: ["a**b"] }, "PARTIAL_GLOBSTAR"],
     ["non-NFC rule", { ...base, exclude: ["e\u0301"] }, "NOT_NFC"],
+    ["absolute exclude", { ...base, exclude: ["/abs"] }, "ABSOLUTE_PATH"],
+    ["drive-qualified exclude", { ...base, exclude: ["C:/x"] }, "DRIVE_QUALIFIED_PATH"],
+    ["empty exclude rule", { ...base, exclude: [""] }, "EMPTY_RULE"],
+    ["empty segment in exclude", { ...base, exclude: ["a//b"] }, "EMPTY_SEGMENT"],
+    ["partial globstar in exclude", { ...base, exclude: ["a**b"] }, "PARTIAL_GLOBSTAR"],
+    ["backslash in exclude", { ...base, exclude: ["a\\b"] }, "BACKSLASH"],
+    ["non-string exclude rule", { ...base, exclude: [1] }, "NON_STRING_RULE"],
+    ["non-array exclude", { ...base, exclude: "x" }, "NOT_ARRAY"],
+    ["root dot only", { ...base, root: "." }, "DOT_SEGMENT"],
+    ["root parent only", { ...base, root: ".." }, "DOT_SEGMENT"],
+    ["root parent with slash", { ...base, root: "../" }, "DOT_SEGMENT"],
+    ["root slash only is absolute", { ...base, root: "/" }, "ABSOLUTE_PATH"],
     ["unknown key", { ...base, extra: 1 }, "BAD_KEYS"],
     ["missing key", { root: "docs/", include: ["**/*"] }, "BAD_KEYS"],
     ["non-string rule", { ...base, include: [1] }, "NON_STRING_RULE"],
@@ -193,8 +211,34 @@ describe("scope normalization: rejects malformed input", () => {
     const bytes = (n: number): string => "a".repeat(n - 2) + "é"; // é is 2 UTF-8 bytes
     expect(normalizeScopeDescriptor({ ...base, include: [bytes(MAX_SCOPE_PATH_BYTES)] }).ok).toBe(true);
     expect(reason({ ...base, include: [bytes(MAX_SCOPE_PATH_BYTES + 1)] })).toBe("PATH_TOO_LONG");
-    expect(normalizeScopeDescriptor({ ...base, root: bytes(MAX_SCOPE_PATH_BYTES) }).ok).toBe(true);
-    expect(reason({ ...base, root: bytes(MAX_SCOPE_PATH_BYTES + 1) })).toBe("PATH_TOO_LONG");
+    // The limit applies to the canonical form, which carries a trailing "/".
+    const rootBytes = (n: number): string => "a".repeat(n - 3) + "é/";
+    expect(normalizeScopeDescriptor({ ...base, root: rootBytes(MAX_SCOPE_PATH_BYTES) }).ok).toBe(true);
+    expect(reason({ ...base, root: rootBytes(MAX_SCOPE_PATH_BYTES + 1) })).toBe("PATH_TOO_LONG");
+    expect(reason({ ...base, root: bytes(MAX_SCOPE_PATH_BYTES) })).toBe("PATH_TOO_LONG");
+  });
+
+  it("is idempotent at the size limits for root and excludes", () => {
+    const roots = [
+      "a".repeat(MAX_SCOPE_PATH_BYTES - 1) + "/",
+      "a".repeat(MAX_SCOPE_PATH_BYTES - 1),
+      "a".repeat(MAX_SCOPE_PATH_BYTES - 2),
+      "a".repeat(MAX_SCOPE_PATH_BYTES),
+    ];
+    for (const root of roots) {
+      const first = normalizeScopeDescriptor({ ...base, root });
+      if (!first.ok) continue;
+      expect(new TextEncoder().encode(first.scope.root).length).toBeLessThanOrEqual(MAX_SCOPE_PATH_BYTES);
+      const second = normalizeScopeDescriptor(first.scope);
+      expect(second).toEqual(first);
+    }
+    for (const exclude of ["a".repeat(MAX_SCOPE_PATH_BYTES), "a".repeat(MAX_SCOPE_PATH_BYTES - 1) + "/"]) {
+      const first = normalizeScopeDescriptor({ ...base, exclude: [exclude] });
+      if (!first.ok) continue;
+      expect(normalizeScopeDescriptor(first.scope)).toEqual(first);
+    }
+    const atLimit = normalizeScopeDescriptor({ ...base, root: "a".repeat(MAX_SCOPE_PATH_BYTES - 1) });
+    expect(atLimit.ok).toBe(true);
   });
 
   it("never throws on arbitrary values", () => {
