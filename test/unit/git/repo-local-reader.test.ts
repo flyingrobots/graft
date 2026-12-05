@@ -35,6 +35,7 @@ interface Run {
 let root: string;
 let store: string;
 /** The repository root: the trusted directory the store lives under. */
+let repo: string;
 let trustedRoot: string;
 let outside: string;
 let ambient: Record<string, string>;
@@ -115,11 +116,13 @@ async function refusalReasons(promise: Promise<unknown>): Promise<readonly strin
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "graft-repo-local-reader-"));
-  trustedRoot = path.join(root, "repo");
-  store = path.join(trustedRoot, ".graft", "store.git");
+  repo = path.join(root, "repo");
+  // Callers pass the Graft-managed directory, not the repository root.
+  trustedRoot = path.join(repo, ".graft");
+  store = path.join(trustedRoot, "store.git");
   outside = path.join(root, "outside");
   const home = path.join(root, "home");
-  for (const dir of [outside, home, path.join(root, "xdg"), path.join(trustedRoot, ".graft")]) {
+  for (const dir of [outside, home, path.join(root, "xdg"), trustedRoot]) {
     fs.mkdirSync(dir, { recursive: true });
   }
   ambient = {
@@ -328,7 +331,7 @@ describe("the window between preflight and use", () => {
   it("refuses a result when a parent directory was swapped for a symlink and restored during the read", async () => {
     const commit = writeCommit();
     must(ambientGit(["update-ref", "refs/heads/main", commit]));
-    const graft = path.join(trustedRoot, ".graft");
+    const graft = trustedRoot;
     const decoy = path.join(outside, "decoy");
     fs.mkdirSync(decoy);
     must(spawn(["init", "--bare", "--quiet", path.join(decoy, "store.git")]));
@@ -336,13 +339,13 @@ describe("the window between preflight and use", () => {
 
     let seenDuringRead = "";
     const read = withStableRepoLocalStore(store, async (run) => {
-      fs.renameSync(graft, path.join(trustedRoot, ".graft-away"));
+      fs.renameSync(graft, path.join(repo, ".graft-away"));
       fs.symlinkSync(decoy, graft);
       seenDuringRead = (await run(["for-each-ref", "--format=%(refname)"])).stdout.trim();
       fs.rmSync(graft);
-      fs.renameSync(path.join(trustedRoot, ".graft-away"), graft);
+      fs.renameSync(path.join(repo, ".graft-away"), graft);
       return seenDuringRead;
-    }, { env: ambient, trustedRoot });
+    }, { env: ambient, trustedRoot: repo });
 
     await expect(read).rejects.toThrow(RepoLocalStoreChangedError);
     // Calibration: Git read the decoy store through the swapped parent.
@@ -350,10 +353,9 @@ describe("the window between preflight and use", () => {
   });
 
   it("refuses a store reached through a symlinked directory below the trusted root", async () => {
-    const graft = path.join(trustedRoot, ".graft");
-    fs.renameSync(graft, path.join(outside, "real-graft"));
-    fs.symlinkSync(path.join(outside, "real-graft"), graft);
-    const read = withStableRepoLocalStore(store, () => Promise.resolve("read"), { env: ambient, trustedRoot });
+    fs.renameSync(trustedRoot, path.join(outside, "real-graft"));
+    fs.symlinkSync(path.join(outside, "real-graft"), trustedRoot);
+    const read = withStableRepoLocalStore(store, () => Promise.resolve("read"), { env: ambient, trustedRoot: repo });
     expect(await refusalReasons(read)).toEqual([".graft is a symlink"]);
   });
 
@@ -381,6 +383,7 @@ describe("the window between preflight and use", () => {
       return (await run(["rev-parse", "--git-dir"])).status;
     }, { env: ambient, trustedRoot, clock });
     expect(sleeps.length).toBeGreaterThan(0);
+    expect(Math.max(...sleeps)).toBeLessThanOrEqual(2_000);
     expect(ranAt > newest + 1_000_000_000n).toBe(true);
 
     // Control: a clock already past the bound does not wait.
@@ -388,6 +391,60 @@ describe("the window between preflight and use", () => {
     now = newest + 5_000_000_000n;
     await withStableRepoLocalStore(store, () => Promise.resolve(0), { env: ambient, trustedRoot, clock });
     expect(sleeps).toEqual([]);
+  });
+
+  it("refuses a store with a timestamp in the future instead of waiting for it", async () => {
+    fs.utimesSync(path.join(store, "HEAD"), new Date("2099-01-01T00:00:00Z"), new Date("2099-01-01T00:00:00Z"));
+    const sleeps: number[] = [];
+    let now = BigInt(Date.now()) * 1_000_000n;
+    const clock = {
+      nowNs: (): bigint => now,
+      sleep: (ms: number): Promise<void> => {
+        sleeps.push(ms);
+        now += BigInt(ms) * 1_000_000n;
+        return Promise.resolve();
+      },
+    };
+    const read = withStableRepoLocalStore(store, () => Promise.resolve("read"), { env: ambient, trustedRoot, clock });
+    expect(await refusalReasons(read)).toEqual(["a store timestamp is in the future"]);
+    expect(sleeps).toEqual([]);
+  });
+
+  it("refuses a trusted root that is a symlink", async () => {
+    const link = path.join(repo, "graft-link");
+    fs.symlinkSync(trustedRoot, link);
+    const read = withStableRepoLocalStore(
+      path.join(link, "store.git"),
+      () => Promise.resolve("read"),
+      { env: ambient, trustedRoot: link },
+    );
+    expect(await refusalReasons(read)).toEqual(["the trusted root is a symlink"]);
+  });
+
+  it("refuses a result when the trusted root was swapped for a symlink and restored during the read", async () => {
+    must(ambientGit(["update-ref", "refs/heads/main", writeCommit()]));
+    const decoyRoot = path.join(outside, "decoy-repo");
+    fs.mkdirSync(decoyRoot, { recursive: true });
+    must(spawn(["init", "--bare", "--quiet", path.join(decoyRoot, "store.git")]));
+    must(spawn([
+      `--git-dir=${path.join(decoyRoot, "store.git")}`, "update-ref", "refs/heads/leaked",
+      writeBlobCommit(decoyRoot),
+    ]));
+    const away = path.join(repo, ".graft-away");
+
+    let seenDuringRead = "";
+    const read = withStableRepoLocalStore(store, async (run) => {
+      fs.renameSync(trustedRoot, away);
+      fs.symlinkSync(decoyRoot, trustedRoot);
+      seenDuringRead = (await run(["for-each-ref", "--format=%(refname)"])).stdout.trim();
+      fs.rmSync(trustedRoot);
+      fs.renameSync(away, trustedRoot);
+      return seenDuringRead;
+    }, { env: ambient, trustedRoot });
+
+    await expect(read).rejects.toThrow(RepoLocalStoreChangedError);
+    // Calibration: Git read the decoy store through the swapped root.
+    expect(seenDuringRead).toBe("refs/heads/leaked");
   });
 
   it("returns the result when the store did not change during the read", async () => {
