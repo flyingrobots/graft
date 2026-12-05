@@ -1,6 +1,7 @@
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
+import { DAEMON_PROTOCOL_VERSION } from "../../../src/mcp/daemon-protocol.js";
 import { ensureDaemonReady } from "../../../src/mcp/daemon-stdio-bridge.js";
 
 describe("mcp: daemon stdio bridge", () => {
@@ -11,6 +12,7 @@ describe("mcp: daemon stdio bridge", () => {
     const resolved = await ensureDaemonReady({
       socketPath,
       healthCheck: () => Promise.resolve(true),
+      probeProtocol: () => Promise.resolve({ ...DAEMON_PROTOCOL_VERSION }),
       spawnDaemon: () => {
         spawns += 1;
         return undefined;
@@ -30,6 +32,7 @@ describe("mcp: daemon stdio bridge", () => {
       pollIntervalMs: 1,
       timeoutMs: 200,
       healthCheck: () => Promise.resolve(healthy),
+      probeProtocol: () => Promise.resolve({ ...DAEMON_PROTOCOL_VERSION }),
       spawnDaemon: () => {
         spawns += 1;
         setTimeout(() => {

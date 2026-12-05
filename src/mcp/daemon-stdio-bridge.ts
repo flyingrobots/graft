@@ -11,6 +11,12 @@ import {
   type JSONRPCMessage,
   type JSONRPCRequest,
 } from "@modelcontextprotocol/sdk/types.js";
+import {
+  DaemonProtocolIncompatibleError,
+  assessDaemonProtocol,
+  parseAdvertisedProtocol,
+  type DaemonProtocolVersion,
+} from "./daemon-protocol.js";
 import { defaultDaemonRoot, resolveSocketPath } from "./daemon-bootstrap.js";
 
 const DEFAULT_READY_TIMEOUT_MS = 5_000;
@@ -89,6 +95,19 @@ async function isDaemonHealthy(socketPath: string): Promise<boolean> {
   }
 }
 
+async function probeDaemonProtocol(socketPath: string): Promise<DaemonProtocolVersion | undefined> {
+  try {
+    const response = await createLocalSocketFetch(socketPath)(
+      new URL(`http://graft${HEALTH_PATH}`),
+      { method: "GET", headers: { accept: "application/json" } },
+    );
+    const body: unknown = await response.json();
+    return parseAdvertisedProtocol(body);
+  } catch {
+    return undefined;
+  }
+}
+
 function resolveGraftBinPath(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), "../../bin/graft.js");
 }
@@ -121,6 +140,7 @@ export interface EnsureDaemonReadyOptions {
   spawnIfMissing?: boolean;
   spawnDaemon?: ((socketPath: string) => ChildProcess | undefined) | undefined;
   healthCheck?: ((socketPath: string) => Promise<boolean>) | undefined;
+  probeProtocol?: ((socketPath: string) => Promise<DaemonProtocolVersion | undefined>) | undefined;
 }
 
 export async function ensureDaemonReady(options: EnsureDaemonReadyOptions = {}): Promise<string> {
@@ -128,9 +148,17 @@ export async function ensureDaemonReady(options: EnsureDaemonReadyOptions = {}):
   const timeoutMs = options.timeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const healthCheck = options.healthCheck ?? isDaemonHealthy;
+  const probeProtocol = options.probeProtocol ?? probeDaemonProtocol;
+  const verified = async (): Promise<string> => {
+    const assessment = assessDaemonProtocol(await probeProtocol(socketPath));
+    if (!assessment.compatible) {
+      throw new DaemonProtocolIncompatibleError(socketPath, assessment);
+    }
+    return socketPath;
+  };
 
   if (await healthCheck(socketPath)) {
-    return socketPath;
+    return await verified();
   }
 
   if (options.spawnIfMissing === false) {
@@ -149,7 +177,7 @@ export async function ensureDaemonReady(options: EnsureDaemonReadyOptions = {}):
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
     if (await healthCheck(socketPath)) {
-      return socketPath;
+      return await verified();
     }
     await delay(pollIntervalMs);
   }

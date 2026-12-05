@@ -7,6 +7,7 @@ import {
   cliCommandMcpTool,
 } from "../contracts/output-schemas.js";
 import { ensureGitVersionSupportsGraft } from "../git/version-guard.js";
+import { DAEMON_PROTOCOL_VERSION } from "../mcp/daemon-protocol.js";
 import { startDaemonServer, type GraftDaemonServer } from "../mcp/daemon-server.js";
 import { startDaemonBackedStdioBridge, type StartDaemonBackedStdioBridgeOptions } from "../mcp/daemon-stdio-bridge.js";
 import { startStdioServer } from "../mcp/stdio-server.js";
@@ -132,6 +133,11 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
     }
     writeLine(stdout, json ? JSON.stringify(result) : renderDaemonInspection(result, new Date().toISOString()));
     if (result.status !== "ok") process.exitCode = 1;
+    return;
+  }
+
+  if (argv[0] === "protocol-version") {
+    writeLine(stdout, JSON.stringify({ clientVersion: GRAFT_VERSION, protocol: DAEMON_PROTOCOL_VERSION }));
     return;
   }
 
