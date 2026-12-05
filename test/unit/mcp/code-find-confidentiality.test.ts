@@ -136,8 +136,9 @@ describe("mcp: code_find never derives a response from confidential content", ()
   // Each fixture builds two git repositories and indexes HEAD in each. One
   // test holding both fixtures measured 5.1 s (idle machine and full suite)
   // and hit vitest's 5 s limit; split, they measure 2.0 s and 3.5 s. The
-  // visible-match case does real git and WARP indexing work, so it gets a 15 s
-  // timeout for load headroom over its measured 3.5 s.
+  // visible-match case does real git and WARP indexing work: 3.5 s alone but
+  // 5.0 to 5.5 s in five full-suite runs, over the 5 s default, so it gets a
+  // 15 s timeout.
   it("answers identically from the WARP index with no visible match", async () => {
     await expectNoninterference(
       { files: NOTHING_VISIBLE, confidentialPath: "credentials.ts" },
