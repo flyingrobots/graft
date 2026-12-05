@@ -102,14 +102,7 @@ class DarwinConverterSandbox implements ConverterSandbox {
   }
 
   async run(request: ConverterRunRequest): Promise<ConverterRunResult> {
-    if (this.platform !== "darwin") {
-      return refused("unsupported_platform", [
-        `no converter sandbox with network isolation is implemented for ${this.platform}`,
-      ]);
-    }
-    if (!(await isExecutable(this.sandboxExecPath))) {
-      return refused("unsupported_platform", ["kernel sandbox tool is unavailable"]);
-    }
+    // Request refusals come first so they are the same on every host.
     const problems = invalidLimits(request.limits);
     if (!path.isAbsolute(request.executable)) problems.push("executable must be an absolute path");
     if (problems.length > 0) return refused("invalid_request", problems);
@@ -118,6 +111,15 @@ class DarwinConverterSandbox implements ConverterSandbox {
     if (format !== "pdf") return refused("unsupported_source_format", [format]);
     const active = findPdfActiveContent(request.input);
     if (active.length > 0) return refused("active_content", active);
+
+    if (this.platform !== "darwin") {
+      return refused("unsupported_platform", [
+        `no converter sandbox with network isolation is implemented for ${this.platform}`,
+      ]);
+    }
+    if (!(await isExecutable(this.sandboxExecPath))) {
+      return refused("unsupported_platform", ["kernel sandbox tool is unavailable"]);
+    }
 
     const scratchDir = await fs.realpath(
       await fs.mkdtemp(path.join(this.options.scratchRoot, "run-")),
