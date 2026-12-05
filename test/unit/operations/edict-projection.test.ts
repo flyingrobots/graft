@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-deprecated -- deliberately exercises or re-exports the deprecated Edict aliases (#280) */
 import { describe, expect, it } from "vitest";
 import {
   EdictProjectionError,

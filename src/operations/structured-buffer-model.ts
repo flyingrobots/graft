@@ -12,10 +12,10 @@ import type { OutlineEntry, JumpEntry } from "../parser/types.js";
 import type { ProseProjection, ProseProjectionProvider } from "./colorful-prose-projection.js";
 import { isEdictPath } from "./edict-projection.js";
 import type {
-  EdictEchoReceiptProjection,
-  EdictProjectionBundle,
-  EdictProjectionProvider,
-  EdictProjectionSlot,
+  AmbyteEchoReceiptProjection,
+  AmbyteProjectionBundle,
+  AmbyteProjectionProvider,
+  AmbyteProjectionSlot,
 } from "./edict-projection.js";
 import type { ProjectionProviderRegistry } from "./projection-provider-registry.js";
 import type {
@@ -25,11 +25,11 @@ import type {
 } from "./projection-profile-resolver.js";
 import type { WesleyProjectionBundle } from "./wesley-projection.js";
 
-const EDICT_ECHO_RECEIPT_NOT_REQUESTED: EdictProjectionSlot<EdictEchoReceiptProjection> =
+const EDICT_ECHO_RECEIPT_NOT_REQUESTED: AmbyteProjectionSlot<AmbyteEchoReceiptProjection> =
   Object.freeze({ state: "not_requested" as const });
 
-type NormalizedEdictProjectionBundle = EdictProjectionBundle & {
-  readonly echoReceipt: EdictProjectionSlot<EdictEchoReceiptProjection>;
+type NormalizedEdictProjectionBundle = AmbyteProjectionBundle & {
+  readonly echoReceipt: AmbyteProjectionSlot<AmbyteEchoReceiptProjection>;
 };
 
 export type BufferUnavailableReason =
@@ -305,7 +305,7 @@ export interface StructuredBufferSnapshot {
   readonly parsed: ParsedTree | null;
   readonly authority: ProjectionAuthoritySlot;
   readonly proseProjection?: ProseProjection | undefined;
-  readonly edictProjection?: EdictProjectionBundle | undefined;
+  readonly edictProjection?: AmbyteProjectionBundle | undefined;
   readonly wesleyProjection?: WesleyProjectionBundle | undefined;
   readonly parseUnavailableReason?: BufferUnavailableReason | undefined;
 }
@@ -317,7 +317,9 @@ export function createStructuredBufferSnapshot(opts: {
   profile?: string | null | undefined;
   basis?: WarmProjectionBasis | undefined;
   proseProjector?: ProseProjectionProvider | undefined;
-  edictProjector?: EdictProjectionProvider | undefined;
+  ambyteProjector?: AmbyteProjectionProvider | undefined;
+  /** @deprecated Use `ambyteProjector`. */
+  edictProjector?: AmbyteProjectionProvider | undefined;
   projectionRegistry?: ProjectionProviderRegistry | undefined;
   projectionProfileResolver?: ProjectionProfileResolver | undefined;
 }): StructuredBufferSnapshot {
@@ -360,7 +362,8 @@ export function createStructuredBufferSnapshot(opts: {
   if (
     authority.state === "resolved"
     && matchedProjectionProvider === null
-    && !(authority.authority.language === "edict" && opts.edictProjector !== undefined)
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- edictProjector is the deprecated alias of ambyteProjector and must still be honored (#280)
+    && !(authority.authority.language === "edict" && (opts.ambyteProjector ?? opts.edictProjector) !== undefined)
   ) {
     return {
       path: opts.path,
@@ -385,7 +388,8 @@ export function createStructuredBufferSnapshot(opts: {
   const edictRequested = isEdictPath(opts.path)
     || requestedLanguageId === "edict"
     || matchedProjectionProvider?.provider.kind === "edict";
-  const edictProjector = providerInvocationAllowed ? opts.edictProjector ?? registryEdictProjector : undefined;
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- edictProjector is the deprecated alias of ambyteProjector and must still be honored (#280)
+  const edictProjector = providerInvocationAllowed ? (opts.ambyteProjector ?? opts.edictProjector) ?? registryEdictProjector : undefined;
   const format = edictRequested ? "edict" : wesleyRequested ? "graphql" : detectStructuredFormat(opts.path);
   let parsed: ParsedTree | null = null;
   let parseUnavailableReason: BufferUnavailableReason | undefined;
@@ -495,7 +499,7 @@ export function createStructuredBufferSnapshot(opts: {
   };
 }
 
-function normalizeEdictProjectionBundle(bundle: EdictProjectionBundle): NormalizedEdictProjectionBundle {
+function normalizeEdictProjectionBundle(bundle: AmbyteProjectionBundle): NormalizedEdictProjectionBundle {
   return {
     ...bundle,
     echoReceipt: bundle.echoReceipt ?? EDICT_ECHO_RECEIPT_NOT_REQUESTED,
