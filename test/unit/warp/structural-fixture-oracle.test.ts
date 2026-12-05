@@ -57,6 +57,14 @@ interface RefCase {
   readonly files: Files;
   readonly symbol: { readonly name: string; readonly filePath: string };
   readonly expectedFiles: readonly string[];
+  /**
+   * Expected `referenceConfidence`. Written by hand: an import that resolves
+   * to no file is not evidence about the library, so it leaves the count
+   * complete; nothing here is ambiguous enough to make it partial.
+   */
+  readonly expectedConfidence: "complete" | "partial";
+  /** Calibration status of the case (Testing Standards rule 4). */
+  readonly guard?: string | undefined;
 }
 
 const fn = (name: string): string => `export function ${name}(): number { return 1; }\n`;
@@ -142,6 +150,7 @@ const REF_CASES: readonly RefCase[] = [
     },
     symbol: { name: "alpha", filePath: "src/lib.ts" },
     expectedFiles: ["src/b.ts", "src/c.ts"],
+    expectedConfidence: "complete",
   },
   {
     id: "ref-repeated-use",
@@ -152,15 +161,19 @@ const REF_CASES: readonly RefCase[] = [
     },
     symbol: { name: "alpha", filePath: "src/lib.ts" },
     expectedFiles: ["src/b.ts"],
+    expectedConfidence: "complete",
   },
   {
     id: "ref-same-file-only",
     promise: "use inside the defining file is not a reference from another file",
+    guard:
+      "not calibrated on the git-warp path: its reference reading scans imports, and a file never imports itself, so no fault there can make same-file use count; kept as a guard for substrates that see same-file use",
     files: {
       "src/lib.ts": fn("alpha") + "export function user(): number { return alpha(); }\n",
     },
     symbol: { name: "alpha", filePath: "src/lib.ts" },
     expectedFiles: [],
+    expectedConfidence: "complete",
   },
   {
     id: "ref-alias",
@@ -171,6 +184,7 @@ const REF_CASES: readonly RefCase[] = [
     },
     symbol: { name: "alpha", filePath: "src/lib.ts" },
     expectedFiles: ["src/b.ts"],
+    expectedConfidence: "complete",
   },
   {
     id: "ref-namespace",
@@ -181,6 +195,7 @@ const REF_CASES: readonly RefCase[] = [
     },
     symbol: { name: "alpha", filePath: "src/lib.ts" },
     expectedFiles: ["src/b.ts"],
+    expectedConfidence: "complete",
   },
   {
     id: "ref-unresolved",
@@ -191,6 +206,7 @@ const REF_CASES: readonly RefCase[] = [
     },
     symbol: { name: "alpha", filePath: "src/lib.ts" },
     expectedFiles: [],
+    expectedConfidence: "complete",
   },
 ];
 
@@ -317,10 +333,14 @@ describe("structural fixture oracle: git-warp path", { timeout: 60000 }, () => {
       const observed = {
         referenceCount: reading.payload.referenceCount,
         referencingFiles: [...reading.payload.referencingFiles].sort(),
+        referenceConfidence: reading.payload.referenceConfidence,
+        referenceWarnings: reading.payload.referenceWarnings ?? [],
       };
       const expected = {
         referenceCount: c.expectedFiles.length,
         referencingFiles: [...c.expectedFiles].sort(),
+        referenceConfidence: c.expectedConfidence,
+        referenceWarnings: [],
       };
       check(c.id, observed, expected);
     });
