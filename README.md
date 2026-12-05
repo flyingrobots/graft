@@ -181,7 +181,7 @@ const bundle = createProjectionBundle("src/app.tsx", liveEditorText, {
 
 `createProjectionBundle` owns the WASM buffer lifecycle internally. Use `createStructuredBuffer` directly if you need to hold a buffer across multiple operations and manage `dispose()` yourself.
 
-**Edict projection bridge** (dirty `.edict` buffer to syntax/Core/Target IR):
+**Ambyte projection bridge** (dirty `.edict` buffer to syntax/Core/Target IR):
 
 ```ts
 import {
@@ -217,8 +217,9 @@ const edict = buffer.edictProjection();
 // edict?.core and edict?.targetIr preserve available/blocked/failed slot truth.
 ```
 
-This bridge invokes Edict's projection CLI over stdin JSONL. It does not execute
+This bridge invokes Ambyte's projection CLI over stdin JSONL. It does not execute
 Echo, admit bundles, or require the editor buffer to exist on disk.
+The exported names keep the `Edict` prefix and the `.edict` extension.
 Hosts may pass `language: "edict"` with a registry for synthetic dirty buffers
 such as untitled editor tabs. Direct `edictProjector` injection remains
 supported for single-language hosts.

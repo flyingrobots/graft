@@ -16,7 +16,7 @@ else
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
-for template in 00-bug-report.md 01-feature-or-capability.md 02-bad-code.md 03-cool-idea.md; do
+for template in bug.md decision.md feature.md investigation.md research.md spike.md task.md; do
   if [[ -f "$ROOT_DIR/.github/ISSUE_TEMPLATE/$template" ]]; then
     echo "✓ issue template: $template"
   else
@@ -35,10 +35,10 @@ fi
 if ! command -v rg >/dev/null 2>&1; then
   echo "rg missing: this check still works, but local token checks are reduced."
 else
-  if rg -q "issue:\\s*https://github.com/.*/issues/" "$DOC_PATH"; then
-    echo "✓ docs require issue backlink field"
+  if rg -q "issue-dag/2" "$DOC_PATH"; then
+    echo "✓ docs require issue-dag/2 frontmatter"
   else
-    echo "✗ docs missing issue backlink field guidance"
+    echo "✗ docs missing issue-dag/2 frontmatter guidance"
     FAIL_COUNT=$((FAIL_COUNT + 1))
   fi
 fi
@@ -56,7 +56,7 @@ if ! timeout "$GH_TIMEOUT_SECONDS" gh auth status >/dev/null 2>&1; then
   echo "gh auth not configured. Remote health checks are unavailable."
   echo "When authenticated, run:"
   echo "  gh issue list --state open --json number,title,labels --jq '.[] | select((.labels | map(.name) | map(startswith(\"lane:\")) | any) == false) | \"#\" + (.number|tostring) + \" \" + .title + \" [missing lane label]\"'"
-  echo "  gh issue list --state open --json number,title,labels,body --jq '.[] | select(.body == null or (.body | test(\"docs/(method/backlog|design)\"; \"i\") | not)) | \"#\" + (.number|tostring) + \" \" + .title + \" [missing backlog/design linkage]\"'"
+  echo "  gh issue list --state open --json number,title,body --jq '.[] | select(.body == null or (.body | test(\"\\\\.dag: issue-dag/\") | not)) | \"#\" + (.number|tostring) + \" \" + .title + \" [missing issue-dag frontmatter]\"'"
   exit 0
 fi
 
@@ -73,14 +73,14 @@ else
   echo "✓ all open issues with labels include at least one lane label"
 fi
 
-missing_backlog=$(timeout "$GH_TIMEOUT_SECONDS" gh issue list --state open --limit "$GH_ISSUE_LIMIT" --json number,body --jq '.[] | select(.body == null or (.body | test("docs/(method/backlog|design)"; "i") | not)) | .number')
-if [[ -n "$missing_backlog" ]]; then
-  count=$(echo "$missing_backlog" | wc -l | tr -d ' ')
-  echo "✗ open issues missing docs/backlog/design reference: $count"
-  echo "$missing_backlog" | sed 's/^/#/' | head -n 5
+missing_frontmatter=$(timeout "$GH_TIMEOUT_SECONDS" gh issue list --state open --limit "$GH_ISSUE_LIMIT" --json number,body --jq '.[] | select(.body == null or (.body | test("\\.dag: issue-dag/") | not)) | .number')
+if [[ -n "$missing_frontmatter" ]]; then
+  count=$(echo "$missing_frontmatter" | wc -l | tr -d ' ')
+  echo "✗ open issues missing issue-dag frontmatter (run taskalisk doctor): $count"
+  echo "$missing_frontmatter" | sed 's/^/#/' | head -n 5
   FAIL_COUNT=$((FAIL_COUNT + 1))
 else
-  echo "✓ open issue bodies include expected backlog/design references"
+  echo "✓ open issue bodies carry issue-dag frontmatter"
 fi
 
 echo

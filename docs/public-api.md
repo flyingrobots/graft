@@ -128,19 +128,19 @@ without a compatible `colorful` CLI, text files keep the explicit
 
 `CreateStructuredBufferOptions` and `CreateProjectionBundleOptions` also
 accept `edictProjector`. This optional port lets a host project dirty `.edict`
-buffers through Edict's public JSONL `project` operation without writing the
+buffers through Ambyte's public JSONL `project` operation without writing the
 buffer to disk. Graft ships `createEdictCliProjectionProvider(...)`, which
 shells out through a supplied `ProcessRunner`, sends source text on stdin, and
-maps Edict syntax byte offsets into normal Graft row/column spans. The Edict
+maps Ambyte syntax byte offsets into normal Graft row/column spans. The Ambyte
 bundle preserves compiler diagnostics plus Core and Target IR projection slots
 with explicit `not_requested`, `available`, `blocked`, and `failed` states.
-Without an Edict projector, `.edict` buffers are still recognized and report
+Without an Ambyte projector, `.edict` buffers are still recognized and report
 `PROJECTION_PROVIDER_UNAVAILABLE`; Graft does not execute Echo or admit
 bundles.
 
 Hosts that prefer registry-based routing can pass `projectionRegistry`, created
 with `createProjectionProviderRegistry(...)`. The current public provider
-binding routes Edict projections; future provider bindings can extend the same
+binding routes Ambyte projections; future provider bindings can extend the same
 registry shell without adding one top-level buffer option per language. Registry
 entries bind a language id, one or more file extensions, and a language-specific
 provider binding. Routing is case-insensitive for extensions, and the optional
@@ -148,7 +148,7 @@ provider binding. Routing is case-insensitive for extensions, and the optional
 pretending that the path exists on disk. Blank language ids are treated as
 absent. The direct `edictProjector` option remains supported and takes
 precedence for `.edict` buffers; the registry does not normalize
-language-specific payloads into an Edict-shaped model.
+language-specific payloads into an Ambyte-shaped model.
 
 Hosts preparing profile-aware projection can create a
 `ProjectionProfileResolver` with `createProjectionProfileResolver(...)`. The
@@ -163,7 +163,7 @@ negated route globs, and malformed fallback file extensions. Profile digests
 preserve JSON option keys named `__proto__` and are independent of semantic
 extension declaration order using locale-free code-point comparison. This
 resolver does not read `graft.projections.toml` or interpret Wesley SDL,
-descriptor, Echo, Edict, or Colorful semantics.
+descriptor, Echo, Ambyte, or Colorful semantics.
 
 `CreateStructuredBufferOptions` and `CreateProjectionBundleOptions` also accept
 `projectionProfileResolver` and optional `profile`. When a resolver is supplied,
