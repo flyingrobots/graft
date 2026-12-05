@@ -73,12 +73,11 @@ An Issue opened without a template is unmodeled until it is given
 
 When opening a PR, include:
 
-- source Issue URL (if any),
-- created/updated backlog path(s),
+- the Taskalisk issue(s) it closes (`Closes flyingrobots/graft#N`),
 - design packet path (if required by METHOD),
 - what changed in terms of quality gates and tests.
 
 ## Operator quick command
 
 Run `pnpm gh:issues` on first setup or when labels drift.
-Run `pnpm gh:issues:check` to validate template/label and issue-backlog sync posture.
+Run `pnpm gh:issues:check` to check the issue templates and that every open issue carries `issue-dag/2` frontmatter.
