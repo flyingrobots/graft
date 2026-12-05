@@ -175,7 +175,7 @@ async function preflightRepoLocalStore(
   gitDir: string,
   inheritedEnv: Readonly<Record<string, string | undefined>>,
   bounds: StoreWalkBounds,
-): Promise<string> {
+): Promise<StoreWalk> {
   // A gitfile (a regular file holding `gitdir: <path>`) would make every path
   // below ENOTDIR, so each later check would pass while Git follows the file.
   // Only a real directory is a store.
@@ -212,7 +212,7 @@ async function preflightRepoLocalStore(
   }
 
   if (reasons.length > 0) throw new RepoLocalStoreRefusedError(gitDir, reasons);
-  return walk.fingerprint;
+  return walk;
 }
 
 
@@ -235,8 +235,10 @@ const DEFAULT_WALK_BOUNDS = Object.freeze({
 
 interface StoreWalk {
   readonly reasons: readonly string[];
-  /** Kind, device, inode, size, mtime and ctime of every entry, in walk order. */
+  /** Kind, device, inode, link count, size, mtime and ctime of every entry, in walk order. */
   readonly fingerprint: string;
+  /** The newest mtime or ctime the walk saw, in nanoseconds. */
+  readonly newestStampNs: bigint;
 }
 
 /**
@@ -254,9 +256,12 @@ async function walkStore(gitDir: string, bounds: StoreWalkBounds): Promise<Store
   const reasons: string[] = [];
   const prints: string[] = [];
   let entries = 0;
+  let newestStampNs = 0n;
 
   const stamp = (relative: string, kind: string, stat: BigIntStats): void => {
-    prints.push([relative, kind, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join("\0"));
+    prints.push([relative, kind, stat.dev, stat.ino, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join("\0"));
+    if (stat.mtimeNs > newestStampNs) newestStampNs = stat.mtimeNs;
+    if (stat.ctimeNs > newestStampNs) newestStampNs = stat.ctimeNs;
   };
 
   const visit = async (directory: string, relativeDir: string, depth: number): Promise<boolean> => {
@@ -296,6 +301,8 @@ async function walkStore(gitDir: string, bounds: StoreWalkBounds): Promise<Store
       } else if (stat.isFile()) {
         stamp(relative, "file", stat);
         if (stat.size > maxFileBytes) reasons.push(`${relative} is larger than ${String(maxFileBytes)} bytes`);
+        // A second link lets a path outside the store rewrite this file.
+        if (stat.nlink > 1n) reasons.push(`${relative} has ${String(stat.nlink)} hard links`);
       } else {
         stamp(relative, "special", stat);
         reasons.push(`${relative} is not a regular file or directory`);
@@ -310,7 +317,7 @@ async function walkStore(gitDir: string, bounds: StoreWalkBounds): Promise<Store
     prints.push("\0vanished");
   }
   await visit(gitDir, "", 0);
-  return { reasons, fingerprint: prints.join("\n") };
+  return { reasons, fingerprint: prints.join("\n"), newestStampNs };
 }
 
 export class RepoLocalStoreChangedError extends Error {
@@ -332,13 +339,8 @@ export interface StableReadOptions {
   readonly bounds?: StoreWalkBounds;
   /** The trusted directory the store lives under, such as the repository root. */
   readonly trustedRoot: string;
+  /** Wall clock for the granularity wait; defaults to the system clock. */
   readonly clock?: StoreClock;
-}
-
-/** Wall clock used to wait out timestamp granularity; injectable for tests. */
-export interface StoreClock {
-  nowNs(): bigint;
-  sleep(ms: number): Promise<void>;
 }
 
 /**
@@ -358,10 +360,98 @@ export async function withStableRepoLocalStore<T>(
 ): Promise<T> {
   const env = options.env ?? process.env;
   const bounds = options.bounds ?? {};
+  const clock = options.clock ?? SYSTEM_CLOCK;
+  const pathBefore = await walkStorePath(gitDir, options.trustedRoot);
+  if (pathBefore.reasons.length > 0) throw new RepoLocalStoreRefusedError(gitDir, pathBefore.reasons);
   const before = await preflightRepoLocalStore(gitDir, env, bounds);
+  await waitPastGranularity(
+    clock,
+    before.newestStampNs > pathBefore.newestStampNs ? before.newestStampNs : pathBefore.newestStampNs,
+  );
   const result = await read((args, runOptions = {}) =>
     runHardenedGit(hardenedGitInvocation(gitDir, args, env), runOptions));
+  const pathAfter = await walkStorePath(gitDir, options.trustedRoot);
   const after = await walkStore(gitDir, bounds);
-  if (after.reasons.length > 0 || after.fingerprint !== before) throw new RepoLocalStoreChangedError(gitDir);
+  if (
+    pathAfter.reasons.length > 0 || pathAfter.fingerprint !== pathBefore.fingerprint
+    || after.reasons.length > 0 || after.fingerprint !== before.fingerprint
+  ) {
+    throw new RepoLocalStoreChangedError(gitDir);
+  }
   return result;
+}
+
+/** Wall clock used to wait out timestamp granularity; injectable for tests. */
+export interface StoreClock {
+  nowNs(): bigint;
+  sleep(ms: number): Promise<void>;
+}
+
+const SYSTEM_CLOCK: StoreClock = Object.freeze({
+  nowNs: (): bigint => BigInt(Date.now()) * 1_000_000n,
+  sleep: (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); }),
+});
+
+/**
+ * The largest filesystem timestamp granularity the fingerprint tolerates.
+ * HFS+, ext3 and many network filesystems stamp to the second; FAT's
+ * two-second mtime is not supported.
+ */
+const TIMESTAMP_GRANULARITY_NS = 1_000_000_000n;
+
+/**
+ * Racy-Git wait: do not run Git until the wall clock is more than one
+ * granularity step past the newest timestamp the preflight saw. On a
+ * filesystem that stamps to the second, a change made in the same second as
+ * the preflight could otherwise carry the same timestamp and pass the
+ * comparison. After the wait, any change made while Git runs, including the
+ * undoing of a swap, carries a timestamp newer than every one the preflight
+ * recorded. Stores untouched for over a second do not wait at all.
+ */
+async function waitPastGranularity(clock: StoreClock, newestStampNs: bigint): Promise<void> {
+  const target = newestStampNs + TIMESTAMP_GRANULARITY_NS;
+  for (let now = clock.nowNs(); now <= target; now = clock.nowNs()) {
+    await clock.sleep(Number((target - now) / 1_000_000n) + 1);
+  }
+}
+
+/**
+ * Check and fingerprint every path component from below `trustedRoot` down to
+ * the store itself. Each must be a real directory, never a symlink. Renaming a
+ * parent away and putting a symlink in its place, even when undone before the
+ * second walk, changes the restored directory's ctime and so the fingerprint.
+ */
+async function walkStorePath(gitDir: string, trustedRoot: string): Promise<StoreWalk> {
+  const relative = path.relative(path.resolve(trustedRoot), path.resolve(gitDir));
+  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+    return { reasons: ["the store is not below the trusted root"], fingerprint: "", newestStampNs: 0n };
+  }
+  const reasons: string[] = [];
+  const prints: string[] = [];
+  let newestStampNs = 0n;
+  let current = path.resolve(trustedRoot);
+  const components = relative.split(path.sep);
+  for (let i = 0; i < components.length; i++) {
+    current = path.join(current, components[i] ?? "");
+    const shown = components.slice(0, i + 1).join("/");
+    let stat: BigIntStats;
+    try {
+      stat = await fs.lstat(current, { bigint: true });
+    } catch {
+      reasons.push(`${shown} is missing`);
+      break;
+    }
+    prints.push([shown, stat.dev, stat.ino, stat.mtimeNs, stat.ctimeNs, stat.isSymbolicLink()].join("\0"));
+    if (stat.mtimeNs > newestStampNs) newestStampNs = stat.mtimeNs;
+    if (stat.ctimeNs > newestStampNs) newestStampNs = stat.ctimeNs;
+    if (stat.isSymbolicLink()) {
+      reasons.push(`${shown} is a symlink`);
+      break;
+    }
+    if (!stat.isDirectory()) {
+      reasons.push(`${shown} is not a directory`);
+      break;
+    }
+  }
+  return { reasons, fingerprint: prints.join("\n"), newestStampNs };
 }

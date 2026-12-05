@@ -96,12 +96,15 @@ const IGNORABLE = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu;
  * escape the directory it is joined to and cannot name `.git`: not empty, not
  * `.` or `..`, no `/`, `\` or control character, and not `.git` (or `git~1`)
  * in any case, after removing characters HFS+ ignores and the trailing dots
- * and spaces NTFS drops.
+ * and spaces NTFS drops, and after cutting an NTFS stream suffix at the first `:`.
  */
 export function isSafeTreeEntryName(name: string): boolean {
   if (name.length === 0 || name === "." || name === "..") return false;
   if (name.includes("/") || name.includes("\\") || hasControlCharacter(name)) return false;
-  const folded = name.replace(IGNORABLE, "").replace(/[. ]+$/u, "").toLowerCase();
+  // NTFS reads `name:stream` as a stream of `name`, so `.git::$INDEX_ALLOCATION` is `.git`.
+  const colon = name.indexOf(":");
+  const base = colon < 0 ? name : name.slice(0, colon);
+  const folded = base.replace(IGNORABLE, "").replace(/[. ]+$/u, "").toLowerCase();
   return folded !== ".git" && folded !== "git~1";
 }
 
