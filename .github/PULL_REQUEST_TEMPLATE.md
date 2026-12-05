@@ -37,9 +37,7 @@ Link a concise design/retro receipt; use N/A with a reason for inapplicable item
 ## Debt and ideas
 
 - New debt introduced? (yes / no)
-- If yes, file in:
-  - `docs/method/backlog/bad-code/...` and/or
-  - `docs/method/backlog/cool-ideas/...`
+- If yes, the Taskalisk issues filed for them (`flyingrobots/graft#N`):
 
 ## Deployment note
 

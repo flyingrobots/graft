@@ -26,21 +26,13 @@ For now, synchronization is manual and deliberate:
 - The mapping keeps one source of truth without hiding the project from
   non-Method participants.
 
-## Label and lane mapping
+## Labels
 
-- `lane:asap` -> `docs/method/backlog/asap/`
-- `lane:up-next` -> `docs/method/backlog/up-next/`
-- `lane:bad-code` -> `docs/method/backlog/bad-code/`
-- `lane:cool-idea` -> `docs/method/backlog/cool-ideas/`
-- `p0`/`p1`/`p2`/`p3` -> severity in `docs/method/backlog/*` frontmatter
+Lanes and backlog cards are retired (flyingrobots/graft#322). Issues are the only tracker, and their order comes from `taskalisk plan`, not from labels. The `scope:*` and `p0`–`p3` labels remain optional triage hints; existing `lane:*` labels are historical.
 
-These labels are the initial bootstrap set to create:
+These labels are the bootstrap set the label script creates:
 
 ```bash
-gh label create "lane:asap" --description "Track in docs/method/backlog/asap"
-gh label create "lane:up-next" --description "Track in docs/method/backlog/up-next"
-gh label create "lane:bad-code" --description "Track explicit technical debt in docs/method/backlog/bad-code"
-gh label create "lane:cool-idea" --description "Track non-blocking idea in docs/method/backlog/cool-ideas"
 gh label create "scope:core" --description "Core system scope"
 gh label create "scope:warp" --description "WARP ontology/path/causal scope"
 gh label create "scope:surface" --description "MCP/CLI/daemon surface scope"
