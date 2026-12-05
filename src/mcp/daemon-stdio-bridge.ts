@@ -119,8 +119,21 @@ export async function probeDaemonProtocol(
     const body: unknown = await response.json();
     return { status: "answered", protocol: parseAdvertisedProtocol(body) };
   } catch (error) {
-    return { status: "failed", detail: error instanceof Error ? error.message : String(error) };
+    // Nothing listening (refused or no such socket) will not fix itself by waiting; only timeouts and bad replies are retried.
+    const code = errorCode(error) ?? errorCode((error as { cause?: unknown } | undefined)?.cause);
+    const gone = code === "ECONNREFUSED" || code === "ENOENT";
+    return {
+      status: "failed",
+      detail: error instanceof Error ? error.message : String(error),
+      ...(gone ? { retryable: false } : {}),
+    };
   }
+}
+
+function errorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" ? code : undefined;
 }
 
 function resolveGraftBinPath(): string {
@@ -170,6 +183,9 @@ export async function ensureDaemonReady(options: EnsureDaemonReadyOptions = {}):
     const probe = await probeProtocol(socketPath);
     if (probe.status === "failed") {
       lastProbeFailure = probe.detail;
+      if (probe.retryable === false) {
+        throw new DaemonProtocolProbeFailedError(socketPath, probe.detail);
+      }
       return undefined;
     }
     const assessment = assessDaemonProbe(probe);

@@ -40,7 +40,7 @@ export function parseAdvertisedProtocol(health: unknown): DaemonProtocolVersion 
 
 /** Outcome of asking a daemon for its protocol: no usable answer, or an answer (possibly without `protocol`). */
 export type DaemonProbeResult =
-  | { readonly status: "failed"; readonly detail: string }
+  | { readonly status: "failed"; readonly detail: string; readonly retryable?: boolean }
   | { readonly status: "answered"; readonly protocol: DaemonProtocolVersion | undefined };
 
 export function assessDaemonProbe(
