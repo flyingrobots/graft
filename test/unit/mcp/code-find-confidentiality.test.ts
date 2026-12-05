@@ -133,18 +133,26 @@ describe("mcp: code_find never derives a response from confidential content", ()
     );
   });
 
-  it("answers identically from the WARP index after HEAD is indexed", async () => {
+  // Each fixture builds two git repositories and indexes HEAD in each. One
+  // test holding both fixtures measured 5.1 s (idle machine and full suite)
+  // and hit vitest's 5 s limit; split, they measure 2.0 s and 3.5 s. The
+  // visible-match case does real git and WARP indexing work, so it gets a 15 s
+  // timeout for load headroom over its measured 3.5 s.
+  it("answers identically from the WARP index with no visible match", async () => {
     await expectNoninterference(
       { files: NOTHING_VISIBLE, confidentialPath: "credentials.ts" },
       { matching: SECRET_WITH_PROBE, other: SECRET_WITHOUT_PROBE },
       { indexFirst: true },
     );
+  });
+
+  it("answers identically from the WARP index beside a visible match", async () => {
     await expectNoninterference(
       { files: VISIBLE, confidentialPath: "credentials.ts" },
       { matching: SECRET_WITH_PROBE, other: SECRET_WITHOUT_PROBE },
       { indexFirst: true },
     );
-  });
+  }, 15_000);
 
   it("does not disclose whether a confidential file exists", async () => {
     await expectNoninterference(
