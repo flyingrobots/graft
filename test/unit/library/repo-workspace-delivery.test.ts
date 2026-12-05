@@ -28,19 +28,7 @@ describe("safe_read reread suppression tracks delivery, not parsing (#274)", () 
     const read = await workspace.safeRead({ path: "small.ts" });
 
     expect(read.projection).toBe("content");
-    expect(read.content).toBe(SOURCE);
-  });
-
-  it("delivers content on safe_read after only a changedSince observation consumed the bytes", async () => {
-    const workspace = await setup();
-    await workspace.safeRead({ path: "small.ts" });
-    fs.writeFileSync(path.join(repoDir as string, "small.ts"), SOURCE.replace("return 2", "return 3"));
-    await workspace.changedSince({ path: "small.ts", consume: true });
-
-    const read = await workspace.safeRead({ path: "small.ts" });
-
-    expect(read.projection).toBe("content");
-    expect(read.content).toContain("return 3");
+    expect("content" in read && read.content).toBe(SOURCE);
   });
 
   it("still suppresses a repeat safe_read once content was delivered", async () => {
@@ -65,7 +53,7 @@ describe("safe_read reread suppression tracks delivery, not parsing (#274)", () 
   it("does not carry delivery over to changed bytes seen only by file_outline", async () => {
     const workspace = await setup();
     await workspace.safeRead({ path: "small.ts" });
-    fs.writeFileSync(path.join(repoDir as string, "small.ts"), SOURCE.replace("return 2", "return 3"));
+    fs.writeFileSync(path.join(repoDir!, "small.ts"), SOURCE.replace("return 2", "return 3"));
     await workspace.fileOutline({ path: "small.ts" });
 
     const read = await workspace.safeRead({ path: "small.ts" });

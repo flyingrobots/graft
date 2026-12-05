@@ -44,6 +44,8 @@ export interface ObservationSnapshot {
   readonly readCount: number;
   readonly firstReadAt: string;
   readonly lastReadAt: string;
+  /** Absent in snapshots written before delivery was tracked; treated as false. */
+  readonly delivered?: boolean | undefined;
 }
 
 export class Observation {
@@ -52,6 +54,11 @@ export class Observation {
   readonly jumpTable: readonly JumpEntry[];
   readonly actual: Readonly<{ lines: number; bytes: number }>;
   readonly firstReadAt: string;
+  /**
+   * True once a safe_read delivered this observation's bytes (content,
+   * outline or diff). Parsing alone, as file_outline does, is not delivery.
+   */
+  readonly delivered: boolean;
   private _readCount: number;
   private _lastReadAt: string;
 
@@ -63,7 +70,9 @@ export class Observation {
     readCount: number;
     firstReadAt: string;
     lastReadAt: string;
+    delivered?: boolean | undefined;
   }) {
+    this.delivered = opts.delivered === true;
     this.contentHash = opts.contentHash;
     this.outline = opts.outline;
     this.jumpTable = opts.jumpTable;
@@ -99,6 +108,7 @@ export class Observation {
       readCount: this.readCount,
       firstReadAt: this.firstReadAt,
       lastReadAt: this.lastReadAt,
+      delivered: this.delivered,
     };
   }
 
@@ -139,8 +149,12 @@ export class ObservationCache {
     outline: readonly OutlineEntry[],
     jumpTable: readonly JumpEntry[],
     actual: Readonly<{ lines: number; bytes: number }>,
+    delivered = false,
   ): void {
     const existing = this.entries.get(filePath);
+    // Delivery is a property of these exact bytes: it carries over only when
+    // the content hash is unchanged.
+    const keepsDelivery = existing?.contentHash === contentHash && existing.delivered;
     const now = this.now();
     this.entries.set(filePath, new Observation({
       contentHash,
@@ -150,6 +164,7 @@ export class ObservationCache {
       readCount: (existing?.readCount ?? 0) + 1,
       firstReadAt: existing?.firstReadAt ?? now,
       lastReadAt: now,
+      delivered: delivered || keepsDelivery,
     }));
   }
 
