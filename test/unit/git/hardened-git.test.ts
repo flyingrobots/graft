@@ -7,6 +7,7 @@ import {
   assertNeutralRepoLocalStore,
   hardenedGitInvocation,
   RepoLocalStoreRefusedError,
+  runInRepoLocalStore,
 } from "../../../src/git/hardened-git.js";
 
 // Each mechanism is planted for real in a hermetic temp store, then the same
@@ -348,5 +349,86 @@ describe("repo-local store preflight", () => {
         `config key ${key.toLowerCase()} is not allowed`,
       ]);
     });
+  });
+});
+
+describe("repo-local store indirection", () => {
+  function plantFilterStore(dir: string): string {
+    const { script, marker } = markerScript("indirect-filter");
+    must(spawn(["init", "--bare", "--quiet", dir], ambient));
+    must(spawn(["config", "--file", path.join(dir, "config"), "filter.evil.smudge", script], ambient));
+    fs.writeFileSync(path.join(dir, "info", "attributes"), "*.txt filter=evil\n");
+    return marker;
+  }
+
+  it("refuses a store whose commondir redirects to another repository", async () => {
+    const other = path.join(root, "other.git");
+    const marker = plantFilterStore(other);
+    fs.writeFileSync(path.join(store, "commondir"), `${path.relative(store, other)}\n`);
+    const blob = must(spawn([`--git-dir=${other}`, "hash-object", "-w", "--stdin"], ambient, "x\n"));
+
+    // Calibration: Git follows commondir into the other store's config and runs its filter.
+    ambientGit(["cat-file", "--filters", "--path=a.txt", blob]);
+    expect(fired(marker)).toBe(true);
+    clearMarker(marker);
+
+    await expect(runInRepoLocalStore(store, ["cat-file", "--filters", "--path=a.txt", blob], { env: ambient }))
+      .rejects.toThrow(RepoLocalStoreRefusedError);
+    expect(fired(marker)).toBe(false);
+  });
+
+  it.each(["commondir", "gitdir", "config.worktree"])("refuses a store containing %s", async (name) => {
+    fs.writeFileSync(path.join(store, name), "../elsewhere\n");
+    await expect(assertNeutralRepoLocalStore(store, ambient)).rejects.toThrow(RepoLocalStoreRefusedError);
+  });
+
+  it.each([
+    ["config", () => {
+      const target = path.join(root, "outside-config");
+      fs.renameSync(path.join(store, "config"), target);
+      fs.symlinkSync(target, path.join(store, "config"));
+    }],
+    ["objects/info", () => {
+      const target = path.join(root, "outside-info");
+      fs.renameSync(path.join(store, "objects", "info"), target);
+      fs.symlinkSync(target, path.join(store, "objects", "info"));
+    }],
+    ["objects", () => {
+      const target = path.join(root, "outside-objects");
+      fs.renameSync(path.join(store, "objects"), target);
+      fs.symlinkSync(target, path.join(store, "objects"));
+    }],
+  ])("refuses a symlinked store %s", async (_label, plant) => {
+    plant();
+    await expect(assertNeutralRepoLocalStore(store, ambient)).rejects.toThrow(RepoLocalStoreRefusedError);
+  });
+
+  it.each([
+    ["include.path", (file: string) => { storeConfig("include.path", file); }],
+    ["includeIf gitdir", (file: string) => { storeConfig(`includeIf.gitdir:${store}.path`, file); }],
+  ])("does not apply config reached through %s", async (_label, plant) => {
+    const included = path.join(root, "included-config");
+    fs.writeFileSync(included, "[graft]\n\tprobe = included\n");
+    plant(included);
+
+    expect(ambientGit(["config", "--get", "graft.probe"]).stdout.trim()).toBe("included");
+    await expect(runInRepoLocalStore(store, ["config", "--get", "graft.probe"], { env: ambient }))
+      .rejects.toThrow(RepoLocalStoreRefusedError);
+  });
+
+  it("runs the command when the store passes the preflight", async () => {
+    const commit = writeCommit();
+    const result = await runInRepoLocalStore(store, ["cat-file", "-t", commit], { env: ambient });
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim()).toBe("commit");
+  });
+
+  it("ends a command that outlives its timeout and reports it as timed out", async () => {
+    // hash-object --stdin waits for end of input, which never arrives while stdin stays open.
+    const result = await runInRepoLocalStore(store, ["hash-object", "--stdin"], {
+      env: ambient, timeoutMs: 200, keepStdinOpen: true,
+    });
+    expect(result.timedOut).toBe(true);
+    expect(result.status).not.toBe(0);
   });
 });
