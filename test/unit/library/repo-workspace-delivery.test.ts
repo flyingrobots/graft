@@ -60,4 +60,42 @@ describe("safe_read reread suppression tracks delivery, not parsing (#274)", () 
 
     expect(read.projection).toBe("content");
   });
+
+  it("delivers content, twice, when the earlier entry was only outlined and the file then changed", async () => {
+    const workspace = await setup();
+    await workspace.fileOutline({ path: "small.ts" });
+    const edited = SOURCE.replace("b()", "c()");
+    fs.writeFileSync(path.join(repoDir!, "small.ts"), edited);
+
+    const first = await workspace.safeRead({ path: "small.ts" });
+    expect(first.projection).toBe("content");
+    expect("content" in first && first.content).toBe(edited);
+
+    const second = await workspace.safeRead({ path: "small.ts" });
+    expect(second.projection).toBe("cache_hit");
+  });
+
+  it("does not let changed_since consume mark an undelivered entry as delivered", async () => {
+    const workspace = await setup();
+    await workspace.fileOutline({ path: "small.ts" });
+    const edited = SOURCE.replace("b()", "c()");
+    fs.writeFileSync(path.join(repoDir!, "small.ts"), edited);
+    await workspace.changedSince({ path: "small.ts", consume: true });
+
+    const read = await workspace.safeRead({ path: "small.ts" });
+
+    expect(read.projection).toBe("content");
+    expect("content" in read && read.content).toBe(edited);
+  });
+
+  it("keeps delivery through consume when the earlier entry was delivered", async () => {
+    const workspace = await setup();
+    await workspace.safeRead({ path: "small.ts" });
+    fs.writeFileSync(path.join(repoDir!, "small.ts"), SOURCE.replace("b()", "c()"));
+    await workspace.changedSince({ path: "small.ts", consume: true });
+
+    const read = await workspace.safeRead({ path: "small.ts" });
+
+    expect(read.projection).toBe("cache_hit");
+  });
 });

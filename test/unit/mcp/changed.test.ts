@@ -184,3 +184,22 @@ describe("mcp: changed-since-last-read", () => {
     expect(receipt.reason).toBe("CHANGED_SINCE_LAST_READ");
   });
 });
+
+describe("mcp: delivery survives the handler path (#274)", () => {
+  it("delivers content for safe_read after only file_outline, then suppresses the repeat", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "graft-deliv-"));
+    const file = path.join(dir, "example.ts");
+    fs.writeFileSync(file, 'export function hello(): string {\n  return "hi";\n}\n');
+    const isolated = createIsolatedServer({ projectRoot: dir });
+    try {
+      await isolated.server.callTool("file_outline", { path: file });
+      const first = parse(await isolated.server.callTool("safe_read", { path: file }));
+      expect(first["projection"]).toBe("content");
+      const second = parse(await isolated.server.callTool("safe_read", { path: file }));
+      expect(second["projection"]).toBe("cache_hit");
+    } finally {
+      isolated.cleanup();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
