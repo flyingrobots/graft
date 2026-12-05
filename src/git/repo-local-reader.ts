@@ -14,8 +14,22 @@ import {
   type StableReadOptions,
 } from "./hardened-git.js";
 
+/** Why a read was refused; stable for callers and tests, unlike the message. */
+export type RepoLocalReadRefusal =
+  | "invalid-object-id"
+  | "unreadable"
+  | "wrong-type"
+  | "too-large"
+  | "output-exceeded"
+  | "too-many-refs"
+  | "invalid-ref"
+  | "too-many-entries"
+  | "too-deep"
+  | "invalid-tree-entry"
+  | "unsafe-name";
+
 export class RepoLocalReadRefusedError extends Error {
-  constructor(readonly reason: string) {
+  constructor(readonly code: RepoLocalReadRefusal, readonly reason: string) {
     super(`Refusing repo-local history read: ${reason}`);
     this.name = "RepoLocalReadRefusedError";
   }
@@ -97,7 +111,7 @@ function isSafeRefName(name: string): boolean {
 }
 
 function requireObjectId(oid: string): void {
-  if (!OBJECT_ID.test(oid)) throw new RepoLocalReadRefusedError("the object ID is not a full hexadecimal object ID");
+  if (!OBJECT_ID.test(oid)) throw new RepoLocalReadRefusedError("invalid-object-id", "the object ID is not a full hexadecimal object ID");
 }
 
 function runOptions(options: StoreReadOptions, extra: { input?: string; maxBufferBytes?: number } = {}): {
@@ -115,10 +129,10 @@ async function objectHeader(
   const result = await run(["cat-file", "--batch-check"], runOptions(options, { input: `${oid}\n` }));
   const fields = result.stdout.trim().split(" ");
   if (result.status !== 0 || fields.length !== 3 || fields[0] !== oid) {
-    throw new RepoLocalReadRefusedError("the object is missing or unreadable");
+    throw new RepoLocalReadRefusedError("unreadable", "the object is missing or unreadable");
   }
   const size = Number(fields[2]);
-  if (!Number.isSafeInteger(size) || size < 0) throw new RepoLocalReadRefusedError("the object size is invalid");
+  if (!Number.isSafeInteger(size) || size < 0) throw new RepoLocalReadRefusedError("unreadable", "the object size is invalid");
   return { type: fields[1] ?? "", size };
 }
 
@@ -133,15 +147,15 @@ export async function listStoreRefs(
       ["for-each-ref", `--count=${String(maxRefs + 1)}`, "--format=%(objectname) %(refname)"],
       runOptions(options, { maxBufferBytes: (maxRefs + 1) * MAX_TREE_LINE_BYTES }),
     );
-    if (result.status !== 0) throw new RepoLocalReadRefusedError("listing refs failed");
+    if (result.status !== 0) throw new RepoLocalReadRefusedError("unreadable", "listing refs failed");
     const lines = result.stdout.split("\n").filter((line) => line.length > 0);
-    if (lines.length > maxRefs) throw new RepoLocalReadRefusedError(`the store has more than ${String(maxRefs)} refs`);
+    if (lines.length > maxRefs) throw new RepoLocalReadRefusedError("too-many-refs", `the store has more than ${String(maxRefs)} refs`);
     return lines.map((line) => {
       const space = line.indexOf(" ");
       const oid = line.slice(0, space);
       const name = line.slice(space + 1);
       if (space < 0 || !OBJECT_ID.test(oid) || !isSafeRefName(name)) {
-        throw new RepoLocalReadRefusedError("a ref has an invalid name or value");
+        throw new RepoLocalReadRefusedError("invalid-ref", "a ref has an invalid name or value");
       }
       return { name, oid };
     });
@@ -163,11 +177,11 @@ export async function readStoreObject(
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_OBJECT_BYTES;
   return withStableRepoLocalStore(gitDir, async (run) => {
     const header = await objectHeader(run, oid, options);
-    if (header.type !== type) throw new RepoLocalReadRefusedError(`the object is a ${header.type}, not a ${type}`);
-    if (header.size > maxBytes) throw new RepoLocalReadRefusedError(`the object is larger than ${String(maxBytes)} bytes`);
+    if (header.type !== type) throw new RepoLocalReadRefusedError("wrong-type", `the object is a ${header.type}, not a ${type}`);
+    if (header.size > maxBytes) throw new RepoLocalReadRefusedError("too-large", `the object is larger than ${String(maxBytes)} bytes`);
     const result = await run(["cat-file", type, oid], runOptions(options, { maxBufferBytes: maxBytes }));
-    if (result.outputExceeded) throw new RepoLocalReadRefusedError(`the object is larger than ${String(maxBytes)} bytes`);
-    if (result.status !== 0) throw new RepoLocalReadRefusedError("the object is unreadable");
+    if (result.outputExceeded) throw new RepoLocalReadRefusedError("output-exceeded", `the object is larger than ${String(maxBytes)} bytes`);
+    if (result.status !== 0) throw new RepoLocalReadRefusedError("unreadable", "the object is unreadable");
     return result.stdout;
   }, options);
 }
@@ -180,16 +194,16 @@ async function readTreeWith(
 ): Promise<readonly StoreTreeEntry[]> {
   requireObjectId(oid);
   const header = await objectHeader(run, oid, options);
-  if (header.type !== "tree") throw new RepoLocalReadRefusedError(`the object is a ${header.type}, not a tree`);
+  if (header.type !== "tree") throw new RepoLocalReadRefusedError("wrong-type", `the object is a ${header.type}, not a tree`);
   const result = await run(
     ["ls-tree", "-z", "--full-tree", oid],
     runOptions(options, { maxBufferBytes: (maxEntries + 1) * MAX_TREE_LINE_BYTES }),
   );
-  if (result.outputExceeded) throw new RepoLocalReadRefusedError(`the tree has more than ${String(maxEntries)} entries`);
-  if (result.status !== 0) throw new RepoLocalReadRefusedError("the tree is unreadable");
+  if (result.outputExceeded) throw new RepoLocalReadRefusedError("output-exceeded", `the tree has more than ${String(maxEntries)} entries`);
+  if (result.status !== 0) throw new RepoLocalReadRefusedError("unreadable", "the tree is unreadable");
   const records = result.stdout.split("\0").filter((record) => record.length > 0);
   if (records.length > maxEntries) {
-    throw new RepoLocalReadRefusedError(`the tree has more than ${String(maxEntries)} entries`);
+    throw new RepoLocalReadRefusedError("too-many-entries", `the tree has more than ${String(maxEntries)} entries`);
   }
   return records.map((record) => {
     const tab = record.indexOf("\t");
@@ -197,9 +211,9 @@ async function readTreeWith(
     const name = record.slice(tab + 1);
     const expectedType = TREE_ENTRY_MODES.get(mode);
     if (tab < 0 || rest.length > 0 || expectedType === undefined || expectedType !== entryType || !OBJECT_ID.test(entryOid)) {
-      throw new RepoLocalReadRefusedError("a tree entry has an invalid mode, type or object ID");
+      throw new RepoLocalReadRefusedError("invalid-tree-entry", "a tree entry has an invalid mode, type or object ID");
     }
-    if (!isSafeTreeEntryName(name)) throw new RepoLocalReadRefusedError("a tree entry has an unsafe name");
+    if (!isSafeTreeEntryName(name)) throw new RepoLocalReadRefusedError("unsafe-name", "a tree entry has an unsafe name");
     return { name, mode, type: expectedType, oid: entryOid };
   });
 }
@@ -236,8 +250,8 @@ export async function walkStoreTree(
     const paths: StoreTreePath[] = [];
     const visit = async (oid: string, prefix: string, depth: number): Promise<void> => {
       for (const entry of await readTreeWith(run, oid, maxEntries - paths.length, options)) {
-        if (depth + 1 > maxDepth) throw new RepoLocalReadRefusedError(`the tree is nested deeper than ${String(maxDepth)}`);
-        if (paths.length >= maxEntries) throw new RepoLocalReadRefusedError(`the tree has more than ${String(maxEntries)} entries`);
+        if (depth + 1 > maxDepth) throw new RepoLocalReadRefusedError("too-deep", `the tree is nested deeper than ${String(maxDepth)}`);
+        if (paths.length >= maxEntries) throw new RepoLocalReadRefusedError("too-many-entries", `the tree has more than ${String(maxEntries)} entries`);
         const entryPath = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
         paths.push({ path: entryPath, mode: entry.mode, type: entry.type, oid: entry.oid });
         if (entry.type === "tree") await visit(entry.oid, entryPath, depth + 1);

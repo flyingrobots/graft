@@ -76,6 +76,13 @@ function mkfifo(file: string): void {
   if (made.status !== 0) throw new Error(`mkfifo failed: ${String(made.stderr)}`);
 }
 
+/** The refusal code of a read the reader must refuse. */
+async function readRefusal(promise: Promise<unknown>): Promise<string> {
+  const error = await promise.then(() => null, (caught: unknown) => caught);
+  expect(error).toBeInstanceOf(RepoLocalReadRefusedError);
+  return error instanceof RepoLocalReadRefusedError ? error.code : "";
+}
+
 async function refusalReasons(promise: Promise<unknown>): Promise<readonly string[]> {
   const error = await promise.then(() => null, (caught: unknown) => caught);
   expect(error).toBeInstanceOf(RepoLocalStoreRefusedError);
@@ -254,6 +261,23 @@ describe("the window between preflight and use", () => {
     expect(seenDuringRead).toBe("refs/heads/leaked");
   });
 
+  it("refuses a result when the planted entry was removed and the directory mtime restored", async () => {
+    const commit = writeCommit();
+    must(ambientGit(["update-ref", "refs/heads/main", commit]));
+    const refsHeads = path.join(store, "refs", "heads");
+    const read = withStableRepoLocalStore(store, async (run) => {
+      const before = fs.statSync(refsHeads);
+      fs.writeFileSync(path.join(refsHeads, "planted"), `${commit}\n`);
+      const listed = (await run(["for-each-ref", "--format=%(refname)"])).stdout;
+      fs.rmSync(path.join(refsHeads, "planted"));
+      fs.utimesSync(refsHeads, before.atime, before.mtime);
+      return listed;
+    }, { env: ambient });
+
+    // Only the ctime, which utimes cannot reset, still records the change.
+    await expect(read).rejects.toThrow(RepoLocalStoreChangedError);
+  });
+
   it("returns the result when the store did not change during the read", async () => {
     const commit = writeCommit();
     must(ambientGit(["update-ref", "refs/heads/main", commit]));
@@ -295,20 +319,21 @@ describe("objects as hostile input", () => {
   it("refuses an object larger than the bound before reading its content", async () => {
     const blob = writeBlob("x".repeat(4096));
     expect(must(ambientGit(["cat-file", "-s", blob]))).toBe("4096");
-    await expect(readStoreObject(store, blob, "blob", { env: ambient, maxBytes: 1024 }))
-      .rejects.toThrow(RepoLocalReadRefusedError);
+    // The header check refuses it; the output bound (a separate code) is not reached.
+    expect(await readRefusal(readStoreObject(store, blob, "blob", { env: ambient, maxBytes: 1024 }))).toBe("too-large");
   });
 
   it("refuses an object of a different type than expected", async () => {
     const commit = writeCommit();
-    await expect(readStoreObject(store, commit, "blob", { env: ambient })).rejects.toThrow(RepoLocalReadRefusedError);
+    expect(await readRefusal(readStoreObject(store, commit, "blob", { env: ambient }))).toBe("wrong-type");
   });
 
   it.each(["HEAD", "refs/heads/main", "--batch-all-objects", "abc", "G".repeat(40), `${"a".repeat(40)}\n`])(
     "refuses %j as an object ID",
     async (oid) => {
       must(ambientGit(["update-ref", "refs/heads/main", writeCommit()]));
-      await expect(readStoreObject(store, oid, "commit", { env: ambient })).rejects.toThrow(RepoLocalReadRefusedError);
+      // Refused by the ID check itself, not by Git failing to resolve it.
+      expect(await readRefusal(readStoreObject(store, oid, "commit", { env: ambient }))).toBe("invalid-object-id");
     },
   );
 });
