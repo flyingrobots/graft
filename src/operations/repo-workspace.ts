@@ -321,7 +321,7 @@ export class RepoWorkspace {
         };
       }
 
-      if (!cacheResult.hit && cacheResult.stale !== null) {
+      if (!cacheResult.hit && cacheResult.stale?.delivered === true) {
         const refusal = this.evaluateRefusal(filePath, snapshot.actual);
         if (refusal !== null) {
           return refusal;
@@ -515,10 +515,9 @@ export class RepoWorkspace {
         newOutlineResult.outline,
         newOutlineResult.jumpTable,
         actual,
-        // An explicit consume acknowledges the diff against a previously
-        // delivered observation (changedSince needs one), so it keeps the
-        // established contract that safe_read then reports unchanged.
-        true,
+        // Consume delivers only a diff, so the new bytes count as delivered
+        // only when the entry the diff is relative to was itself delivered.
+        cacheResult.stale.delivered,
       );
     }
 
