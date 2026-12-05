@@ -52,7 +52,7 @@ Topics derive from what Graft does, not from `src/` directories. Ten topics foll
 | `mcp` | Look up a tool, its inputs, receipts and refusals | `docs/MCP.md`; the "Tool Reference" section of `docs/SETUP.md` |
 | `setup` | Install Graft and wire a client, hooks included | `docs/SETUP.md` minus the parts moved to other topics; the "Initialize a Repository" lane of `GUIDE.md`; install steps in `README.md` stay as the quick start |
 | `api` | Import the library surface and know what is semver-public | `docs/public-api.md` |
-| `daemon` | Run and operate the shared daemon: runtime selection, concurrency, between-commit activity | `ADVANCED_GUIDE.md`; the "Shared Daemon Mode" lane of `GUIDE.md`; "Deployment Posture" and "MCP runtime selection" in `docs/SETUP.md`; "Execution Authority: The Daemon" in `ARCHITECTURE.md` stays and links here |
+| `daemon` | Explanation: how the daemon works (runtime selection, concurrency, between-commit activity) | `ADVANCED_GUIDE.md`; the "Shared Daemon Mode" lane of `GUIDE.md`; "Deployment Posture" and "MCP runtime selection" in `docs/SETUP.md`; "Execution Authority: The Daemon" in `ARCHITECTURE.md` stays and links here |
 | `structural-history` (provisional) | Query symbol history and structural memory | structural-history parts of `ARCHITECTURE.md` and `docs/MCP.md`; `docs/adr/0001-structural-history-on-echo.md` stays as the record |
 | `security` | Know the trust boundaries and what Graft refuses | `docs/strategy/security-model.md`; `SECURITY.md` stays at the root for GitHub and links here |
 | `projection` | How one capability appears on API, CLI and MCP (decided, [section 12](#12-decisions)) | `docs/three-surface-capability-matrix.md` |
@@ -64,7 +64,7 @@ The `structural-history` topic is provisional. Structural history waits on the E
 
 ### Page-type split
 
-Each topic page keeps one job, per `DOCUMENTATION_STANDARDS.md`. Where a topic needs more than one job, it gets more than one file inside the directory: `cli` and `mcp` and `api` are references; `reading`, `daemon`, `security` and `architecture` are explanations; the how-to parts (install, wire a client, start the daemon) are separate pages inside `setup`, not mixed into the explanation pages, and the explanation pages link to them. The `test-plan.md` of each topic maps each behavioural claim to a named test.
+Each topic page keeps one job, per `DOCUMENTATION_STANDARDS.md`. Where a topic needs more than one job, it gets more than one file inside the directory: `cli`, `mcp`, `api` and `projection` are references; `reading`, `daemon`, `security`, `architecture` and `structural-history` are explanations; `setup` is how-to pages. The how-to parts (install, wire a client, start the daemon) are separate pages inside `setup`, not mixed into the explanation pages, and the explanation pages link to them. `setup/` is a shared folder: each topic task adds only its own page there (task 5 adds "start the daemon", task 9 adds install and client pages), so the tasks stay independent. The `test-plan.md` of each topic maps each behavioural claim to a named test.
 
 ### Full assignment of current pages
 
@@ -86,7 +86,7 @@ Every user-facing page that exists today has a home in Table 4.2, or appears in 
 | `docs/strategy/security-model.md` | `docs/topics/security/` |
 | `docs/strategy/causal-provenance.md` | `docs/topics/architecture/`, per [section 12](#12-decisions) |
 | `docs/github-issues-mirroring.md` | Contributor material: stays under `docs/` as a record, linked from `docs/README.md` |
-| `docs/design-system/README.md` | Folded into the `docs/README.md` writing rules by task 1 (output posture also informs `cli` and `mcp`); then removed |
+| `docs/design-system/README.md` | Moved to its own page, `docs/WRITING.md`, linked from `docs/README.md`, by task 1 (output posture also informs `cli` and `mcp`); then removed |
 | `docs/VISION.md` | Stays, see section 5 |
 
 _Table 4.2. Where each current user-facing page goes. Only `structural-history` is provisional, pending the Echo migration._
@@ -111,7 +111,7 @@ Records describe decisions, history or process, not current user behaviour. They
 
 _Table 5.1. Pages that stay as records. They are indexed, link-checked and not moved._
 
-Records still have their links checked. A record may link to a topic; a topic never relies on a record for current behaviour.
+Records still have their links checked, and link-only edits to a record (repointing a link to a moved page) are allowed in the task that moves the page; no other edit to a record is in scope. A record may link to a topic; a topic never relies on a record for current behaviour.
 
 ## 6. Link forwarding
 
@@ -182,23 +182,23 @@ File these as `issue-dag/2` issues after the packet merges. Each task is one ind
 
 | # | Task | Blocked by |
 | --- | --- | --- |
-| 1 | Add `docs/README.md`, the topic skeleton and the docs check with its fixture tests; fold `docs/design-system/README.md` into the `docs/README.md` writing rules and remove it | none |
+| 1 | Add `docs/README.md`, the topic skeleton and the docs check with its fixture tests; move the `docs/design-system/README.md` writing rules to their own page, `docs/WRITING.md`, linked from `docs/README.md`, and remove the old file | none |
 | 2 | Build `cli`, including the `GUIDE.md` CLI lane | 1 |
 | 3 | Build `mcp`, including the SETUP tool reference | 1 |
 | 4 | Build `api` | 1 |
-| 5 | Build `daemon`, including the `GUIDE.md` daemon lane and the SETUP daemon sections | 1 |
-| 6 | Build `reading`, including the SETUP "What the agent sees" sections | 1 |
+| 5 | Build `daemon`, including the `GUIDE.md` daemon lane, the `ADVANCED_GUIDE.md` daemon posture, same-repo concurrency and between-commit sections, the SETUP daemon sections, the `ARCHITECTURE.md` "Execution Authority: The Daemon" section (replaced in the root file by a pointer), and the `setup/` "start the daemon" how-to page | 1 |
+| 6 | Build `reading`, including the SETUP "What the agent sees" sections and the `ADVANCED_GUIDE.md` "Reactive footing" section | 1 |
 | 7 | Build `security` | 1 |
-| 8 | Build `architecture`, including the `TECHNICAL_TEARDOWN.md` split, `causal-provenance.md`, the `GUIDE.md` big picture and a slimmed root `ARCHITECTURE.md` | 1 |
-| 9 | Build `setup`, including the `GUIDE.md` init lane and the SETUP install and client sections | 1 |
-| 10 | Build `structural-history` (provisional) | 1 |
+| 8 | Build `architecture`, including the `TECHNICAL_TEARDOWN.md` split, `causal-provenance.md`, the `GUIDE.md` "Big Picture" tiers (moved out of `GUIDE.md` before task 12 retires it) and a slimmed root `ARCHITECTURE.md` | 1 |
+| 9 | Build `setup`, including the `GUIDE.md` init lane and the SETUP install and client sections, as its own pages in `setup/` | 1 |
+| 10 | Build `structural-history` (provisional), including the WARP sections of `ARCHITECTURE.md` (replaced in the root file by a pointer) | 1 |
 | 11 | Build `projection` | 1 |
-| 12 | Make `docs/SETUP.md` an index that points to its topics, retire `GUIDE.md` into `docs/README.md`, and replace the `README.md` link table with a pointer to `docs/README.md` | 2 to 11 |
+| 12 | Make `docs/SETUP.md` an index that points to its topics, replace `ADVANCED_GUIDE.md` with its forwarding stub, retire `GUIDE.md` into `docs/README.md`, and remove the `README.md` link table and add a pointer to `docs/README.md` | 2 to 11 |
 | 13 | Remove the forwarding stubs and note the removal in `CHANGELOG.md` | 12 and a release that ships the stubs |
 
 _Table 11.1. Implementation tasks and blockers. Each topic task carries its own `test-plan.md` ledger and a `CHANGELOG.md` entry if the package contents change._
 
-Task 12 is the only task that touches the leftover shell of a split page or the `README.md` link table, so no topic task depends on another topic task. It waits for all topic tasks, including task 8, which takes the `GUIDE.md` "Big Picture" first. Until then, each topic task edits only its own row of the `README.md` table.
+Topic tasks move their sections and leave a short pointer in the old page where a section moved; they never remove a page, a leftover shell or the `README.md` table. Each topic task updates only the link in its own `README.md` table row. Task 12 alone removes the leftover shell of a split page (`SETUP.md`, `ADVANCED_GUIDE.md`) and the `README.md` link table, and adds the pointer, so no topic task depends on another. Task 8 moves the "Big Picture" tiers out of `GUIDE.md` before task 12 retires it, and task 12 waits for all topic tasks. Root `ARCHITECTURE.md` stays and is slimmed by task 8; tasks 5 and 10 replace only their own sections with pointers, so the three tasks touch different sections and merge in any order.
 
 ## 12. Decisions
 
