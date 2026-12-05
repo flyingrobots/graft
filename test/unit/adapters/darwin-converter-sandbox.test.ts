@@ -1,0 +1,220 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs";
+import * as net from "node:net";
+import * as os from "node:os";
+import * as path from "node:path";
+import { createDarwinConverterSandbox } from "../../../src/adapters/darwin-converter-sandbox.js";
+import type {
+  ConverterLimits,
+  ConverterRunRequest,
+  ConverterRunResult,
+} from "../../../src/ports/converter-sandbox.js";
+
+const LIMITS: ConverterLimits = {
+  timeoutMs: 10_000,
+  maxOutputBytes: 1024 * 1024,
+  maxStderrBytes: 4096,
+  maxMemoryBytes: 256 * 1024 * 1024,
+};
+
+const PLAIN_PDF = new TextEncoder().encode("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n");
+const DECODER = new TextDecoder();
+
+let root = "";
+
+beforeEach(() => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graft-converter-sandbox-")));
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+function request(overrides: Partial<ConverterRunRequest>): ConverterRunRequest {
+  return {
+    executable: "/bin/cat",
+    args: [],
+    sourceFormat: "pdf",
+    input: PLAIN_PDF,
+    limits: LIMITS,
+    ...overrides,
+  };
+}
+
+function sh(script: string, overrides: Partial<ConverterRunRequest> = {}): ConverterRunRequest {
+  return request({ executable: "/bin/sh", args: ["-c", script], ...overrides });
+}
+
+function scratchRoot(): string {
+  const dir = path.join(root, "scratch");
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function outcomeOf(result: ConverterRunResult): string {
+  return result.outcome === "limit_exceeded" ? `limit_exceeded:${result.limit}` : result.outcome;
+}
+
+describe("adapters: converter sandbox refusals", () => {
+  it("refuses on a platform without a supported sandbox instead of running unsandboxed", async () => {
+    const marker = path.join(root, "ran");
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot(), platform: "linux" });
+    const result = await sandbox.run(sh(`echo ran > ${marker}`));
+    expect(result).toMatchObject({ outcome: "refused", reason: "unsupported_platform" });
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it("refuses when the kernel sandbox tool is missing", async () => {
+    const sandbox = createDarwinConverterSandbox({
+      scratchRoot: scratchRoot(),
+      platform: "darwin",
+      sandboxExecPath: path.join(root, "no-such-sandbox-exec"),
+    });
+    const result = await sandbox.run(request({}));
+    expect(result).toMatchObject({ outcome: "refused", reason: "unsupported_platform" });
+  });
+
+  it("refuses invalid requests before running anything", async () => {
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot(), platform: "darwin" });
+    const invalid: ConverterRunRequest[] = [
+      request({ executable: "cat" }),
+      request({ limits: { ...LIMITS, timeoutMs: 0 } }),
+      request({ limits: { ...LIMITS, maxOutputBytes: -1 } }),
+      request({ limits: { ...LIMITS, maxMemoryBytes: Number.NaN } }),
+      request({ limits: { ...LIMITS, maxStderrBytes: 1.5 } }),
+    ];
+    const results = await Promise.all(invalid.map((r) => sandbox.run(r)));
+    expect(results.map((r) => r.outcome === "refused" ? r.reason : r.outcome))
+      .toEqual(Array<string>(invalid.length).fill("invalid_request"));
+  });
+
+  it("refuses unsupported source formats", async () => {
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot(), platform: "darwin" });
+    const result = await sandbox.run({ ...request({}), sourceFormat: "docx" as unknown as "pdf" });
+    expect(result).toMatchObject({ outcome: "refused", reason: "unsupported_source_format" });
+  });
+
+  it("refuses PDFs with active content before starting the converter", async () => {
+    const marker = path.join(scratchRoot(), "ran");
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot(), platform: "darwin" });
+    const input = new TextEncoder().encode("%PDF-1.7\n1 0 obj << /OpenAction << /S /J#61vaScript >> >> endobj\n");
+    const result = await sandbox.run(sh(`echo ran > ${marker}`, { input }));
+    expect(result).toEqual({ outcome: "refused", reason: "active_content", details: ["/JavaScript", "/OpenAction"] });
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+});
+
+describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbox enforcement", () => {
+  it("returns the converter's output and the guarantees that applied", async () => {
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot(), memorySampleIntervalMs: 25 });
+    const result = await sandbox.run(request({}));
+    expect(result.outcome).toBe("completed");
+    if (result.outcome !== "completed") return;
+    expect(result.stdout).toEqual(PLAIN_PDF);
+    expect(result.guarantees).toEqual({
+      network: "denied-by-kernel-sandbox",
+      subprocesses: "denied-by-kernel-sandbox",
+      fileWrites: "scratch-directory-only",
+      fileReads: "unrestricted",
+      environment: "fixed-sanitized",
+      time: "supervisor-kill",
+      output: "supervisor-kill",
+      memory: { mechanism: "sampled-rss", sampleIntervalMs: 25 },
+      activeContentScreen: "uncompressed-bytes-only",
+    });
+  });
+
+  it("denies network connections", async () => {
+    let connections = 0;
+    const server = net.createServer((socket) => { connections += 1; socket.destroy(); });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("server has no TCP address");
+    try {
+      const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+      const result = await sandbox.run(request({
+        executable: "/usr/bin/nc",
+        args: ["-z", "-w", "2", "127.0.0.1", String(address.port)],
+      }));
+      expect(result).toMatchObject({ outcome: "failed" });
+      expect(connections).toBe(0);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("denies starting subprocesses", async () => {
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+    const result = await sandbox.run(sh("(/usr/bin/true) && echo forked; echo done"));
+    expect(result.outcome).toBe("completed");
+    if (result.outcome !== "completed") return;
+    expect(DECODER.decode(result.stdout)).toBe("done\n");
+  });
+
+  it("confines writes to the scratch directory", async () => {
+    const outside = path.join(root, "outside");
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+    const result = await sandbox.run(sh(`echo x > ${outside}; echo inside > ./inside && cat ./inside`));
+    expect(result.outcome).toBe("completed");
+    if (result.outcome !== "completed") return;
+    expect(DECODER.decode(result.stdout)).toBe("inside\n");
+    expect(fs.existsSync(outside)).toBe(false);
+  });
+
+  it("gives the converter only the fixed environment", async () => {
+    vi.stubEnv("GRAFT_SANDBOX_SECRET_PROBE", "leak");
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+    const result = await sandbox.run(request({ executable: "/usr/bin/env" }));
+    expect(result.outcome).toBe("completed");
+    if (result.outcome !== "completed") return;
+    const names = DECODER.decode(result.stdout).trim().split("\n").map((line) => line.split("=")[0]).sort();
+    expect(names).toEqual(["HOME", "LC_ALL", "PATH", "TMPDIR"]);
+  });
+
+  it("kills a converter that passes its deadline", async () => {
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+    const started = Date.now();
+    const result = await sandbox.run(request({ executable: "/bin/sleep", args: ["30"], limits: { ...LIMITS, timeoutMs: 300 } }));
+    expect(outcomeOf(result)).toBe("limit_exceeded:time");
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("kills a converter whose output exceeds the cap", async () => {
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+    const result = await sandbox.run(request({ executable: "/usr/bin/yes", limits: { ...LIMITS, maxOutputBytes: 64 * 1024 } }));
+    expect(outcomeOf(result)).toBe("limit_exceeded:output");
+  });
+
+  it("truncates standard error at its cap", async () => {
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+    const result = await sandbox.run(sh("i=0; while [ $i -lt 200 ]; do echo 0123456789 >&2; i=$((i+1)); done", {
+      limits: { ...LIMITS, maxStderrBytes: 100 },
+    }));
+    expect(result.outcome).toBe("completed");
+    if (result.outcome !== "completed") return;
+    expect(result.stderr.length).toBe(100);
+    expect(result.stderrTruncated).toBe(true);
+  });
+
+  it("kills a converter whose resident memory exceeds the cap", async () => {
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot(), memorySampleIntervalMs: 20 });
+    const result = await sandbox.run(request({
+      executable: "/usr/bin/perl",
+      args: ["-e", "my $x = 'a' x 300_000_000; sleep 10;"],
+      limits: { ...LIMITS, maxMemoryBytes: 64 * 1024 * 1024 },
+    }));
+    expect(outcomeOf(result)).toBe("limit_exceeded:memory");
+  });
+
+  it("gives concurrent runs separate scratch directories and removes them afterwards", async () => {
+    const scratch = scratchRoot();
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratch });
+    const results = await Promise.all([0, 1, 2].map((n) =>
+      sandbox.run(sh(`ls -A; echo ${String(n)} > mine; pwd`))));
+    const dirs = results.map((r) => r.outcome === "completed" ? DECODER.decode(r.stdout).trim() : r.outcome);
+    expect(new Set(dirs).size).toBe(3);
+    for (const dir of dirs) expect(path.dirname(dir)).toBe(scratch);
+    expect(fs.readdirSync(scratch)).toEqual([]);
+  });
+});
