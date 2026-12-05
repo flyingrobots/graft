@@ -49,6 +49,12 @@ export interface GraftServer {
   getWorkspaceStatus(): import("./workspace-router.js").WorkspaceStatus;
   getRuntimeCausalContext(): import("./runtime-causal-context.js").RuntimeCausalContext | null;
   releaseWarpLeases(): Promise<void>;
+  /**
+   * Stops background work this server started: clears monitor poll timers and
+   * waits for in-flight indexing to settle. A monitor runtime supplied by the
+   * caller is left running; its owner closes it. Idempotent.
+   */
+  close(): Promise<void>;
   /** Settles when the session-start runtime event has been written or dropped; never rejects. */
   whenSessionStarted(): Promise<void>;
   getMcpServer(): McpServer;
@@ -94,6 +100,8 @@ interface DaemonRuntimeParts {
   readonly workerPool: DaemonWorkerPool | null;
   readonly controlPlane: DaemonControlPlane | null;
   readonly monitorRuntime: PersistentMonitorRuntime | null;
+  /** True when this server created the runtime and so must close it. */
+  readonly ownsMonitorRuntime: boolean;
   readonly repoOverview: DaemonRepoOverview | null;
   readonly runtime: () => DaemonRuntimeDescriptor;
 }
@@ -193,6 +201,7 @@ function createDaemonRuntimeParts(input: {
     workerPool,
     controlPlane,
     monitorRuntime,
+    ownsMonitorRuntime: monitorRuntime !== null && options.monitorRuntime === undefined,
     repoOverview,
     runtime,
   };
@@ -290,6 +299,7 @@ function createGraftServerSurface(input: {
   readonly ctx: ToolContext;
   readonly registered: RegisteredToolSurface;
   readonly sessionStarted: Promise<void>;
+  readonly ownedMonitorRuntime: PersistentMonitorRuntime | null;
 }): GraftServer {
   return {
     getRegisteredTools(): string[] {
@@ -323,6 +333,9 @@ function createGraftServerSurface(input: {
         for (const result of results) if (result.status === "rejected") errors.push(result.reason);
         if (errors.length > 0) throw new AggregateError(errors, "Failed to settle Graft session shutdown");
       });
+    },
+    close(): Promise<void> {
+      return input.ownedMonitorRuntime?.close() ?? Promise.resolve();
     },
     whenSessionStarted(): Promise<void> {
       return input.sessionStarted.then(() => undefined, () => undefined);
@@ -451,5 +464,6 @@ export function createGraftServer(options: CreateGraftServerOptions = {}): Graft
     ctx,
     registered,
     sessionStarted,
+    ownedMonitorRuntime: daemon.ownsMonitorRuntime ? daemon.monitorRuntime : null,
   });
 }
