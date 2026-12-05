@@ -94,7 +94,7 @@ export class DaemonProtocolIncompatibleError extends Error {
     super([
       `${assessment.message} The client does not fall back automatically.`,
       "To use a matching daemon:",
-      `1. Find the running daemon's PID: \`graft daemon inspect --socket ${socketPath}\` (prints "Daemon: PID <n>" if the daemon supports inspection), or read "pid" from ${owner}.`,
+      `1. Find the running daemon's PID. Any daemon version: \`lsof -t ${socketPath}\` (or \`fuser ${socketPath}\`). Newer daemons also report it through \`graft daemon inspect --socket ${socketPath}\` ("Daemon: PID <n>") and in "pid" in ${owner}.`,
       "2. Stop it gracefully with `kill -TERM <pid>` (it removes its socket on shutdown).",
       `3. Start the new one: \`graft daemon --socket ${socketPath}\`, or rerun \`graft serve --runtime daemon\`, which auto-starts it.`,
       "Alternatively run `graft serve --runtime repo-local`.",
