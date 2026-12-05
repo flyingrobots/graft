@@ -17,6 +17,7 @@
 //   (object alternates) and any store config key outside a small allowlist.
 
 import { execFile } from "node:child_process";
+import type { BigIntStats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
@@ -145,27 +146,36 @@ const REDIRECTING_STORE_FILES = Object.freeze(["commondir", "gitdir", "config.wo
 /** Files that rewrite the commit graph Git reports. A history store needs neither. */
 const HISTORY_REWRITING_STORE_FILES = Object.freeze(["info/grafts", "shallow"]);
 
-/** Store paths that must be real files or directories, never symlinks. */
-const NO_SYMLINK_STORE_PATHS = Object.freeze(["config", "objects", "objects/info", "info", "refs"]);
-
 /**
  * Refuse a store that carries a mechanism the invocation policy cannot switch
  * off: a store path that is not a real directory (a symlink or a gitfile), a
- * symlinked store path, files that redirect Git to another repository
+ * symlink or special file anywhere in the store, a store beyond the walk bounds, files that redirect Git to another repository
  * (`commondir`, `gitdir`, `config.worktree`), files that rewrite history
  * (`info/grafts`, `shallow`), object alternates
  * (Git has no option to ignore them), and config keys outside the allowlist
  * (includes, filters, remotes, partial-clone promisors). The config file is
  * always listed when it is a regular file, without following includes.
  *
- * This is a check at one instant: a store changed between the check and the
- * command is out of scope here (G9.1 owns the hostile reader).
+ * The whole store is walked first (see `walkStore`): no entry may be a
+ * symlink or a special file, and the store must fit the walk bounds.
+ *
+ * This is a check at one instant. Reads that must not observe a store changed
+ * after the check go through `withStableRepoLocalStore`.
  */
 export async function assertNeutralRepoLocalStore(
   gitDir: string,
   inheritedEnv: Readonly<Record<string, string | undefined>> = process.env,
-  _bounds: StoreWalkBounds = {},
+  bounds: StoreWalkBounds = {},
 ): Promise<void> {
+  await preflightRepoLocalStore(gitDir, inheritedEnv, bounds);
+}
+
+/** The preflight; returns the store fingerprint it saw. */
+async function preflightRepoLocalStore(
+  gitDir: string,
+  inheritedEnv: Readonly<Record<string, string | undefined>>,
+  bounds: StoreWalkBounds,
+): Promise<string> {
   // A gitfile (a regular file holding `gitdir: <path>`) would make every path
   // below ENOTDIR, so each later check would pass while Git follows the file.
   // Only a real directory is a store.
@@ -173,10 +183,8 @@ export async function assertNeutralRepoLocalStore(
   if (storeKind !== "directory") {
     throw new RepoLocalStoreRefusedError(gitDir, [`the store path is not a directory (${storeKind})`]);
   }
-  const reasons: string[] = [];
-  for (const relative of NO_SYMLINK_STORE_PATHS) {
-    if (await entryKind(path.join(gitDir, relative)) === "symlink") reasons.push(`${relative} is a symlink`);
-  }
+  const walk = await walkStore(gitDir, bounds);
+  const reasons: string[] = [...walk.reasons];
   for (const relative of [
     ...REDIRECTING_STORE_FILES,
     ...HISTORY_REWRITING_STORE_FILES,
@@ -204,38 +212,147 @@ export async function assertNeutralRepoLocalStore(
   }
 
   if (reasons.length > 0) throw new RepoLocalStoreRefusedError(gitDir, reasons);
+  return walk.fingerprint;
 }
 
-/** Bounds on the store walk. */
+
+// ---------------------------------------------------------------------------
+// Store walk and stable reads (G9.1)
+// ---------------------------------------------------------------------------
+
+/** Bounds on the store walk. Defaults: 200 000 entries, depth 32, 2 GiB per file. */
 export interface StoreWalkBounds {
   readonly maxEntries?: number;
   readonly maxDepth?: number;
   readonly maxFileBytes?: number;
 }
 
+const DEFAULT_WALK_BOUNDS = Object.freeze({
+  maxEntries: 200_000,
+  maxDepth: 32,
+  maxFileBytes: 2 * 1024 * 1024 * 1024,
+});
+
+interface StoreWalk {
+  readonly reasons: readonly string[];
+  /** Kind, device, inode, size, mtime and ctime of every entry, in walk order. */
+  readonly fingerprint: string;
+}
+
+/**
+ * Walk every entry below the store without following symlinks. Git reads many
+ * store paths besides the few G9.2 names (`HEAD`, `index`, `packed-refs`,
+ * `logs`, `objects/pack`, commit-graphs, loose refs and objects), and a
+ * symlink at any of them makes Git read outside the store; a FIFO makes Git
+ * block. A Graft-owned history store needs neither, so both are refused
+ * rather than resolved.
+ */
+async function walkStore(gitDir: string, bounds: StoreWalkBounds): Promise<StoreWalk> {
+  const maxEntries = bounds.maxEntries ?? DEFAULT_WALK_BOUNDS.maxEntries;
+  const maxDepth = bounds.maxDepth ?? DEFAULT_WALK_BOUNDS.maxDepth;
+  const maxFileBytes = BigInt(bounds.maxFileBytes ?? DEFAULT_WALK_BOUNDS.maxFileBytes);
+  const reasons: string[] = [];
+  const prints: string[] = [];
+  let entries = 0;
+
+  const stamp = (relative: string, kind: string, stat: BigIntStats): void => {
+    prints.push([relative, kind, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join("\0"));
+  };
+
+  const visit = async (directory: string, relativeDir: string, depth: number): Promise<boolean> => {
+    let names: string[];
+    try {
+      names = (await fs.readdir(directory)).sort();
+    } catch {
+      reasons.push(`${relativeDir === "" ? "the store" : relativeDir} is unreadable`);
+      return true;
+    }
+    for (const name of names) {
+      entries++;
+      if (entries > maxEntries) {
+        reasons.push(`the store has more than ${String(maxEntries)} entries`);
+        return false;
+      }
+      const relative = relativeDir === "" ? name : `${relativeDir}/${name}`;
+      const absolute = path.join(directory, name);
+      let stat: BigIntStats;
+      try {
+        stat = await fs.lstat(absolute, { bigint: true });
+      } catch {
+        // Vanished between readdir and lstat: the fingerprint records it.
+        prints.push(`${relative}\0vanished`);
+        continue;
+      }
+      if (stat.isSymbolicLink()) {
+        stamp(relative, "symlink", stat);
+        reasons.push(`${relative} is a symlink`);
+      } else if (stat.isDirectory()) {
+        stamp(relative, "directory", stat);
+        if (depth + 1 > maxDepth) {
+          reasons.push(`${relative} is nested deeper than ${String(maxDepth)}`);
+        } else if (!await visit(absolute, relative, depth + 1)) {
+          return false;
+        }
+      } else if (stat.isFile()) {
+        stamp(relative, "file", stat);
+        if (stat.size > maxFileBytes) reasons.push(`${relative} is larger than ${String(maxFileBytes)} bytes`);
+      } else {
+        stamp(relative, "special", stat);
+        reasons.push(`${relative} is not a regular file or directory`);
+      }
+    }
+    return true;
+  };
+
+  try {
+    stamp("", "directory", await fs.lstat(gitDir, { bigint: true }));
+  } catch {
+    prints.push("\0vanished");
+  }
+  await visit(gitDir, "", 0);
+  return { reasons, fingerprint: prints.join("\n") };
+}
+
 export class RepoLocalStoreChangedError extends Error {
   constructor(readonly gitDir: string) {
-    super(`Repo-local history store ${gitDir} changed during a read`);
+    super(`Repo-local history store ${gitDir} changed during a read; the result was discarded`);
     this.name = "RepoLocalStoreChangedError";
   }
 }
 
+/** Runs one Git command against the store already checked by the enclosing stable read. */
 export type RepoLocalStoreRunner = (
   args: readonly string[],
   options?: Omit<HardenedGitRunOptions, "env">,
 ) => Promise<HardenedGitResult>;
 
 export interface StableReadOptions {
+  /** Environment to take PATH from; defaults to the process environment. */
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly bounds?: StoreWalkBounds;
 }
 
+/**
+ * Run a group of read-only Git commands against a repo-local store and
+ * return `read`'s result only if the store looked the same after the group
+ * as in the preflight. Creating, removing or renaming an entry changes its
+ * directory's mtime and ctime, and ctime cannot be set from user space, so a
+ * path planted and removed during the read is still seen.
+ *
+ * For reads only: a command that writes to the store changes the
+ * fingerprint and is always refused.
+ */
 export async function withStableRepoLocalStore<T>(
   gitDir: string,
   read: (run: RepoLocalStoreRunner) => Promise<T>,
   options: StableReadOptions = {},
 ): Promise<T> {
   const env = options.env ?? process.env;
-  await assertNeutralRepoLocalStore(gitDir, env, options.bounds);
-  return read((args, runOptions = {}) => runHardenedGit(hardenedGitInvocation(gitDir, args, env), runOptions));
+  const bounds = options.bounds ?? {};
+  const before = await preflightRepoLocalStore(gitDir, env, bounds);
+  const result = await read((args, runOptions = {}) =>
+    runHardenedGit(hardenedGitInvocation(gitDir, args, env), runOptions));
+  const after = await walkStore(gitDir, bounds);
+  if (after.reasons.length > 0 || after.fingerprint !== before) throw new RepoLocalStoreChangedError(gitDir);
+  return result;
 }

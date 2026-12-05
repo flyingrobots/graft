@@ -314,7 +314,7 @@ describe("objects as hostile input", () => {
 });
 
 describe("trees as hostile input", () => {
-  it.each(["..", ".", ".git", ".GIT", ".Git", "a\\b"])("refuses a tree entry named %j", async (name) => {
+  it.each(["..", ".", ".git", ".GIT", ".Git", "a\\b", ".git. ", ".g\u200cit", "GIT~1"])("refuses a tree entry named %j", async (name) => {
     const blob = writeBlob("x\n");
     const tree = mktree(`100644 blob ${blob}\tok\n100644 blob ${blob}\t${name}\n`);
     // Calibration: Git stores and lists the name as given.
