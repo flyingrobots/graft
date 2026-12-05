@@ -185,13 +185,13 @@ const bundle = createProjectionBundle("src/app.tsx", liveEditorText, {
 
 ```ts
 import {
-  createEdictCliProjectionProvider,
+  createAmbyteCliProjectionProvider,
   createProjectionProviderRegistry,
   createStructuredBuffer,
 } from "@flyingrobots/graft";
 import { nodeProcessRunner } from "./your-process-runner.js";
 
-const edictProjector = createEdictCliProjectionProvider({
+const ambyteProjector = createAmbyteCliProjectionProvider({
   processRunner: nodeProcessRunner,
   cwd: process.cwd(),
   target: {
@@ -204,7 +204,7 @@ const edictProjector = createEdictCliProjectionProvider({
 const projectionRegistry = createProjectionProviderRegistry().register({
   language: "edict",
   extensions: [".edict"],
-  provider: { kind: "edict", provider: edictProjector },
+  provider: { kind: "edict", provider: ambyteProjector },
 });
 
 const buffer = createStructuredBuffer("demo.edict", liveEditorText, {
@@ -213,15 +213,16 @@ const buffer = createStructuredBuffer("demo.edict", liveEditorText, {
 });
 
 const syntax = buffer.syntaxSpans();
-const edict = buffer.edictProjection();
-// edict?.core and edict?.targetIr preserve available/blocked/failed slot truth.
+const ambyte = buffer.ambyteProjection();
+// ambyte?.core and ambyte?.targetIr preserve available/blocked/failed slot truth.
 ```
 
 This bridge invokes Ambyte's projection CLI over stdin JSONL. It does not execute
 Echo, admit bundles, or require the editor buffer to exist on disk.
-The exported names keep the `Edict` prefix and the `.edict` extension.
+The exported names use the `Ambyte` prefix; the `Edict` names remain as deprecated
+aliases. The `.edict` extension and `language: "edict"` are unchanged.
 Hosts may pass `language: "edict"` with a registry for synthetic dirty buffers
-such as untitled editor tabs. Direct `edictProjector` injection remains
+such as untitled editor tabs. Direct `ambyteProjector` injection remains
 supported for single-language hosts.
 
 ---

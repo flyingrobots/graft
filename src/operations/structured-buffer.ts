@@ -19,7 +19,7 @@ import type {
   WarmProjectionBasis,
 } from "./structured-buffer-model.js";
 import type { ProseProjectionProvider } from "./colorful-prose-projection.js";
-import type { EdictProjectionBundle, EdictProjectionProvider } from "./edict-projection.js";
+import type { AmbyteProjectionBundle, AmbyteProjectionProvider } from "./edict-projection.js";
 import type { WesleyProjectionBundle } from "./wesley-projection.js";
 import type { ProjectionProviderRegistry } from "./projection-provider-registry.js";
 import type { ProjectionProfileResolver } from "./projection-profile-resolver.js";
@@ -76,7 +76,8 @@ export type {
   ProjectionAuthoritySlot,
 } from "./structured-buffer-model.js";
 
-export { EdictProjectionError } from "./edict-projection.js";
+// eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
+export { AmbyteProjectionError, EdictProjectionError } from "./edict-projection.js";
 export {
   ProjectionProviderRegistryError,
   createProjectionProviderRegistry,
@@ -87,20 +88,50 @@ export {
 } from "./projection-profile-resolver.js";
 
 export type {
-  EdictCoreProjection,
-  EdictDiagnosticItem,
-  EdictEchoReceiptProjection,
+  AmbyteCoreProjection,
+  AmbyteDiagnosticItem,
+  AmbyteEchoReceiptProjection,
+  AmbyteProjectionBundle,
+  AmbyteProjectionCompilerContext,
+  AmbyteProjectionDiagnostics,
+  AmbyteProjectionEmit,
+  AmbyteProjectionFailure,
+  AmbyteProjectionProvider,
+  AmbyteProjectionRequest,
+  AmbyteProjectionSlot,
+  AmbyteProjectionStatus,
+  AmbyteProjectionTargetSettings,
+  AmbyteTargetIrProjection,
+  AmbyteSyntaxProjection,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionBundle,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionCompilerContext,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionDiagnostics,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionEmit,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionFailure,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionProvider,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionRequest,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionSlot,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionStatus,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictProjectionTargetSettings,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
+  EdictCoreProjection,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
+  EdictDiagnosticItem,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
+  EdictEchoReceiptProjection,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictTargetIrProjection,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
   EdictSyntaxProjection,
 } from "./edict-projection.js";
 
@@ -157,7 +188,9 @@ export class StructuredBuffer {
     profile?: string | null | undefined;
     basis?: WarmProjectionBasis | undefined;
     proseProjector?: ProseProjectionProvider | undefined;
-    edictProjector?: EdictProjectionProvider | undefined;
+    ambyteProjector?: AmbyteProjectionProvider | undefined;
+    /** @deprecated Use `ambyteProjector`. */
+    edictProjector?: AmbyteProjectionProvider | undefined;
     projectionRegistry?: ProjectionProviderRegistry | undefined;
     projectionProfileResolver?: ProjectionProfileResolver | undefined;
   }) {
@@ -217,9 +250,14 @@ export class StructuredBuffer {
     return buildWarmProjectionBundleResult(this.#snapshot, opts);
   }
 
-  edictProjection(): EdictProjectionBundle | null {
+  ambyteProjection(): AmbyteProjectionBundle | null {
     this.#assertLive();
     return this.#snapshot.edictProjection ?? null;
+  }
+
+  /** @deprecated Use `ambyteProjection()`. */
+  edictProjection(): AmbyteProjectionBundle | null {
+    return this.ambyteProjection();
   }
 
   wesleyProjection(): WesleyProjectionBundle | null {
