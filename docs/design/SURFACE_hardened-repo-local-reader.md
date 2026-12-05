@@ -76,6 +76,12 @@ before it.
 - **Defaults** (callers may tighten them): 200 000 store entries, depth 32,
   2 GiB per file, 10 000 refs, 16 MiB per object, tree depth 64 and 100 000
   tree entries per walk.
+- **Refusal codes.** `RepoLocalReadRefusedError` carries a stable `code`
+  (`invalid-object-id`, `wrong-type`, `too-large`, `output-exceeded` and
+  others) so callers and tests tell the layers apart without parsing text.
+- **Tree names beyond the exact `.git`.** The name check also folds case,
+  drops characters HFS+ ignores and trailing dots and spaces NTFS drops, and
+  refuses `git~1`, following Git's own `verify_path` concerns.
 - **No manifest schema here.** No repo-local manifest format exists yet;
   G9.5 defines it and G9.6 validates its claims. This slice gives them the
   bounded object read they parse from.
