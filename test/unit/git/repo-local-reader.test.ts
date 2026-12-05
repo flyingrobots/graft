@@ -307,18 +307,17 @@ describe("the window between preflight and use", () => {
     const commit = writeCommit();
     must(ambientGit(["update-ref", "refs/heads/main", commit]));
     const refsHeads = path.join(store, "refs", "heads");
+    // A whole-second mtime round-trips exactly through fs.utimes, so the
+    // restore below needs no nanosecond-precise helper.
+    const wholeSecond = new Date("2020-01-01T00:00:00Z");
+    fs.utimesSync(refsHeads, wholeSecond, wholeSecond);
     let restoredMtime = false;
     const read = withStableRepoLocalStore(store, async (run) => {
       const before = fs.statSync(refsHeads, { bigint: true });
       fs.writeFileSync(path.join(refsHeads, "planted"), `${commit}\n`);
       const listed = (await run(["for-each-ref", "--format=%(refname)"])).stdout;
       fs.rmSync(path.join(refsHeads, "planted"));
-      // Node's utimes rounds to microseconds; restore the exact nanoseconds.
-      const restored = spawnSync("python3", [
-        "-c", "import os, sys; os.utime(sys.argv[1], ns=(int(sys.argv[2]), int(sys.argv[3])))",
-        refsHeads, String(before.atimeNs), String(before.mtimeNs),
-      ]);
-      if (restored.status !== 0) throw new Error(`restoring mtime failed: ${String(restored.stderr)}`);
+      fs.utimesSync(refsHeads, wholeSecond, wholeSecond);
       restoredMtime = fs.statSync(refsHeads, { bigint: true }).mtimeNs === before.mtimeNs;
       return listed;
     }, { env: ambient, trustedRoot });
