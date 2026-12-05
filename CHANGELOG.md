@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Converter sandbox interface (internal, G11.1)**: a `ConverterSandbox` port
+  runs a document converter on untrusted bytes with no network, no
+  subprocesses, no exec of other programs, no system service lookups, writes confined to a private scratch directory, a fixed
+  environment, and time, output and sampled-memory limits. The macOS adapter
+  enforces network, subprocess, exec, service-lookup and write denial with a kernel sandbox profile;
+  every other platform is refused rather than run without network isolation.
+  PDFs carrying active-content names (`/JavaScript`, `/Launch`,
+  `/EmbeddedFile`, `/OpenAction` and others, including `#xx`-escaped forms)
+  are refused before conversion. No converter or public surface ships yet.
+
 - **Daemon protocol negotiation (G12.1)**: `/healthz` advertises a daemon
   `protocol` version (`major.minor`); the stdio bridge verifies it before
   bridging and refuses an incompatible or pre-negotiation daemon with a clear
