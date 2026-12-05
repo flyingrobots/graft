@@ -3,9 +3,9 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { hardenedGitInvocation } from "../../../src/git/hardened-git-invocation.js";
 import {
   assertNeutralRepoLocalStore,
-  hardenedGitInvocation,
   RepoLocalStoreRefusedError,
   runInRepoLocalStore,
 } from "../../../src/git/hardened-git.js";
@@ -493,6 +493,17 @@ describe("repo-local store indirection", () => {
     expect(result.status).not.toBe(0);
     expect(result.outputExceeded).toBe(true);
     expect(result.timedOut).toBe(false);
+  });
+
+
+  it("reports a stdin write failure instead of crashing when the command ignores its input", async () => {
+    const commit = writeCommit();
+    // rev-parse never reads stdin and exits at once, so writing 5 MB hits a closed pipe.
+    const result = await runInRepoLocalStore(store, ["rev-parse", commit], {
+      env: ambient, input: "x".repeat(5 * 1024 * 1024),
+    });
+    expect(result.stdinFailed).toBe(true);
+    expect(result.stdout.trim()).toBe(commit);
   });
 
 });

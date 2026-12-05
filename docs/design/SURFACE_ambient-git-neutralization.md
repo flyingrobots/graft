@@ -72,10 +72,16 @@ no ambient configuration, no user-controlled programs and no network access.
   - the preflight's refusal of `extensions.partialClone` and `remote.*`.
 - **Defence in depth.** Most mechanisms are closed by more than one layer
   (environment, `-c` override and preflight).
-- **A lower-layer builder for testing.** `hardenedGitInvocation` is exported
-  so tests can check the policy against stores the preflight would refuse.
-  Production code calls `runInRepoLocalStore`. An eslint
-  `no-restricted-syntax` rule stops `src/**` code from importing the builder.
+- **An internal builder module.** `hardenedGitInvocation` lives in
+  `src/git/hardened-git-invocation.ts`, so tests can check the policy against
+  stores the preflight would refuse. Production code calls
+  `runInRepoLocalStore`. An eslint `no-restricted-syntax` rule stops every
+  `src/**` module except `hardened-git.ts` from loading that module, whether
+  by named import, namespace import, dynamic `import()` or re-export. A
+  dynamic import with a computed specifier can't be checked statically.
+- **Stdin failures are results, not crashes.** A command that exits without
+  reading its input makes the write fail with EPIPE. The run reports
+  `stdinFailed` instead of crashing the process.
 
 ## Playback questions
 
