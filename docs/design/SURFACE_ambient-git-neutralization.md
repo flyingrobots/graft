@@ -29,12 +29,18 @@ no ambient configuration, no user-controlled programs and no network access.
 - Replacement refs are not honored, objects are not fetched lazily, and no
   transport protocol is allowed.
 - The preflight refuses a store when any of these holds:
-  - the store directory is a symlink;
+  - the store path is not a real directory (for example a symlink, or a
+    gitfile holding `gitdir: <path>`);
   - `config`, `objects`, `objects/info`, `info` or `refs` is a symlink;
   - `commondir`, `gitdir` or `config.worktree` is present;
+  - `info/grafts` or `shallow` is present, since either rewrites the commit
+    graph Git reports;
   - `objects/info/alternates` or `objects/info/http-alternates` is present;
   - a store config key is outside the allowlist.
-- Every run has a timeout. A run killed by the timeout reports `timedOut`.
+- Every run has a timeout. A run killed by the timeout reports `timedOut`. A
+  run stopped by the output bound reports `outputExceeded`, not `timedOut`.
+- The preflight lists every refusal reason. It checks the config even when it
+  has already found a structural reason.
 - Each mechanism is planted in a real temp store. A test shows it firing
   without the policy and not firing under it.
 
@@ -68,7 +74,8 @@ no ambient configuration, no user-controlled programs and no network access.
   (environment, `-c` override and preflight).
 - **A lower-layer builder for testing.** `hardenedGitInvocation` is exported
   so tests can check the policy against stores the preflight would refuse.
-  Production code calls `runInRepoLocalStore`.
+  Production code calls `runInRepoLocalStore`. An eslint
+  `no-restricted-syntax` rule stops `src/**` code from importing the builder.
 
 ## Playback questions
 

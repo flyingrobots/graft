@@ -145,7 +145,10 @@ export interface HardenedGitResult {
   readonly status: number;
   readonly stdout: string;
   readonly stderr: string;
+  /** The run was killed because it outlived its timeout. */
   readonly timedOut: boolean;
+  /** The run was stopped because its output exceeded the buffer bound. */
+  readonly outputExceeded: boolean;
 }
 
 export interface HardenedGitRunOptions {
@@ -175,9 +178,10 @@ function runHardenedGit(
       killSignal: "SIGKILL",
       windowsHide: true,
     }, (error, stdout, stderr) => {
-      const timedOut = error !== null && error.killed === true;
+      const outputExceeded = error !== null && error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+      const timedOut = error !== null && !outputExceeded && error.killed === true;
       const status = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
-      resolve({ status, stdout, stderr, timedOut });
+      resolve({ status, stdout, stderr, timedOut, outputExceeded });
     });
     if (options.keepStdinOpen === true) {
       if (options.input !== undefined) child.stdin?.write(options.input);
@@ -214,11 +218,13 @@ export function disallowedStoreConfigKeys(names: readonly string[]): readonly st
   return names.filter((name) => !ALLOWED_STORE_CONFIG_KEYS.has(name.toLowerCase()));
 }
 
-type EntryKind = "absent" | "symlink" | "present";
+type EntryKind = "absent" | "symlink" | "directory" | "other";
 
 async function entryKind(target: string): Promise<EntryKind> {
   try {
-    return (await fs.lstat(target)).isSymbolicLink() ? "symlink" : "present";
+    const stat = await fs.lstat(target);
+    if (stat.isSymbolicLink()) return "symlink";
+    return stat.isDirectory() ? "directory" : "other";
   } catch {
     return "absent";
   }
@@ -231,16 +237,21 @@ async function entryKind(target: string): Promise<EntryKind> {
  */
 const REDIRECTING_STORE_FILES = Object.freeze(["commondir", "gitdir", "config.worktree"]);
 
+/** Files that rewrite the commit graph Git reports. A history store needs neither. */
+const HISTORY_REWRITING_STORE_FILES = Object.freeze(["info/grafts", "shallow"]);
+
 /** Store paths that must be real files or directories, never symlinks. */
 const NO_SYMLINK_STORE_PATHS = Object.freeze(["config", "objects", "objects/info", "info", "refs"]);
 
 /**
  * Refuse a store that carries a mechanism the invocation policy cannot switch
- * off: a symlinked store or store path, files that redirect Git to another
- * repository (`commondir`, `gitdir`, `config.worktree`), object alternates
+ * off: a store path that is not a real directory (a symlink or a gitfile), a
+ * symlinked store path, files that redirect Git to another repository
+ * (`commondir`, `gitdir`, `config.worktree`), files that rewrite history
+ * (`info/grafts`, `shallow`), object alternates
  * (Git has no option to ignore them), and config keys outside the allowlist
  * (includes, filters, remotes, partial-clone promisors). The config file is
- * listed without following includes, and only when it is not a symlink.
+ * always listed when it is a regular file, without following includes.
  *
  * This is a check at one instant: a store changed between the check and the
  * command is out of scope here (G9.1 owns the hostile reader).
@@ -249,17 +260,30 @@ export async function assertNeutralRepoLocalStore(
   gitDir: string,
   inheritedEnv: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<void> {
+  // A gitfile (a regular file holding `gitdir: <path>`) would make every path
+  // below ENOTDIR, so each later check would pass while Git follows the file.
+  // Only a real directory is a store.
+  const storeKind = await entryKind(gitDir);
+  if (storeKind !== "directory") {
+    throw new RepoLocalStoreRefusedError(gitDir, [`the store path is not a directory (${storeKind})`]);
+  }
   const reasons: string[] = [];
-  if (await entryKind(gitDir) === "symlink") reasons.push("the store directory is a symlink");
   for (const relative of NO_SYMLINK_STORE_PATHS) {
     if (await entryKind(path.join(gitDir, relative)) === "symlink") reasons.push(`${relative} is a symlink`);
   }
-  for (const relative of [...REDIRECTING_STORE_FILES, "objects/info/alternates", "objects/info/http-alternates"]) {
+  for (const relative of [
+    ...REDIRECTING_STORE_FILES,
+    ...HISTORY_REWRITING_STORE_FILES,
+    "objects/info/alternates",
+    "objects/info/http-alternates",
+  ]) {
     if (await entryKind(path.join(gitDir, relative)) !== "absent") reasons.push(`${relative} is present`);
   }
 
   const configPath = path.join(gitDir, "config");
-  if (await entryKind(configPath) === "present" && reasons.length === 0) {
+  const configKind = await entryKind(configPath);
+  if (configKind === "directory") reasons.push("config is not a regular file");
+  if (configKind === "other") {
     const listed = await runHardenedGit(hardenedGitInvocation(
       gitDir,
       ["config", "--file", configPath, "--no-includes", "--list", "--name-only", "-z"],

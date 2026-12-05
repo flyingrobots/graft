@@ -377,7 +377,7 @@ describe("repo-local store indirection", () => {
     expect(fired(marker)).toBe(false);
   });
 
-  it.each(["commondir", "gitdir", "config.worktree"])("refuses a store containing %s", async (name) => {
+  it.each(["commondir", "gitdir", "config.worktree", "info/grafts", "shallow"])("refuses a store containing %s", async (name) => {
     fs.writeFileSync(path.join(store, name), "../elsewhere\n");
     await expect(assertNeutralRepoLocalStore(store, ambient)).rejects.toThrow(RepoLocalStoreRefusedError);
   });
@@ -392,6 +392,16 @@ describe("repo-local store indirection", () => {
       const target = path.join(root, "outside-info");
       fs.renameSync(path.join(store, "objects", "info"), target);
       fs.symlinkSync(target, path.join(store, "objects", "info"));
+    }],
+    ["info", () => {
+      const target = path.join(root, "outside-info-dir");
+      fs.renameSync(path.join(store, "info"), target);
+      fs.symlinkSync(target, path.join(store, "info"));
+    }],
+    ["refs", () => {
+      const target = path.join(root, "outside-refs");
+      fs.renameSync(path.join(store, "refs"), target);
+      fs.symlinkSync(target, path.join(store, "refs"));
     }],
     ["objects", () => {
       const target = path.join(root, "outside-objects");
@@ -431,4 +441,58 @@ describe("repo-local store indirection", () => {
     expect(result.timedOut).toBe(true);
     expect(result.status).not.toBe(0);
   });
+
+  it("refuses a store path that is a gitfile pointing elsewhere", async () => {
+    const other = path.join(root, "other.git");
+    must(spawn(["init", "--bare", "--quiet", other], ambient));
+    must(spawn(["config", "--file", path.join(other, "config"), "graft.probe", "elsewhere"], ambient));
+    const gitfile = path.join(root, "gitfile-store");
+    fs.writeFileSync(gitfile, `gitdir: ${other}\n`);
+
+    // Calibration: Git follows the gitfile and reads the other repository's config.
+    expect(spawn([`--git-dir=${gitfile}`, "config", "--get", "graft.probe"], ambient).stdout.trim()).toBe("elsewhere");
+    await expect(runInRepoLocalStore(gitfile, ["config", "--get", "graft.probe"], { env: ambient }))
+      .rejects.toThrow(RepoLocalStoreRefusedError);
+  });
+
+  it("refuses a store path that does not exist", async () => {
+    await expect(assertNeutralRepoLocalStore(path.join(root, "missing.git"), ambient))
+      .rejects.toThrow(RepoLocalStoreRefusedError);
+  });
+
+  it.each([
+    ["info/grafts", (child: string) => { fs.writeFileSync(path.join(store, "info", "grafts"), `${child}\n`); }],
+    ["shallow", (child: string) => { fs.writeFileSync(path.join(store, "shallow"), `${child}\n`); }],
+  ])("does not let %s rewrite history", async (_label, plant) => {
+    const parent = writeCommit();
+    const tree = must(ambientGit(["rev-parse", `${parent}^{tree}`]));
+    const child = must(ambientGit(["commit-tree", tree, "-p", parent, "-m", "child"]));
+    expect(must(ambientGit(["rev-list", child])).split("\n")).toHaveLength(2);
+    plant(child);
+
+    // Calibration: the planted file cuts the parent out of history.
+    expect(must(ambientGit(["rev-list", child])).split("\n")).toEqual([child]);
+    await expect(runInRepoLocalStore(store, ["rev-list", child], { env: ambient }))
+      .rejects.toThrow(RepoLocalStoreRefusedError);
+  });
+
+  it("reports every refusal reason, checking config even when a structural reason exists", async () => {
+    fs.writeFileSync(path.join(store, "commondir"), "../elsewhere\n");
+    storeConfig("filter.evil.smudge", "evil");
+    const refusal = await assertNeutralRepoLocalStore(store, ambient).then(() => null, (error: unknown) => error);
+    expect(refusal).toBeInstanceOf(RepoLocalStoreRefusedError);
+    expect(refusal instanceof RepoLocalStoreRefusedError ? refusal.reasons : []).toEqual([
+      "commondir is present",
+      "config key filter.evil.smudge is not allowed",
+    ]);
+  });
+
+  it("reports an output overflow as such, not as a timeout", async () => {
+    const blob = writeBlob("x".repeat(8 * 1024 * 1024));
+    const result = await runInRepoLocalStore(store, ["cat-file", "-p", blob], { env: ambient, maxBufferBytes: 16 });
+    expect(result.status).not.toBe(0);
+    expect(result.outputExceeded).toBe(true);
+    expect(result.timedOut).toBe(false);
+  });
+
 });

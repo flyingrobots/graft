@@ -235,6 +235,12 @@ export default tseslint.config(
           selector: "ImportSpecifier[imported.name='homedir']",
           message: "Derive per-user paths from graftRootPath() in src/adapters/graft-root.ts.",
         },
+        {
+          // The builder skips the repo-local store preflight; production code
+          // runs Git against a store only through runInRepoLocalStore.
+          selector: "ImportSpecifier[imported.name='hardenedGitInvocation']",
+          message: "Run Git against a repo-local store through runInRepoLocalStore, which runs the preflight.",
+        },
       ],
     },
   },
