@@ -23,8 +23,8 @@ import type { WorkspaceReadView } from "./workspace-read-view.js";
  * pathname read.
  */
 
-export type OpenedRootScope = { readonly kind: "opened-root"; readonly rootId: string };
-export type FileObjectScope = { readonly kind: "file-object"; readonly objectId: string };
+export interface OpenedRootScope { readonly kind: "opened-root"; readonly rootId: string }
+export interface FileObjectScope { readonly kind: "file-object"; readonly objectId: string }
 export type OpenedResourceScope = OpenedRootScope | FileObjectScope;
 
 export type OpenedResourceRefusalCode =
@@ -176,7 +176,7 @@ export class OpenedResourceTable {
 
   resolve(holder: string, id: string): OpenedResource | null {
     const entry = this.entries.get(id);
-    return entry !== undefined && entry.holder === holder ? entry.resource : null;
+    return entry?.holder === holder ? entry.resource : null;
   }
 
   /** Releases a handle. Returns false when the holder does not hold it. */
