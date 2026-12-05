@@ -41,12 +41,24 @@ directory and never receives a workspace path.
 | --- | --- | --- |
 | No network | Kernel sandbox profile (`sandbox-exec`, `deny network*`) | Refused: `unsupported_platform` |
 | No subprocesses | Kernel sandbox profile (`deny process-fork`) | Refused |
+| Exec | Kernel sandbox profile: `deny process-exec` except the converter executable (as given and resolved) | Refused |
+| System IPC | Kernel sandbox profile: `deny mach-lookup` | Refused |
 | File writes | Kernel sandbox profile: only the scratch directory and `/dev/null` | Refused |
 | Environment | Fixed: `PATH=/usr/bin:/bin`, `LC_ALL=C`, `HOME` and `TMPDIR` set to the scratch directory; nothing inherited | Refused |
 | Time | Supervisor kills the process at the deadline | Refused |
 | Output | Supervisor kills the process when standard output exceeds the cap; standard error is truncated | Refused |
 | Memory | Supervisor samples resident memory with `ps` and kills on breach. This is sampled, not a kernel limit: a fast spike between samples can exceed the cap. Reported as `sampled-rss` | Refused |
 | File reads | Not restricted in this slice | Refused |
+
+The profile starts from `(allow default)` and denies the operations above.
+It is not deny-by-default: operations it does not name, such as file reads,
+sysctl reads and signals to the converter's own process, stay allowed. A
+deny-by-default profile needs a per-converter allowlist of the libraries and
+system files each converter reads, which belongs with the first real
+converter (G11.2) and the read-restriction work. Because exec is limited to
+the converter, a converter that is a shell wrapper (for example macOS
+`/bin/sh`, which execs another shell) does not run; converters must be
+invoked as their real executable.
 
 macOS ignores `RLIMIT_AS` (`ulimit -v` fails with `Invalid argument`), so a
 kernel memory limit is not available there; the result reports the sampled
@@ -75,6 +87,8 @@ defense in depth and a clear refusal for the common case.
   that applied.
 - A converter cannot connect to a listening local TCP port.
 - A converter cannot start a subprocess.
+- A converter cannot exec another program.
+- A converter cannot look up system (Mach) services.
 - A converter cannot write outside its scratch directory.
 - A converter sees only the fixed environment.
 - Time, output and memory breaches end the run as `limit_exceeded` with the

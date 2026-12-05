@@ -35,12 +35,18 @@ function sandboxString(value: string): string {
 }
 
 /** The kernel sandbox profile. Exported for review; not a public contract. */
-export function darwinSandboxProfile(scratchDir: string): string {
+export function darwinSandboxProfile(scratchDir: string, executables: readonly string[]): string {
+  const execAllow = executables.map((file) => `(literal ${sandboxString(file)})`).join(" ");
   return [
     "(version 1)",
     "(allow default)",
     "(deny network*)",
     "(deny process-fork)",
+    // Only the converter itself may be executed; it cannot exec another program.
+    "(deny process-exec)",
+    `(allow process-exec ${execAllow})`,
+    // No IPC to system services (which could perform network or file work on its behalf).
+    "(deny mach-lookup)",
     "(deny file-write*)",
     `(allow file-write* (subpath ${sandboxString(scratchDir)}) (literal "/dev/null"))`,
   ].join("\n");
@@ -117,7 +123,14 @@ class DarwinConverterSandbox implements ConverterSandbox {
       await fs.mkdtemp(path.join(this.options.scratchRoot, "run-")),
     );
     try {
-      return await this.supervise(request, scratchDir);
+      let resolved = request.executable;
+      try {
+        resolved = await fs.realpath(request.executable);
+      } catch {
+        // A missing executable fails at exec time and is reported as `failed`.
+      }
+      const executables = [...new Set([request.executable, resolved])];
+      return await this.supervise(request, scratchDir, executables);
     } finally {
       await fs.rm(scratchDir, { recursive: true, force: true });
     }
@@ -127,6 +140,8 @@ class DarwinConverterSandbox implements ConverterSandbox {
     return {
       network: "denied-by-kernel-sandbox",
       subprocesses: "denied-by-kernel-sandbox",
+      exec: "converter-only",
+      ipc: "mach-lookup-denied",
       fileWrites: "scratch-directory-only",
       fileReads: "unrestricted",
       environment: "fixed-sanitized",
@@ -137,12 +152,16 @@ class DarwinConverterSandbox implements ConverterSandbox {
     };
   }
 
-  private supervise(request: ConverterRunRequest, scratchDir: string): Promise<ConverterRunResult> {
+  private supervise(
+    request: ConverterRunRequest,
+    scratchDir: string,
+    executables: readonly string[],
+  ): Promise<ConverterRunResult> {
     const { limits } = request;
     const guarantees = this.guarantees();
     const child = spawn(
       this.sandboxExecPath,
-      ["-p", darwinSandboxProfile(scratchDir), request.executable, ...request.args],
+      ["-p", darwinSandboxProfile(scratchDir, executables), request.executable, ...request.args],
       {
         cwd: scratchDir,
         env: { PATH: "/usr/bin:/bin", LC_ALL: "C", HOME: scratchDir, TMPDIR: scratchDir },

@@ -31,6 +31,10 @@ export interface ConverterRunRequest {
 export interface SandboxGuarantees {
   readonly network: "denied-by-kernel-sandbox";
   readonly subprocesses: "denied-by-kernel-sandbox";
+  /** Only the requested converter executable may be executed. */
+  readonly exec: "converter-only";
+  /** Mach service lookups (system IPC) are denied. */
+  readonly ipc: "mach-lookup-denied";
   readonly fileWrites: "scratch-directory-only";
   readonly fileReads: "unrestricted";
   readonly environment: "fixed-sanitized";

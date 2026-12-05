@@ -11,9 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **Converter sandbox interface (internal, G11.1)**: a `ConverterSandbox` port
   runs a document converter on untrusted bytes with no network, no
-  subprocesses, writes confined to a private scratch directory, a fixed
+  subprocesses, no exec of other programs, no system service lookups, writes confined to a private scratch directory, a fixed
   environment, and time, output and sampled-memory limits. The macOS adapter
-  enforces network, subprocess and write denial with a kernel sandbox profile;
+  enforces network, subprocess, exec, service-lookup and write denial with a kernel sandbox profile;
   every other platform is refused rather than run without network isolation.
   PDFs carrying active-content names (`/JavaScript`, `/Launch`,
   `/EmbeddedFile`, `/OpenAction` and others, including `#xx`-escaped forms)

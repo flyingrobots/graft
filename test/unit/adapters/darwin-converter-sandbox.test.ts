@@ -43,7 +43,9 @@ function request(overrides: Partial<ConverterRunRequest>): ConverterRunRequest {
 }
 
 function sh(script: string, overrides: Partial<ConverterRunRequest> = {}): ConverterRunRequest {
-  return request({ executable: "/bin/sh", args: ["-c", script], ...overrides });
+  // /bin/sh on macOS is a shim that execs another shell, which the
+  // exec-only-the-converter rule denies; bash is the converter itself.
+  return request({ executable: "/bin/bash", args: ["-c", script], ...overrides });
 }
 
 function perl(script: string, ...args: string[]): ConverterRunRequest {
@@ -119,6 +121,8 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
     expect(result.guarantees).toEqual({
       network: "denied-by-kernel-sandbox",
       subprocesses: "denied-by-kernel-sandbox",
+      exec: "converter-only",
+      ipc: "mach-lookup-denied",
       fileWrites: "scratch-directory-only",
       fileReads: "unrestricted",
       environment: "fixed-sanitized",
@@ -155,6 +159,23 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
     expect(result.outcome).toBe("failed");
     if (result.outcome !== "failed") return;
     expect(result.stderr).toContain("fork");
+  });
+
+  it("denies executing any program other than the converter", async () => {
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+    const result = await sandbox.run(sh("exec /usr/bin/id -u"));
+    expect(result.outcome).toBe("failed");
+    if (result.outcome !== "failed") return;
+    expect(result.stderr).toContain("Operation not permitted");
+  });
+
+  it("denies system service lookups", async () => {
+    // getpwuid for a directory-service account resolves through a Mach service.
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+    const result = await sandbox.run(perl("print defined(scalar getpwuid($<)) ? 'resolved' : 'denied';"));
+    expect(result.outcome).toBe("completed");
+    if (result.outcome !== "completed") return;
+    expect(DECODER.decode(result.stdout)).toBe("denied");
   });
 
   it("confines writes to the scratch directory", async () => {
