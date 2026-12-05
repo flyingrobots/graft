@@ -355,6 +355,9 @@ async function readRegistryJson<T>(
       await quarantineRegistryFile(graftDir, filePath, `Unsupported ${label}: unsafe file type`);
     }
     assertOwnedByCurrentUser(stat, filePath);
+    if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) {
+      throw new Error(`Refusing to use non-private Graft storage file: ${filePath}`);
+    }
     const raw = await fsp.readFile(filePath, "utf8");
     let parsed: unknown;
     try {
@@ -364,9 +367,6 @@ async function readRegistryJson<T>(
     }
     if (!guard(parsed)) {
       await quarantineRegistryFile(graftDir, filePath, `Unsupported ${label}: schema mismatch`);
-    }
-    if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) {
-      throw new Error(`Refusing to use non-private Graft storage file: ${filePath}`);
     }
     return parsed as T;
   } catch (error: unknown) {

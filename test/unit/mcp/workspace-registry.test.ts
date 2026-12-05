@@ -1,4 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type * as FsPromises from "node:fs/promises";
+
+// Lets one test report a foreign owner for a single stored file while every
+// directory still passes the owner check. All other calls pass through.
+const foreignOwnedPath = vi.hoisted(() => ({ value: null as string | null }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromises>();
+  const lstat = (async (target: Parameters<typeof actual.lstat>[0], options?: { bigint?: boolean }) => {
+    const stat = await actual.lstat(target, options as { bigint: false });
+    if (foreignOwnedPath.value !== null && String(target) === foreignOwnedPath.value) {
+      return Object.assign(Object.create(Object.getPrototypeOf(stat) as object) as typeof stat, stat, { uid: stat.uid + 1 });
+    }
+    return stat;
+  }) as typeof actual.lstat;
+  return { ...actual, default: { ...actual, lstat }, lstat };
+});
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -225,6 +241,7 @@ describe("workspace registry observation", () => {
     fs.writeFileSync(
       path.join(graftDir, "installation.json"),
       `${JSON.stringify({ schemaVersion: 1, installationId: "short", createdAt: "2026-06-19T00:00:00.000Z" })}\n`,
+      { mode: 0o600 },
     );
 
     await expect(loadOrCreateInstallationId({
@@ -669,6 +686,7 @@ describe("Graft-home bootstrap security", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    foreignOwnedPath.value = null;
     for (const dir of cleanup.splice(0)) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -740,6 +758,20 @@ describe("Graft-home bootstrap security", () => {
     expect(fs.readdirSync(graftDir)).toEqual([]);
   });
 
+  posixOnly("refuses a stored record owned by another user without moving it", async () => {
+    const { graftDir } = tempGraftHome();
+    const installationPath = writeInstallationRecord(graftDir, 0o600);
+    foreignOwnedPath.value = installationPath;
+
+    await expect(loadOrCreateInstallationId({
+      graftDir,
+      randomBytes: fixedBytes("33333333333333333333333333333333"),
+    })).rejects.toThrow(/not owned by the current user/iu);
+
+    expect(fs.existsSync(installationPath)).toBe(true);
+    expect(fs.readdirSync(graftDir).filter((name) => name.includes("quarantine"))).toEqual([]);
+  });
+
   posixOnly("refuses a group- or world-accessible managed file instead of trusting it", async () => {
     const { graftDir } = tempGraftHome();
     const installationPath = writeInstallationRecord(graftDir, 0o664);
@@ -747,6 +779,21 @@ describe("Graft-home bootstrap security", () => {
     await expect(loadOrCreateInstallationId({
       graftDir,
       randomBytes: fixedBytes("22222222222222222222222222222222"),
+    })).rejects.toThrow(/non-private Graft storage file/iu);
+
+    expect(fs.existsSync(installationPath)).toBe(true);
+  });
+
+  posixOnly("refuses a permissive malformed record instead of quarantining it", async () => {
+    const { graftDir } = tempGraftHome();
+    fs.mkdirSync(graftDir, { recursive: true, mode: 0o700 });
+    const installationPath = path.join(graftDir, "installation.json");
+    fs.writeFileSync(installationPath, "not json\n", { mode: 0o644 });
+    fs.chmodSync(installationPath, 0o644);
+
+    await expect(loadOrCreateInstallationId({
+      graftDir,
+      randomBytes: fixedBytes("11111111111111111111111111111111"),
     })).rejects.toThrow(/non-private Graft storage file/iu);
 
     expect(fs.existsSync(installationPath)).toBe(true);
