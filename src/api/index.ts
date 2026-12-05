@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-deprecated -- deliberately exercises or re-exports the deprecated Edict aliases (#280) */
 import { startDaemonServer } from "../mcp/daemon-server.js";
 import { MCP_TOOL_NAMES } from "../contracts/capabilities.js";
 import { createGraftServer } from "../mcp/server.js";
@@ -14,9 +15,12 @@ import {
   createColorfulCliProseProjector,
 } from "../adapters/colorful-cli-prose-projector.js";
 import type { ProseProjectionProvider } from "../operations/colorful-prose-projection.js";
-import { createEdictCliProjectionProvider } from "../adapters/edict-cli-projection-provider.js";
-import { EdictProjectionError } from "../operations/edict-projection.js";
-import type { EdictProjectionProvider } from "../operations/edict-projection.js";
+import {
+  createAmbyteCliProjectionProvider,
+  createEdictCliProjectionProvider,
+} from "../adapters/edict-cli-projection-provider.js";
+import { AmbyteProjectionError, EdictProjectionError } from "../operations/edict-projection.js";
+import type { AmbyteProjectionProvider } from "../operations/edict-projection.js";
 import {
   ProjectionProviderRegistryError,
   createProjectionProviderRegistry,
@@ -46,7 +50,9 @@ export interface CreateStructuredBufferOptions {
   readonly profile?: string | null | undefined;
   readonly basis?: WarmProjectionBasis | undefined;
   readonly proseProjector?: ProseProjectionProvider | undefined;
-  readonly edictProjector?: EdictProjectionProvider | undefined;
+  readonly ambyteProjector?: AmbyteProjectionProvider | undefined;
+  /** @deprecated Use `ambyteProjector`. */
+  readonly edictProjector?: AmbyteProjectionProvider | undefined;
   readonly projectionRegistry?: ProjectionProviderRegistry | undefined;
   readonly projectionProfileResolver?: ProjectionProfileResolver | undefined;
 }
@@ -67,6 +73,7 @@ export function createStructuredBuffer(
     profile: options.profile,
     basis: options.basis,
     proseProjector: options.proseProjector,
+    ambyteProjector: options.ambyteProjector,
     edictProjector: options.edictProjector,
     projectionRegistry: options.projectionRegistry,
     projectionProfileResolver: options.projectionProfileResolver,
@@ -85,6 +92,7 @@ export function createProjectionBundle(
     profile: options.profile,
     basis: options.basis,
     proseProjector: options.proseProjector,
+    ambyteProjector: options.ambyteProjector,
     edictProjector: options.edictProjector,
     projectionRegistry: options.projectionRegistry,
     projectionProfileResolver: options.projectionProfileResolver,
@@ -105,9 +113,11 @@ export {
   WorkspaceRootMismatchError,
   StructuredBuffer,
   createColorfulCliProseProjector,
+  createAmbyteCliProjectionProvider,
   createEdictCliProjectionProvider,
   createProjectionProfileResolver,
   createProjectionProviderRegistry,
+  AmbyteProjectionError,
   EdictProjectionError,
   ProjectionProfileResolverError,
   ProjectionProviderRegistryError,
@@ -146,6 +156,21 @@ export type {
   WarmProjectionBundleResult,
   WarmProjectionParseStatus,
   WarmProjectionBasis,
+  AmbyteCoreProjection,
+  AmbyteDiagnosticItem,
+  AmbyteEchoReceiptProjection,
+  AmbyteProjectionBundle,
+  AmbyteProjectionCompilerContext,
+  AmbyteProjectionDiagnostics,
+  AmbyteProjectionEmit,
+  AmbyteProjectionFailure,
+  AmbyteProjectionProvider,
+  AmbyteProjectionRequest,
+  AmbyteProjectionSlot,
+  AmbyteProjectionStatus,
+  AmbyteProjectionTargetSettings,
+  AmbyteTargetIrProjection,
+  AmbyteSyntaxProjection,
   EdictCoreProjection,
   EdictDiagnosticItem,
   EdictEchoReceiptProjection,

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-deprecated -- deliberately exercises or re-exports the deprecated Edict aliases (#280) */
 import type {
   AnchorAffinityResult,
   BufferOutlineResult,
@@ -19,7 +20,7 @@ import type {
   WarmProjectionBasis,
 } from "./structured-buffer-model.js";
 import type { ProseProjectionProvider } from "./colorful-prose-projection.js";
-import type { EdictProjectionBundle, EdictProjectionProvider } from "./edict-projection.js";
+import type { AmbyteProjectionBundle, AmbyteProjectionProvider } from "./edict-projection.js";
 import type { WesleyProjectionBundle } from "./wesley-projection.js";
 import type { ProjectionProviderRegistry } from "./projection-provider-registry.js";
 import type { ProjectionProfileResolver } from "./projection-profile-resolver.js";
@@ -76,7 +77,7 @@ export type {
   ProjectionAuthoritySlot,
 } from "./structured-buffer-model.js";
 
-export { EdictProjectionError } from "./edict-projection.js";
+export { AmbyteProjectionError, EdictProjectionError } from "./edict-projection.js";
 export {
   ProjectionProviderRegistryError,
   createProjectionProviderRegistry,
@@ -87,9 +88,21 @@ export {
 } from "./projection-profile-resolver.js";
 
 export type {
-  EdictCoreProjection,
-  EdictDiagnosticItem,
-  EdictEchoReceiptProjection,
+  AmbyteCoreProjection,
+  AmbyteDiagnosticItem,
+  AmbyteEchoReceiptProjection,
+  AmbyteProjectionBundle,
+  AmbyteProjectionCompilerContext,
+  AmbyteProjectionDiagnostics,
+  AmbyteProjectionEmit,
+  AmbyteProjectionFailure,
+  AmbyteProjectionProvider,
+  AmbyteProjectionRequest,
+  AmbyteProjectionSlot,
+  AmbyteProjectionStatus,
+  AmbyteProjectionTargetSettings,
+  AmbyteTargetIrProjection,
+  AmbyteSyntaxProjection,
   EdictProjectionBundle,
   EdictProjectionCompilerContext,
   EdictProjectionDiagnostics,
@@ -100,6 +113,9 @@ export type {
   EdictProjectionSlot,
   EdictProjectionStatus,
   EdictProjectionTargetSettings,
+  EdictCoreProjection,
+  EdictDiagnosticItem,
+  EdictEchoReceiptProjection,
   EdictTargetIrProjection,
   EdictSyntaxProjection,
 } from "./edict-projection.js";
@@ -157,7 +173,9 @@ export class StructuredBuffer {
     profile?: string | null | undefined;
     basis?: WarmProjectionBasis | undefined;
     proseProjector?: ProseProjectionProvider | undefined;
-    edictProjector?: EdictProjectionProvider | undefined;
+    ambyteProjector?: AmbyteProjectionProvider | undefined;
+    /** @deprecated Use `ambyteProjector`. */
+    edictProjector?: AmbyteProjectionProvider | undefined;
     projectionRegistry?: ProjectionProviderRegistry | undefined;
     projectionProfileResolver?: ProjectionProfileResolver | undefined;
   }) {
@@ -217,9 +235,14 @@ export class StructuredBuffer {
     return buildWarmProjectionBundleResult(this.#snapshot, opts);
   }
 
-  edictProjection(): EdictProjectionBundle | null {
+  ambyteProjection(): AmbyteProjectionBundle | null {
     this.#assertLive();
     return this.#snapshot.edictProjection ?? null;
+  }
+
+  /** @deprecated Use `ambyteProjection()`. */
+  edictProjection(): AmbyteProjectionBundle | null {
+    return this.ambyteProjection();
   }
 
   wesleyProjection(): WesleyProjectionBundle | null {

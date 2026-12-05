@@ -8,7 +8,7 @@ import type { ResolvedAuthorityContext } from "./projection-profile-resolver.js"
 
 export type JsonObject = Readonly<Record<string, unknown>>;
 
-export type EdictProjectionEmit =
+export type AmbyteProjectionEmit =
   | "syntax"
   | "diagnostics"
   | "core"
@@ -16,7 +16,7 @@ export type EdictProjectionEmit =
   | "receipt"
   | "digests";
 
-export type EdictWriteClass =
+export type AmbyteWriteClass =
   | "none"
   | "read"
   | "create"
@@ -25,63 +25,63 @@ export type EdictWriteClass =
   | "replace"
   | "delete";
 
-export interface EdictProjectionOperationProfileFact {
+export interface AmbyteProjectionOperationProfileFact {
   readonly source: string;
   readonly core: string;
-  readonly allowedWriteClasses?: readonly EdictWriteClass[] | undefined;
+  readonly allowedWriteClasses?: readonly AmbyteWriteClass[] | undefined;
 }
 
-export interface EdictProjectionEffectWriteClassFact {
+export interface AmbyteProjectionEffectWriteClassFact {
   readonly effect: string;
-  readonly writeClass: EdictWriteClass;
+  readonly writeClass: AmbyteWriteClass;
 }
 
-export interface EdictProjectionBudget {
+export interface AmbyteProjectionBudget {
   readonly maxSteps: number;
   readonly maxAllocatedBytes: number;
   readonly maxOutputBytes: number;
 }
 
-export interface EdictProjectionBudgetFact {
+export interface AmbyteProjectionBudgetFact {
   readonly source: string;
-  readonly budget: EdictProjectionBudget;
+  readonly budget: AmbyteProjectionBudget;
 }
 
-export interface EdictProjectionCompilerContext {
-  readonly operationProfiles?: readonly EdictProjectionOperationProfileFact[] | undefined;
-  readonly effectWriteClasses?: readonly EdictProjectionEffectWriteClassFact[] | undefined;
-  readonly budgets?: readonly EdictProjectionBudgetFact[] | undefined;
+export interface AmbyteProjectionCompilerContext {
+  readonly operationProfiles?: readonly AmbyteProjectionOperationProfileFact[] | undefined;
+  readonly effectWriteClasses?: readonly AmbyteProjectionEffectWriteClassFact[] | undefined;
+  readonly budgets?: readonly AmbyteProjectionBudgetFact[] | undefined;
 }
 
-export interface EdictProjectionTargetEffectLowering {
+export interface AmbyteProjectionTargetEffectLowering {
   readonly effect: string;
   readonly targetIntrinsic: string;
 }
 
-export interface EdictProjectionTargetSettings {
+export interface AmbyteProjectionTargetSettings {
   readonly coordinate: string;
   readonly profileDigest: string;
   readonly irDomain: string;
   readonly operationProfiles?: readonly string[] | undefined;
   readonly obstructionCoordinates?: readonly string[] | undefined;
-  readonly effectLowerings?: readonly EdictProjectionTargetEffectLowering[] | undefined;
+  readonly effectLowerings?: readonly AmbyteProjectionTargetEffectLowering[] | undefined;
 }
 
-export interface EdictProjectionRequest {
+export interface AmbyteProjectionRequest {
   readonly name: string;
   readonly content: string;
   readonly basis?: WarmProjectionBasis | null | undefined;
-  readonly emit: readonly EdictProjectionEmit[];
+  readonly emit: readonly AmbyteProjectionEmit[];
   readonly authority?: ResolvedAuthorityContext | undefined;
-  readonly compilerContext?: EdictProjectionCompilerContext | undefined;
-  readonly target?: EdictProjectionTargetSettings | undefined;
+  readonly compilerContext?: AmbyteProjectionCompilerContext | undefined;
+  readonly target?: AmbyteProjectionTargetSettings | undefined;
 }
 
-export interface EdictProjectionDiagnostics {
-  readonly items: readonly EdictDiagnosticItem[];
+export interface AmbyteProjectionDiagnostics {
+  readonly items: readonly AmbyteDiagnosticItem[];
 }
 
-export interface EdictDiagnosticItem {
+export interface AmbyteDiagnosticItem {
   readonly stage: string;
   readonly kind: string;
   readonly severity: "error";
@@ -89,22 +89,22 @@ export interface EdictDiagnosticItem {
   readonly message?: string | undefined;
 }
 
-export type EdictProjectionSlot<TValue> =
+export type AmbyteProjectionSlot<TValue> =
   | { readonly state: "not_requested" }
   | { readonly state: "available"; readonly value: TValue }
   | { readonly state: "blocked"; readonly reason: readonly JsonObject[] }
-  | { readonly state: "failed"; readonly error: EdictProjectionFailure };
+  | { readonly state: "failed"; readonly error: AmbyteProjectionFailure };
 
-export interface EdictSyntaxProjection {
+export interface AmbyteSyntaxProjection {
   readonly spans: readonly SyntaxSpan[];
 }
 
-export interface EdictCoreProjection {
+export interface AmbyteCoreProjection {
   readonly digest: string;
   readonly review: JsonObject;
 }
 
-export interface EdictTargetIrProjection {
+export interface AmbyteTargetIrProjection {
   readonly domain: string;
   readonly target: {
     readonly coordinate: string;
@@ -114,7 +114,7 @@ export interface EdictTargetIrProjection {
   readonly review: JsonObject;
 }
 
-export interface EdictEchoReceiptProjection {
+export interface AmbyteEchoReceiptProjection {
   readonly outcomeKind: string;
   readonly targetIrDigest: string;
   readonly targetIrDomain?: string | undefined;
@@ -123,41 +123,88 @@ export interface EdictEchoReceiptProjection {
   readonly receipt: JsonObject;
 }
 
-export interface EdictProjectionFailure {
+export interface AmbyteProjectionFailure {
   readonly kind: string;
   readonly message?: string | undefined;
   readonly failures?: readonly JsonObject[] | undefined;
 }
 
-export interface EdictProjectionStatus {
+export interface AmbyteProjectionStatus {
   readonly status: "ok" | "error";
   readonly checked: number;
   readonly errors: number;
   readonly exitCode: 0 | 1 | 2;
 }
 
-export interface EdictProjectionBundle {
+export interface AmbyteProjectionBundle {
   readonly language: "edict";
   readonly name: string;
   readonly basis: WarmProjectionBasis | null;
-  readonly syntax: EdictProjectionSlot<EdictSyntaxProjection>;
-  readonly diagnostics: EdictProjectionDiagnostics;
-  readonly core: EdictProjectionSlot<EdictCoreProjection>;
-  readonly targetIr: EdictProjectionSlot<EdictTargetIrProjection>;
-  readonly echoReceipt?: EdictProjectionSlot<EdictEchoReceiptProjection> | undefined;
-  readonly status: EdictProjectionStatus;
+  readonly syntax: AmbyteProjectionSlot<AmbyteSyntaxProjection>;
+  readonly diagnostics: AmbyteProjectionDiagnostics;
+  readonly core: AmbyteProjectionSlot<AmbyteCoreProjection>;
+  readonly targetIr: AmbyteProjectionSlot<AmbyteTargetIrProjection>;
+  readonly echoReceipt?: AmbyteProjectionSlot<AmbyteEchoReceiptProjection> | undefined;
+  readonly status: AmbyteProjectionStatus;
 }
 
-export interface EdictProjectionProvider {
-  project(input: EdictProjectionRequest): EdictProjectionBundle;
+export interface AmbyteProjectionProvider {
+  project(input: AmbyteProjectionRequest): AmbyteProjectionBundle;
 }
 
-export class EdictProjectionError extends Error {
+export class AmbyteProjectionError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "EdictProjectionError";
+    this.name = "AmbyteProjectionError";
   }
 }
+
+/** @deprecated Use `AmbyteProjectionEmit`. */
+export type EdictProjectionEmit = AmbyteProjectionEmit;
+/** @deprecated Use `AmbyteWriteClass`. */
+export type EdictWriteClass = AmbyteWriteClass;
+/** @deprecated Use `AmbyteProjectionOperationProfileFact`. */
+export type EdictProjectionOperationProfileFact = AmbyteProjectionOperationProfileFact;
+/** @deprecated Use `AmbyteProjectionEffectWriteClassFact`. */
+export type EdictProjectionEffectWriteClassFact = AmbyteProjectionEffectWriteClassFact;
+/** @deprecated Use `AmbyteProjectionBudget`. */
+export type EdictProjectionBudget = AmbyteProjectionBudget;
+/** @deprecated Use `AmbyteProjectionBudgetFact`. */
+export type EdictProjectionBudgetFact = AmbyteProjectionBudgetFact;
+/** @deprecated Use `AmbyteProjectionCompilerContext`. */
+export type EdictProjectionCompilerContext = AmbyteProjectionCompilerContext;
+/** @deprecated Use `AmbyteProjectionTargetEffectLowering`. */
+export type EdictProjectionTargetEffectLowering = AmbyteProjectionTargetEffectLowering;
+/** @deprecated Use `AmbyteProjectionTargetSettings`. */
+export type EdictProjectionTargetSettings = AmbyteProjectionTargetSettings;
+/** @deprecated Use `AmbyteProjectionRequest`. */
+export type EdictProjectionRequest = AmbyteProjectionRequest;
+/** @deprecated Use `AmbyteProjectionDiagnostics`. */
+export type EdictProjectionDiagnostics = AmbyteProjectionDiagnostics;
+/** @deprecated Use `AmbyteDiagnosticItem`. */
+export type EdictDiagnosticItem = AmbyteDiagnosticItem;
+/** @deprecated Use `AmbyteSyntaxProjection`. */
+export type EdictSyntaxProjection = AmbyteSyntaxProjection;
+/** @deprecated Use `AmbyteCoreProjection`. */
+export type EdictCoreProjection = AmbyteCoreProjection;
+/** @deprecated Use `AmbyteTargetIrProjection`. */
+export type EdictTargetIrProjection = AmbyteTargetIrProjection;
+/** @deprecated Use `AmbyteEchoReceiptProjection`. */
+export type EdictEchoReceiptProjection = AmbyteEchoReceiptProjection;
+/** @deprecated Use `AmbyteProjectionFailure`. */
+export type EdictProjectionFailure = AmbyteProjectionFailure;
+/** @deprecated Use `AmbyteProjectionStatus`. */
+export type EdictProjectionStatus = AmbyteProjectionStatus;
+/** @deprecated Use `AmbyteProjectionBundle`. */
+export type EdictProjectionBundle = AmbyteProjectionBundle;
+/** @deprecated Use `AmbyteProjectionProvider`. */
+export type EdictProjectionProvider = AmbyteProjectionProvider;
+/** @deprecated Use `AmbyteProjectionSlot`. */
+export type EdictProjectionSlot<TValue> = AmbyteProjectionSlot<TValue>;
+/** @deprecated Use `AmbyteProjectionError`. */
+export const EdictProjectionError = AmbyteProjectionError;
+/** @deprecated Use `AmbyteProjectionError`. */
+export type EdictProjectionError = AmbyteProjectionError;
 
 interface Utf8ByteMapper {
   readonly byteToPoint: (byte: number) => { readonly row: number; readonly column: number };
@@ -165,7 +212,7 @@ interface Utf8ByteMapper {
 }
 
 function fail(message: string): never {
-  throw new EdictProjectionError(message);
+  throw new AmbyteProjectionError(message);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -308,7 +355,7 @@ function decodeSyntaxRecord(
   value: Record<string, unknown>,
   source: string,
   mapper: Utf8ByteMapper,
-): EdictProjectionSlot<EdictSyntaxProjection> {
+): AmbyteProjectionSlot<AmbyteSyntaxProjection> {
   const spans = requireArray(value["spans"], "Edict syntax.spans").map((entry, index) => {
     const record = requireRecord(entry, `Edict syntax.spans[${String(index)}]`);
     return {
@@ -324,7 +371,7 @@ function decodeDiagnosticsRecord(
   value: Record<string, unknown>,
   source: string,
   mapper: Utf8ByteMapper,
-): EdictProjectionDiagnostics {
+): AmbyteProjectionDiagnostics {
   const items = requireArray(value["diagnostics"], "Edict diagnostics.diagnostics").map((entry, index) => {
     const record = requireRecord(entry, `Edict diagnostics[${String(index)}]`);
     const message = record["message"];
@@ -343,7 +390,7 @@ function decodeReason(value: unknown, label: string): readonly JsonObject[] {
   return requireArray(value, label).map((entry, index) => asJsonObject(entry, `${label}[${String(index)}]`));
 }
 
-function decodeCoreRecord(value: Record<string, unknown>): EdictProjectionSlot<EdictCoreProjection> {
+function decodeCoreRecord(value: Record<string, unknown>): AmbyteProjectionSlot<AmbyteCoreProjection> {
   const state = requireString(value["state"], "Edict core.state");
   if (state === "available") {
     return {
@@ -363,7 +410,7 @@ function decodeCoreRecord(value: Record<string, unknown>): EdictProjectionSlot<E
   fail(`unknown Edict core state ${state}`);
 }
 
-function decodeFailure(value: unknown, label: string): EdictProjectionFailure {
+function decodeFailure(value: unknown, label: string): AmbyteProjectionFailure {
   const record = requireRecord(value, label);
   const message = record["message"];
   const failures = record["failures"];
@@ -374,7 +421,7 @@ function decodeFailure(value: unknown, label: string): EdictProjectionFailure {
   };
 }
 
-function decodeTargetIrRecord(value: Record<string, unknown>): EdictProjectionSlot<EdictTargetIrProjection> {
+function decodeTargetIrRecord(value: Record<string, unknown>): AmbyteProjectionSlot<AmbyteTargetIrProjection> {
   const state = requireString(value["state"], "Edict targetIr.state");
   if (state === "available") {
     const target = requireRecord(value["target"], "Edict targetIr.target");
@@ -400,7 +447,7 @@ function decodeTargetIrRecord(value: Record<string, unknown>): EdictProjectionSl
   fail(`unknown Edict targetIr state ${state}`);
 }
 
-function decodeEchoReceiptRecord(value: Record<string, unknown>): EdictProjectionSlot<EdictEchoReceiptProjection> {
+function decodeEchoReceiptRecord(value: Record<string, unknown>): AmbyteProjectionSlot<AmbyteEchoReceiptProjection> {
   const state = requireString(value["state"], "Edict echoReceipt.state");
   if (value["receiptDigest"] !== undefined) {
     fail("Edict echoReceipt.receiptDigest is not supported until canonical receipt bytes exist");
@@ -440,7 +487,7 @@ function decodeEchoReceiptRecord(value: Record<string, unknown>): EdictProjectio
   fail(`unknown Edict echoReceipt state ${state}`);
 }
 
-function decodeStatusRecord(value: Record<string, unknown>): EdictProjectionStatus {
+function decodeStatusRecord(value: Record<string, unknown>): AmbyteProjectionStatus {
   const status = requireString(value["status"], "Edict status.status");
   if (status !== "ok" && status !== "error") {
     fail(`unknown Edict status ${status}`);
@@ -467,17 +514,17 @@ export function isEdictPath(filePath: string): boolean {
 }
 
 export function projectEdictJsonlRecords(
-  request: EdictProjectionRequest,
+  request: AmbyteProjectionRequest,
   records: readonly unknown[],
-): EdictProjectionBundle {
+): AmbyteProjectionBundle {
   const mapper = makeUtf8ByteMapper(request.content);
-  let syntax: EdictProjectionSlot<EdictSyntaxProjection> = { state: "not_requested" };
-  let diagnostics: EdictProjectionDiagnostics = { items: [] };
+  let syntax: AmbyteProjectionSlot<AmbyteSyntaxProjection> = { state: "not_requested" };
+  let diagnostics: AmbyteProjectionDiagnostics = { items: [] };
   let diagnosticsSeen = false;
-  let core: EdictProjectionSlot<EdictCoreProjection> = { state: "not_requested" };
-  let targetIr: EdictProjectionSlot<EdictTargetIrProjection> = { state: "not_requested" };
-  let echoReceipt: EdictProjectionSlot<EdictEchoReceiptProjection> = { state: "not_requested" };
-  let status: EdictProjectionStatus | undefined;
+  let core: AmbyteProjectionSlot<AmbyteCoreProjection> = { state: "not_requested" };
+  let targetIr: AmbyteProjectionSlot<AmbyteTargetIrProjection> = { state: "not_requested" };
+  let echoReceipt: AmbyteProjectionSlot<AmbyteEchoReceiptProjection> = { state: "not_requested" };
+  let status: AmbyteProjectionStatus | undefined;
 
   for (const entry of records) {
     const record = requireRecord(entry, "Edict JSONL record");

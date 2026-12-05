@@ -1,22 +1,22 @@
 import type { ProcessRunner } from "../ports/process-runner.js";
 import {
-  EdictProjectionError,
+  AmbyteProjectionError,
   projectEdictJsonlRecords,
 } from "../operations/edict-projection.js";
 import type {
-  EdictProjectionBundle,
-  EdictProjectionCompilerContext,
-  EdictProjectionProvider,
-  EdictProjectionRequest,
-  EdictProjectionTargetSettings,
+  AmbyteProjectionBundle,
+  AmbyteProjectionCompilerContext,
+  AmbyteProjectionProvider,
+  AmbyteProjectionRequest,
+  AmbyteProjectionTargetSettings,
 } from "../operations/edict-projection.js";
 
-export interface CreateEdictCliProjectionProviderOptions {
+export interface CreateAmbyteCliProjectionProviderOptions {
   readonly processRunner: ProcessRunner;
   readonly cwd: string;
   readonly command?: string | undefined;
-  readonly compilerContext?: EdictProjectionCompilerContext | undefined;
-  readonly target?: EdictProjectionTargetSettings | undefined;
+  readonly compilerContext?: AmbyteProjectionCompilerContext | undefined;
+  readonly target?: AmbyteProjectionTargetSettings | undefined;
   readonly timeoutMs?: number | undefined;
   readonly maxBufferBytes?: number | undefined;
 }
@@ -33,7 +33,7 @@ function parseJsonl(text: string): unknown[] {
       records.push(JSON.parse(line) as unknown);
     } catch (error) {
       const message = error instanceof Error ? error.message : "unknown JSON parse error";
-      throw new EdictProjectionError(`Edict projection JSONL line ${String(index + 1)} is invalid: ${message}`);
+      throw new AmbyteProjectionError(`Edict projection JSONL line ${String(index + 1)} is invalid: ${message}`);
     }
   }
   return records;
@@ -44,8 +44,8 @@ function serializeJsonl(records: readonly unknown[]): string {
 }
 
 function buildRequestJsonl(
-  request: EdictProjectionRequest,
-  options: CreateEdictCliProjectionProviderOptions,
+  request: AmbyteProjectionRequest,
+  options: CreateAmbyteCliProjectionProviderOptions,
 ): string {
   const compilerContext = request.compilerContext ?? options.compilerContext;
   const target = request.target ?? options.target;
@@ -69,15 +69,15 @@ function buildRequestJsonl(
   ]);
 }
 
-export function createEdictCliProjectionProvider(
-  options: CreateEdictCliProjectionProviderOptions,
-): EdictProjectionProvider {
+export function createAmbyteCliProjectionProvider(
+  options: CreateAmbyteCliProjectionProviderOptions,
+): AmbyteProjectionProvider {
   const command = options.command ?? "edict";
   const timeoutMs = options.timeoutMs ?? 5_000;
   const maxBufferBytes = options.maxBufferBytes ?? 8 * 1024 * 1024;
 
   return {
-    project(input): EdictProjectionBundle {
+    project(input): AmbyteProjectionBundle {
       const result = options.processRunner.run({
         command,
         args: [],
@@ -90,13 +90,19 @@ export function createEdictCliProjectionProvider(
       if (result.error !== undefined || result.status !== 0) {
         const stderr = result.stderr.trim();
         const reason = result.error?.message ?? (stderr.length > 0 ? stderr : `status ${String(result.status)}`);
-        throw new EdictProjectionError(`Edict projection command failed: ${reason}`);
+        throw new AmbyteProjectionError(`Edict projection command failed: ${reason}`);
       }
       if (result.stderr.trim().length > 0) {
-        throw new EdictProjectionError("Edict projection command wrote stderr on successful status");
+        throw new AmbyteProjectionError("Edict projection command wrote stderr on successful status");
       }
 
       return projectEdictJsonlRecords(input, parseJsonl(result.stdout));
     },
   };
 }
+
+/** @deprecated Use `CreateAmbyteCliProjectionProviderOptions`. */
+export type CreateEdictCliProjectionProviderOptions = CreateAmbyteCliProjectionProviderOptions;
+
+/** @deprecated Use `createAmbyteCliProjectionProvider`. */
+export const createEdictCliProjectionProvider = createAmbyteCliProjectionProvider;
