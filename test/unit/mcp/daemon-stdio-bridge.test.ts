@@ -53,4 +53,36 @@ describe("mcp: daemon stdio bridge", () => {
       healthCheck: () => Promise.resolve(false),
     })).rejects.toThrow("No graft daemon is listening");
   });
+  it("keeps polling when the protocol probe fails after a healthy check, then accepts the compatible daemon", async () => {
+    let probes = 0;
+    const socketPath = path.join(os.tmpdir(), "graft-daemon-slow-probe.sock");
+
+    const resolved = await ensureDaemonReady({
+      socketPath,
+      pollIntervalMs: 1,
+      timeoutMs: 500,
+      healthCheck: () => Promise.resolve(true),
+      probeProtocol: () => {
+        probes += 1;
+        return Promise.resolve(probes < 3
+          ? { status: "failed", detail: "timed out" }
+          : { status: "answered", protocol: { ...DAEMON_PROTOCOL_VERSION } });
+      },
+    });
+
+    expect(resolved).toBe(path.resolve(socketPath));
+    expect(probes).toBe(3);
+  });
+
+  it("reports a probe-failed error, not an incompatibility, when the probe never answers before the deadline", async () => {
+    const error: unknown = await ensureDaemonReady({
+      socketPath: path.join(os.tmpdir(), "graft-daemon-dead-probe.sock"),
+      pollIntervalMs: 1,
+      timeoutMs: 30,
+      healthCheck: () => Promise.resolve(true),
+      probeProtocol: () => Promise.resolve({ status: "failed", detail: "timed out" }),
+    }).then(() => undefined, (caught: unknown) => caught);
+
+    expect((error as { code?: string }).code).toBe("DAEMON_PROTOCOL_PROBE_FAILED");
+  });
 });
