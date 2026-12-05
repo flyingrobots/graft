@@ -39,7 +39,7 @@ Other flyingrobots repositories (agent-hub, bijou, echo, taskalisk) already use 
 
 agent-hub keeps `docs/README.md` as a routing index and one directory per topic under `docs/topics/`. Each topic has a `README.md` reference and a `test-plan.md` ledger that cites tests by exact name. A docs test fails on an unresolved relative link or anchor, on a test cited in a ledger that does not exist, and on a page under `docs/` not linked from the index.
 
-Graft adopts the same shape. `docs/README.md` carries the topic table (Table 1 columns: topic, reference, contract ledger, read-it-when). The standards in `DOCUMENTATION_STANDARDS.md` apply to new and changed pages: one primary job per page, behaviour claims backed by tests, planned behaviour never in a reference. The agent-hub model is the template, not a dependency.
+Graft adopts the same shape. `docs/README.md` carries the topic table (columns: topic, reference, contract ledger, read-it-when). The standards in `DOCUMENTATION_STANDARDS.md` apply to new and changed pages: one primary job per page, behaviour claims backed by tests, planned behaviour never in a reference. The agent-hub model is the template, not a dependency.
 
 ## 4. Proposed layout and page mapping
 
@@ -173,7 +173,7 @@ File these as `issue-dag/2` issues after the packet merges. Task 1 blocks the re
 
 1. Add `docs/README.md`, the topic skeleton and the docs check with its fixture tests.
 2. Move `cli` and `mcp`.
-3. Split `docs/SETUP.md` into `setup`, with its reading, tool-reference and daemon parts handed to topics 2 and 5.
+3. Split `docs/SETUP.md` into `setup`, with its reading, tool-reference and daemon parts moved into the `reading`, `mcp` and `daemon` tasks.
 4. Move `api`.
 5. Build `daemon` from `ADVANCED_GUIDE.md` and the SETUP daemon sections.
 6. Build `reading` from `GUIDE.md`.
