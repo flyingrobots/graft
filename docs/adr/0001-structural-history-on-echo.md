@@ -8,13 +8,15 @@ visibility: public
 status: accepted
 authors: [James Ross, Claude Opus 5.5]
 created: 2026-12-04T20:30:01-08:00
-updated: 2026-12-05T08:04:20-0800
+updated: 2026-12-05T08:30:00-08:00
+ratified: 2026-12-05
+ratified_revision: ADR 0001 editor's edition, as amended by flyingrobots/graft#325
 related: [../rfc/0001-structural-history-on-echo.md, ../../ROADMAP.md, ../BEARING.md, ../../schemas/graft-structural-history.graphql]
 ---
 
 # ADR 0001: Structural history on Echo
 
-Graft MUST migrate its structural history from git-warp to Echo through a pinned native Rust host, `graft-echo-host`, that installs a Wesley-generated contract-host package. This record is the editor's edition of ADR 0001, written on 2026-12-04 to replace the previous edition (commit `c417daf8` on branch `docs/rfc-echo-substrate`). It is a draft until it is ratified, and ratification records its actual approval date and revision in the front matter.
+Graft MUST migrate its structural history from git-warp to Echo through a pinned native Rust host, `graft-echo-host`, that installs a Wesley-generated contract-host package. This record is the editor's edition of ADR 0001, written on 2026-12-04 to replace the previous edition (commit `c417daf8` on branch `docs/rfc-echo-substrate`). It was ratified on 2026-12-05; the front matter records the ratification date and the ratified revision.
 
 ## Contents
 
@@ -290,7 +292,7 @@ A gate is satisfied only by verified acceptance evidence bound to the relevant s
 
 ```mermaid
 flowchart TD
-    A[P0-A: authorship approval] --> H[B1: host and ownership]
+    A[P0-A: generated-package registration] --> H[B1: host and ownership]
     Q[P0-B: governed graph read] --> H
     W[P0-C: bulk and fork feasibility] --> H
     H --> L[B2: lifecycle and distribution]
@@ -348,7 +350,7 @@ Each gate's evidence is drawn from the witnesses in Table 11.2, which together d
 | Replay | Equivalent structural semantics and terminal outcomes after supported recovery; no duplicate effects |
 | Ownership | Concurrent startup, aliases, linked worktrees, daemon death and restart, lock contention, upgrade and unsupported shared storage fail safely |
 | Context isolation | Reads require no unnecessary fork; shared authorization, independent divergence, pinned fork coordinates and base isolation hold |
-| Retention and capacity | Disconnect, reconnect, restart, reclamation, exhaustion and unresolved settlement cannot erase retained evidence or mutate parents |
+| Retention and resource exhaustion | Disconnect, reconnect, restart, reclamation, exhaustion and unresolved settlement cannot erase retained evidence or mutate parents |
 | Confidentiality | Excluded material does not leak through the index, WAL, diagnostics, caches, migration or export; scope limitations stay truthful |
 | Corruption | A corrupt WAL, manifest or package fails closed; empty replacement history is never initialized silently |
 | Migration | Every legacy writer is accounted for; original versus reconstructed provenance and import mapping are verified; non-reconstructable data is preserved |
@@ -382,7 +384,7 @@ Several capabilities this ADR depends on are not established by it. Table 12.1 l
 | --- | --- |
 | Reproducible registration of the generated package under the decided `native_rule_bootstrap` scope (decided in flyingrobots/graft#306; Echo ADR 0014 remains binding) | P0-A |
 | Governed graph reads and their actual resource model, including echo#1097 | P0-B |
-| Bulk-write and fork economics and supported capacity at the chosen pin | P0-C |
+| Bulk-write and fork economics and resource use at the chosen pin | P0-C |
 | INV-S3 versus retained-fork recovery, retirement and settlement | B6 for retention; D13 for any future settlement |
 | Unbounded strands: typed resource-exhaustion refusal and recovery cost that does not grow with strands times history (flyingrobots/echo#1404, #1406, #1407, #1409; prerequisites #1412, #1418) | P0-C and B6 |
 | A complete sidecar writer inventory and original-profile reproducibility | B7 |
@@ -422,7 +424,7 @@ Table 13.3 lists the prohibitions.
 | --- | --- |
 | N1 | Wait for Ambyte solely to preserve an obsolete sequence, or use Wesley as a permanent second authoring model |
 | N2 | Introduce Graft vocabulary into Echo, handwrite bypass laws, or conflate generated scaffolding with proven semantics |
-| N3 | Equate a client connection with causal identity, reset history to evade capacity, or silently merge, rebase or promote a strand |
+| N3 | Equate a client connection with causal identity, reset history to evade resource exhaustion, or silently merge, rebase or promote a strand |
 | N4 | Confuse missing evidence with absence, published scope with universal completeness, receipt existence with correctness, or WAL acknowledgement with committed effect |
 | N5 | Infer logical identity solely from hashes, reconstruct historical observations without provenance, or discard unique evidence |
 | N6 | Automatically switch authoritative substrates, retry ambiguous writes under a new identity, execute unverified binaries, or use issue closure or elapsed time as acceptance |
