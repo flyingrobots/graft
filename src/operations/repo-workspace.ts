@@ -302,7 +302,7 @@ export class RepoWorkspace {
 
     if (snapshot !== null) {
       const cacheResult = this.cache.check(filePath, snapshot.rawContent);
-      if (cacheResult.hit) {
+      if (cacheResult.hit && cacheResult.obs.delivered) {
         const refusal = this.evaluateRefusal(filePath, snapshot.actual);
         if (refusal !== null) {
           return refusal;
@@ -321,7 +321,7 @@ export class RepoWorkspace {
         };
       }
 
-      if (cacheResult.stale !== null) {
+      if (!cacheResult.hit && cacheResult.stale?.delivered === true) {
         const refusal = this.evaluateRefusal(filePath, snapshot.actual);
         if (refusal !== null) {
           return refusal;
@@ -343,6 +343,8 @@ export class RepoWorkspace {
           freshOutline.outline,
           freshOutline.jumpTable,
           snapshot.actual,
+          // A diff is not a content delivery.
+          false,
         );
         const updated = this.cache.get(filePath);
         return {
@@ -382,7 +384,7 @@ export class RepoWorkspace {
           }
           : await this.outlineForSnapshot(snapshot);
         if (outline !== null) {
-          this.cache.record(filePath, snapshot.hash, outline.outline, outline.jumpTable, result.actual);
+          this.cache.record(filePath, snapshot.hash, outline.outline, outline.jumpTable, result.actual, true);
         }
       } catch {
         // Cache writes are best-effort; never turn a successful read into an error.
@@ -514,6 +516,8 @@ export class RepoWorkspace {
         newOutlineResult.outline,
         newOutlineResult.jumpTable,
         actual,
+        // Consume reports only a diff, which is not a content delivery.
+        false,
       );
     }
 
