@@ -144,7 +144,7 @@ This packet is accepted when:
 3. The forwarding plan names how `package.json` `files`, `AGENTS.md` and the README are kept working.
 4. The docs check states what it fails on and how it is itself tested.
 5. The coordinator decisions are recorded in [section 12](#12-decisions).
-6. Each implementation task in [section 11](#11-implementation-tasks-to-file) after merge.
+6. Each implementation task in [section 11](#11-implementation-tasks-to-file) is one independently mergeable outcome, and the tasks are filed after merge.
 
 The layout implementation is accepted separately, per its own tasks: every old path resolves, `pnpm pack:check` lists the new pages, and the check passes in CI.
 
