@@ -16,7 +16,7 @@ else
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
-for template in 00-bug-report.md 01-feature-or-capability.md 02-bad-code.md 03-cool-idea.md; do
+for template in bug.md decision.md feature.md investigation.md research.md spike.md task.md; do
   if [[ -f "$ROOT_DIR/.github/ISSUE_TEMPLATE/$template" ]]; then
     echo "✓ issue template: $template"
   else

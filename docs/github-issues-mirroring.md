@@ -94,10 +94,17 @@ That command is intentionally conservative:
 
 Use the repository templates as the first-step onboarding layer:
 
-- `01-feature-or-capability.md` -> features and parity gaps
-- `00-bug-report.md` -> regressions and functional issues
-- `02-bad-code.md` -> explicit technical debt cards
-- `03-cool-idea.md` -> experiments and non-blocking ideas
+The templates are the canonical Taskalisk templates. Each starts with
+`issue-dag/2` frontmatter, so the issue joins `taskalisk plan` once its `.id`
+is set:
+
+- `feature.md` -> features and parity gaps
+- `bug.md` -> regressions and functional issues, including explicit technical debt
+- `task.md` -> other single-outcome work
+- `decision.md` -> a choice someone must make
+- `research.md` -> one answerable question a decision waits on
+- `investigation.md` -> something not yet understood
+- `spike.md` -> a throwaway test of an approach
 
 If a contributor opens an Issue without a template, migrate the same
 content into a matching card before implementation starts.
