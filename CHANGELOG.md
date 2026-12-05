@@ -290,6 +290,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Docker test image git pin**: the `Dockerfile` installs `git~2.54` instead of
+  `git=2.54.0-r0`. Alpine stopped serving `2.54.0-r0` after `2.54.1-r0` landed,
+  so `apk add` failed and the `test (20)`/`test (22)` jobs failed on every PR.
+  The minor-version pin keeps git on 2.54.x and survives Alpine patch updates.
+
 - **Fallback reference counts no longer claim the requested revision**: when
   the committed reference scan fails and the structural reading port answers
   from WARP graph counts, the reading now reports `freshness: "incomparable"`
