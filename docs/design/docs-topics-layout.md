@@ -6,7 +6,7 @@ title: "Design packet — docs/topics layout"
 
 This packet proposes that Graft's user documentation move into `docs/topics/<topic>/` pages, each paired with a `test-plan.md` ledger, with a docs check that fails on broken links and unlisted pages. It is a plan only: no page moves or changes in this packet's pull request. Implementation tasks are filed from it. It closes [flyingrobots/graft#318](https://github.com/flyingrobots/graft/issues/318).
 
-Status: draft for review; the six decisions in section 12 are made (codex re-review queued), written 2026-12-05 against `main` at `1a9b4dc5`. A human editorial pass and a target-reader review have not happened. The page assignments in [section 4](#4-proposed-layout-and-page-mapping) come from page titles, headings and the existing entry tables in `README.md` and `docs/design-system/README.md`. The source pages were not read line by line, so each move task re-confirms its assignment.
+Status: draft for review; the six decisions in section 12 are made, written 2026-12-05 against `main` at `1a9b4dc5`. A human editorial pass and a target-reader review have not happened. The page assignments in [section 4](#4-proposed-layout-and-page-mapping) come from page titles, headings and the existing entry tables in `README.md` and `docs/design-system/README.md`. The source pages were not read line by line, so each move task re-confirms its assignment.
 
 ## Contents
 
@@ -31,7 +31,7 @@ The hill is reached when the layout is merged, every user-facing page has a home
 
 ## 2. Why now
 
-Graft's user pages sit in three places: the repository root (`README.md`, `GUIDE.md`, `ADVANCED_GUIDE.md`, `ARCHITECTURE.md`), `docs/` (`CLI.md`, `MCP.md`, `SETUP.md`, and others), and `docs/strategy/`. Reader jobs overlap. `docs/SETUP.md` runs 837 lines and mixes install, per-client configuration, hook behaviour and a tool reference. `docs/TECHNICAL_TEARDOWN.md` runs 1,946 lines. The README's link table (README.md:252-265) is the only index, and nothing checks it. The `package.json` `files` list names seven pages by path, so any move touches the published package.
+Graft's user pages sit in three places: the repository root (`README.md`, `GUIDE.md`, `ADVANCED_GUIDE.md`, `ARCHITECTURE.md`), `docs/` (`CLI.md`, `MCP.md`, `SETUP.md`, and others), and `docs/strategy/`. Reader jobs overlap. `docs/SETUP.md` runs 837 lines and mixes install, per-client configuration, hook behaviour and a tool reference. `docs/TECHNICAL_TEARDOWN.md` runs 1,946 lines. The README's link table (README.md:252-265) is the only index, and nothing checks it. The `package.json` `files` list names nine pages by path, so any move touches the published package.
 
 Other flyingrobots repositories (agent-hub, bijou, echo, taskalisk) already use `docs/topics`. Graft is the exception.
 
@@ -47,18 +47,18 @@ Topics derive from what Graft does, not from `src/` directories. Ten topics foll
 
 | Topic | Primary reader job | Absorbs |
 | --- | --- | --- |
-| `reading` | Understand and use governed reads: outlines, bounded reads, budget governor, session awareness | `GUIDE.md` (lanes and orientation); the "What the agent sees" sections of `docs/SETUP.md`; read-posture parts of `README.md` |
-| `cli` | Look up a command and its flags and output | `docs/CLI.md` |
+| `reading` | Understand and use governed reads: outlines, bounded reads, budget governor, session awareness | the "What the agent sees" sections of `docs/SETUP.md`; "Reactive footing" from `ADVANCED_GUIDE.md`; read-posture parts of `README.md` |
+| `cli` | Look up a command and its flags and output | `docs/CLI.md`; the "Standalone CLI Usage" lane of `GUIDE.md` |
 | `mcp` | Look up a tool, its inputs, receipts and refusals | `docs/MCP.md`; the "Tool Reference" section of `docs/SETUP.md` |
-| `setup` | Install Graft and wire a client, hooks included | `docs/SETUP.md` minus the parts moved to `reading` and `mcp`; install steps in `README.md` stay as the quick start |
+| `setup` | Install Graft and wire a client, hooks included | `docs/SETUP.md` minus the parts moved to other topics; the "Initialize a Repository" lane of `GUIDE.md`; install steps in `README.md` stay as the quick start |
 | `api` | Import the library surface and know what is semver-public | `docs/public-api.md` |
-| `daemon` | Run and operate the shared daemon: runtime selection, concurrency, between-commit activity | `ADVANCED_GUIDE.md`; "Deployment Posture" and "MCP runtime selection" in `docs/SETUP.md`; "Execution Authority: The Daemon" in `ARCHITECTURE.md` stays and links here |
+| `daemon` | Run and operate the shared daemon: runtime selection, concurrency, between-commit activity | `ADVANCED_GUIDE.md`; the "Shared Daemon Mode" lane of `GUIDE.md`; "Deployment Posture" and "MCP runtime selection" in `docs/SETUP.md`; "Execution Authority: The Daemon" in `ARCHITECTURE.md` stays and links here |
 | `structural-history` (provisional) | Query symbol history and structural memory | structural-history parts of `ARCHITECTURE.md` and `docs/MCP.md`; `docs/adr/0001-structural-history-on-echo.md` stays as the record |
 | `security` | Know the trust boundaries and what Graft refuses | `docs/strategy/security-model.md`; `SECURITY.md` stays at the root for GitHub and links here |
-| `projection` | Decided in [section 12](#12-decisions): how one capability appears on API, CLI and MCP | `docs/three-surface-capability-matrix.md` and `docs/strategy/causal-provenance.md` |
-| `architecture` | Explain the system model to a contributor | `ARCHITECTURE.md` (slimmed to the system model); `docs/repo-topology.md`; `docs/TECHNICAL_TEARDOWN.md` |
+| `projection` | How one capability appears on API, CLI and MCP (decided, [section 12](#12-decisions)) | `docs/three-surface-capability-matrix.md` |
+| `architecture` | Explain the system model to a contributor | `ARCHITECTURE.md` (slimmed to the system model, root page stays); `docs/repo-topology.md`; `docs/TECHNICAL_TEARDOWN.md`; `docs/strategy/causal-provenance.md` (transport sessions, causal workspaces, strands); the "Big Picture" tiers of `GUIDE.md` |
 
-_Table 1. Proposed topics, reader jobs and source pages. Each topic gets a `README.md` of one type and a `test-plan.md`; where a source page serves two jobs it is split, not moved whole._
+_Table 1. Topics, reader jobs and source pages, agreeing with Tables 2 and 4. Each topic gets a `README.md` of one type and a `test-plan.md`; where a source page serves two jobs it is split, not moved whole._
 
 The `structural-history` topic is provisional. Structural history waits on the Echo migration (`docs/adr/0001-structural-history-on-echo.md`), so its page documents only behaviour that exists on `main` and carries a banner saying the storage layer will change.
 
@@ -73,23 +73,23 @@ Every user-facing page that exists today has a home in Table 2, or appears in [s
 | Current page | Destination |
 | --- | --- |
 | `README.md` | Stays at the root: front door and quick start; its link table is replaced by a pointer to `docs/README.md` |
-| `GUIDE.md` | `docs/topics/reading/`, with the lane chooser folded into `docs/README.md` |
-| `ADVANCED_GUIDE.md` | `docs/topics/daemon/` (daemon posture, same-repo concurrency, between-commit activity); "Reactive footing" to `docs/topics/reading/` |
-| `ARCHITECTURE.md` | `docs/topics/architecture/`; root file becomes a forwarding stub |
+| `GUIDE.md` | Split, because it is mostly lanes: "Initialize a Repository" to `setup`, "Standalone CLI Usage" to `cli`, "Shared Daemon Mode" to `daemon`, "Big Picture" to `architecture`; the orientation checklist and rule of thumb fold into `docs/README.md`; then the root file is removed after its stub period |
+| `ADVANCED_GUIDE.md` | `docs/topics/daemon/` (daemon posture, same-repo concurrency, between-commit activity); "Reactive footing" to `docs/topics/reading/`; the root file then leaves a stub |
+| `ARCHITECTURE.md` | `docs/topics/architecture/` holds the detail; the root file stays as a slimmed page for GitHub and npm readers, not a stub |
 | `docs/SETUP.md` | split across `setup`, `reading`, `mcp`, `daemon` |
 | `docs/CLI.md` | `docs/topics/cli/` |
 | `docs/MCP.md` | `docs/topics/mcp/` |
 | `docs/public-api.md` | `docs/topics/api/` |
 | `docs/repo-topology.md` | `docs/topics/architecture/` |
 | `docs/TECHNICAL_TEARDOWN.md` | `docs/topics/architecture/`, split by section; stale line-number claims dropped, not carried |
-| `docs/three-surface-capability-matrix.md` | `docs/topics/projection/` (provisional) |
+| `docs/three-surface-capability-matrix.md` | `docs/topics/projection/` |
 | `docs/strategy/security-model.md` | `docs/topics/security/` |
-| `docs/strategy/causal-provenance.md` | `docs/topics/structural-history/` (provisional), per [section 12](#12-decisions) |
+| `docs/strategy/causal-provenance.md` | `docs/topics/architecture/`, per [section 12](#12-decisions) |
 | `docs/github-issues-mirroring.md` | Contributor material: stays under `docs/` as a record, linked from `docs/README.md` |
 | `docs/design-system/README.md` | Folded into the `docs/README.md` writing rules and the output posture of `cli` and `mcp`; then removed |
 | `docs/VISION.md` | Stays, see section 5 |
 
-_Table 2. Where each current user-facing page goes. The Echo-dependent and projection assignments are provisional._
+_Table 2. Where each current user-facing page goes. Only `structural-history` is provisional, pending the Echo migration._
 
 The table covers the user-facing pages named in the `AGENTS.md` Documentation and Planning Map. Pages that map to no topic are records.
 
@@ -119,21 +119,21 @@ Moved pages break links in `AGENTS.md`, the README, the npm package and external
 
 1. Move the content in one pull request per topic; leave the stub at the old path.
 2. Update every in-repository link to the new path in the same pull request. The docs check reports any link that still points to a stub.
-3. Update `package.json` `files` to ship the new `docs/README.md` and `docs/topics/` while stubs remain shipped. Verify with `pnpm pack:check`.
-4. Remove the stubs one minor release later, listing the removal in `CHANGELOG.md`.
+3. Update the topic's `package.json` `files` entries in the same pull request, so the new pages ship while stubs remain shipped. Verify with `pnpm pack:check`.
+4. Remove the stubs one minor release later, as its own task blocked on that release, listing the removal in `CHANGELOG.md`.
 
-`AGENTS.md` keeps its map and is edited in the same pull request as each move, since it names `docs/SETUP.md` and `ARCHITECTURE.md` directly. Root `ARCHITECTURE.md` and `README.md` remain at the root: GitHub and npm render them.
+`AGENTS.md` keeps its map and is edited in the same pull request as each move, since it names `docs/SETUP.md` and `ARCHITECTURE.md` directly. Root `ARCHITECTURE.md` (slimmed) and `README.md` remain at the root: GitHub and npm render them. `AGENTS.md`, `CLAUDE.md` and the `.github` issue and pull request templates are out of scope for the layout: they are agent and GitHub configuration, not user documentation, and only their links to moved pages are updated.
 
 ## 7. Docs check
 
 The check is a test in the repository's own suite, modelled on agent-hub's `test/docs.test.ts`. It needs to be fast and run under `pnpm test`. It fails when any of these hold:
 
-- a relative link or heading anchor in `README.md`, `CHANGELOG.md` or `docs/` does not resolve;
-- a page under `docs/topics/` is not linked from `docs/README.md`;
+- a relative link or heading anchor in any tracked `*.md` file outside the exempt record directories does not resolve;
+- a tracked `*.md` file outside the exempt record directories is not linked from `docs/README.md` or from a topic it belongs to;
 - a test cited in a `test-plan.md` does not exist with that exact name;
 - a link points to a forwarding stub rather than the destination.
 
-It does not check prose, headings, or wording, per the `AGENTS.md` test rules: it asserts resolution and membership only. Pages under `docs/design/`, `docs/audit/` and `docs/method/` are exempt from the unlisted-page rule, since they are indexed by directory, not by page. The check has its own tests: a fixture tree with one broken link, one unlisted page and one missing cited test, each failing for the stated reason. `TESTING_STANDARDS.md` applies to that work.
+It does not check prose, headings, or wording, per the `AGENTS.md` test rules: it asserts resolution and membership only. The exempt record directories are `docs/design/`, `docs/audit/`, `docs/method/`, `docs/releases/`, `docs/adr/`, `docs/rfc/`, `docs/invariants/` and `docs/study/`: they are indexed by directory, not by page, and `docs/README.md` links each directory. Everything else, root files included, is checked for both link resolution and unlisted pages. The check has its own tests: a fixture tree with one broken link, one unlisted page and one missing cited test, each failing for the stated reason. `TESTING_STANDARDS.md` applies to that work.
 
 ## 8. Acceptance criteria
 
@@ -144,11 +144,13 @@ This packet is accepted when:
 3. The forwarding plan names how `package.json` `files`, `AGENTS.md` and the README are kept working.
 4. The docs check states what it fails on and how it is itself tested.
 5. The coordinator decisions are recorded in [section 12](#12-decisions).
-6. Implementation tasks are filed from [section 11](#11-implementation-tasks-to-file) after merge.
+6. Each implementation task in [section 11](#11-implementation-tasks-to-file) after merge.
 
 The layout implementation is accepted separately, per its own tasks: every old path resolves, `pnpm pack:check` lists the new pages, and the check passes in CI.
 
 ## 9. Playback questions
+
+These questions test whether the layout works for a reader and a maintainer, and each is answered by walking the merged tree, not by reading this packet.
 
 - Starting from `docs/README.md`, can a new user reach the page for "wire Claude Code to Graft" in one click?
 - Can a maintainer say which test backs a given sentence about `graft` CLI behaviour?
@@ -157,7 +159,11 @@ The layout implementation is accepted separately, per its own tasks: every old p
 - Is each provisional topic labelled so a reader cannot mistake planned behaviour for current behaviour?
 - Does the check fail on a deliberately broken fixture and pass on the real tree?
 
+If all six answers are yes after the last move task merges, the hill is reached.
+
 ## 10. Non-goals
+
+This work stops short of the following, so reviewers do not expect it from the layout tasks.
 
 - Moving or rewriting any page in this packet's pull request.
 - README translations; a later issue covers them.
@@ -166,37 +172,47 @@ The layout implementation is accepted separately, per its own tasks: every old p
 - Generating CLI or MCP reference from code. It is worth doing, since a machine knows those inventories, but it is a separate design.
 - Choosing a documentation site generator or publishing the docs outside the repository and npm package.
 - Changing `docs/method/backlog/` or the backlog process.
+- Restructuring `AGENTS.md`, `CLAUDE.md` or the `.github` templates beyond updating links.
+
+Anything on this list needs its own packet.
 
 ## 11. Implementation tasks to file
 
-File these as `issue-dag/2` issues after the packet merges. Task 1 blocks the rest; 2 through 10 are independent after it.
+File these as `issue-dag/2` issues after the packet merges. Each task is one independently mergeable outcome: it owns its slice of any split page, the links to it, its `package.json` `files` entries and its `AGENTS.md` link edits, and it leaves `main` green. Task 1 blocks the topic tasks; the topic tasks are independent of each other; the last two have their own blockers.
 
-1. Add `docs/README.md`, the topic skeleton and the docs check with its fixture tests.
-2. Move `cli` and `mcp`.
-3. Split `docs/SETUP.md` into `setup`, with its reading, tool-reference and daemon parts moved into the `reading`, `mcp` and `daemon` tasks.
-4. Move `api`.
-5. Build `daemon` from `ADVANCED_GUIDE.md` and the SETUP daemon sections.
-6. Build `reading` from `GUIDE.md`.
-7. Move `security`.
-8. Build `architecture`, including the `docs/TECHNICAL_TEARDOWN.md` split.
-9. Build `structural-history` and `projection`, per the [section 12](#12-decisions) decisions.
-10. Update `package.json` `files`, `AGENTS.md` and the README; remove stubs one minor release later.
+| # | Task | Blocked by |
+| --- | --- | --- |
+| 1 | Add `docs/README.md`, the topic skeleton and the docs check with its fixture tests | none |
+| 2 | Build `cli`, including the `GUIDE.md` CLI lane | 1 |
+| 3 | Build `mcp`, including the SETUP tool reference | 1 |
+| 4 | Build `api` | 1 |
+| 5 | Build `daemon`, including the `GUIDE.md` daemon lane and the SETUP daemon sections | 1 |
+| 6 | Build `reading`, including the SETUP "What the agent sees" sections | 1 |
+| 7 | Build `security` | 1 |
+| 8 | Build `architecture`, including the `TECHNICAL_TEARDOWN.md` split, `causal-provenance.md`, the `GUIDE.md` big picture and a slimmed root `ARCHITECTURE.md` | 1 |
+| 9 | Build `setup`, including the `GUIDE.md` init lane and the SETUP install and client sections | 1 |
+| 10 | Build `structural-history` (provisional) | 1 |
+| 11 | Build `projection` | 1 |
+| 12 | Make `docs/SETUP.md` an index that points to its topics, and retire `GUIDE.md` into `docs/README.md` | 2, 3, 5, 6, 9 |
+| 13 | Remove the forwarding stubs and note the removal in `CHANGELOG.md` | 12 and a release that ships the stubs |
 
-Each move task carries its own `test-plan.md` ledger work and updates `CHANGELOG.md` if the package contents change.
+_Table 5. Implementation tasks and blockers. Each topic task carries its own `test-plan.md` ledger and a `CHANGELOG.md` entry if the package contents change._
+
+Task 12 is the only task that touches the leftover shell of a split page, so no topic task depends on another topic task.
 
 ## 12. Decisions
 
-The coordinator decided all six questions on #354 and took each recommendation. Re-review of these decisions: codex re-review queued.
+The coordinator decided all six questions on #354 and took each recommendation, then ruled on Baker Street review findings: `causal-provenance.md` goes to `architecture` because it defines concepts, not history or projection.
 
 | Decision | Outcome |
 | --- | --- |
 | What `projection` covers | How one capability appears on API, CLI and MCP (the three-surface matrix); no current page is titled for it |
-| Where `docs/strategy/causal-provenance.md` goes | `structural-history`, marked provisional, since it describes transport sessions and strands that the Echo migration touches |
+| Where `docs/strategy/causal-provenance.md` goes | `architecture`: it defines transport sessions, causal workspaces and strands, which are concepts |
 | Whether `docs/TECHNICAL_TEARDOWN.md` is split or retired | Split what is current into `architecture`; drop snapshot claims rather than carry them |
 | Whether root `ARCHITECTURE.md` stays or becomes a stub | Keep a slimmed root page for GitHub readers; the topic holds the detail |
 | How long forwarding stubs ship | One minor release, then removal noted in the changelog |
 | Where the docs check lives | The vitest suite, so it runs on every pull request; it asserts links, anchors and topic membership, not prose |
 
-_Table 4. Decisions made by the coordinator, all matching the packet's earlier recommendations. Re-review is queued._
+_Table 4. Decisions made by the coordinator. All but the `causal-provenance.md` placement match the packet's earlier recommendations._
 
-Tasks 8 and 9 can start from these outcomes.
+Tasks 8, 10 and 11 can start from these outcomes.
