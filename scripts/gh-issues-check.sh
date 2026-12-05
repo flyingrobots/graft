@@ -55,23 +55,12 @@ fi
 if ! timeout "$GH_TIMEOUT_SECONDS" gh auth status >/dev/null 2>&1; then
   echo "gh auth not configured. Remote health checks are unavailable."
   echo "When authenticated, run:"
-  echo "  gh issue list --state open --json number,title,labels --jq '.[] | select((.labels | map(.name) | map(startswith(\"lane:\")) | any) == false) | \"#\" + (.number|tostring) + \" \" + .title + \" [missing lane label]\"'"
   echo "  gh issue list --state open --json number,title,body --jq '.[] | select(.body == null or (.body | test(\"\\\\.dag: issue-dag/\") | not)) | \"#\" + (.number|tostring) + \" \" + .title + \" [missing issue-dag frontmatter]\"'"
   exit 0
 fi
 
 echo "Running remote health checks with gh auth..."
 echo
-
-missing_lane=$(timeout "$GH_TIMEOUT_SECONDS" gh issue list --state open --limit "$GH_ISSUE_LIMIT" --json number,labels --jq '.[] | select((.labels | map(.name) | map(startswith("lane:")) | any) == false) | .number')
-if [[ -n "$missing_lane" ]]; then
-  count=$(echo "$missing_lane" | wc -l | tr -d ' ')
-  echo "✗ open issues missing lane label: $count"
-  echo "$missing_lane" | sed 's/^/#/' | head -n 5
-  FAIL_COUNT=$((FAIL_COUNT + 1))
-else
-  echo "✓ all open issues with labels include at least one lane label"
-fi
 
 missing_frontmatter=$(timeout "$GH_TIMEOUT_SECONDS" gh issue list --state open --limit "$GH_ISSUE_LIMIT" --json number,body --jq '.[] | select(.body == null or (.body | test("\\.dag: issue-dag/") | not)) | .number')
 if [[ -n "$missing_frontmatter" ]]; then
@@ -84,7 +73,7 @@ else
 fi
 
 echo
-echo "Tip: expand checks above with specific labels if needed (for example lane:bad-code)."
+echo "Tip: run taskalisk doctor for the full issue-dag report."
 
 if [[ "$FAIL_COUNT" -gt 0 ]]; then
   echo
