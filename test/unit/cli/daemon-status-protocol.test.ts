@@ -57,4 +57,30 @@ describe("cli: daemon status protocol classification", () => {
     expect(stdout.text()).toBe("");
     expect(stderr.text()).not.toContain("kill -TERM");
   });
+  it("exits non-zero and never reports running when an incompatibility error carries a failed probe", async () => {
+    const stdout = createBufferWriter();
+    const stderr = createBufferWriter();
+    await runCli({
+      cwd: "/tmp/example",
+      args: ["daemon", "status", "--socket", "d.sock"],
+      stdout,
+      stderr,
+      readDaemonStatus: () => Promise.reject(incompatible({ status: "failed", detail: "HTTP 500" })),
+    });
+    expect(process.exitCode).toBe(1);
+    expect(stdout.text()).toBe("");
+  });
+
+  it("exits zero for a legacy daemon", async () => {
+    const stdout = createBufferWriter();
+    await runCli({
+      cwd: "/tmp/example",
+      args: ["daemon", "status", "--socket", "d.sock"],
+      stdout,
+      stderr: createBufferWriter(),
+      readDaemonStatus: () => Promise.reject(incompatible({ status: "answered", protocol: undefined })),
+    });
+    expect(process.exitCode).toBe(priorExitCode);
+    expect(stdout.text()).not.toBe("");
+  });
 });
