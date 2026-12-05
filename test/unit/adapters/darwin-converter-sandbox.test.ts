@@ -62,6 +62,16 @@ function outcomeOf(result: ConverterRunResult): string {
   return result.outcome === "limit_exceeded" ? `limit_exceeded:${result.limit}` : result.outcome;
 }
 
+// Request refusals must not depend on the host: this sandbox claims darwin
+// but has no kernel sandbox tool, so it could never run a converter.
+function hostNeutralSandbox(): ReturnType<typeof createDarwinConverterSandbox> {
+  return createDarwinConverterSandbox({
+    scratchRoot: scratchRoot(),
+    platform: "darwin",
+    sandboxExecPath: path.join(root, "no-such-sandbox-exec"),
+  });
+}
+
 describe("adapters: converter sandbox refusals", () => {
   it("refuses on a platform without a supported sandbox instead of running unsandboxed", async () => {
     const marker = path.join(root, "ran");
@@ -82,7 +92,7 @@ describe("adapters: converter sandbox refusals", () => {
   });
 
   it("refuses invalid requests before running anything", async () => {
-    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot(), platform: "darwin" });
+    const sandbox = hostNeutralSandbox();
     const invalid: ConverterRunRequest[] = [
       request({ executable: "cat" }),
       request({ limits: { ...LIMITS, timeoutMs: 0 } }),
@@ -96,14 +106,14 @@ describe("adapters: converter sandbox refusals", () => {
   });
 
   it("refuses unsupported source formats", async () => {
-    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot(), platform: "darwin" });
+    const sandbox = hostNeutralSandbox();
     const result = await sandbox.run({ ...request({}), sourceFormat: "docx" as unknown as "pdf" });
     expect(result).toMatchObject({ outcome: "refused", reason: "unsupported_source_format" });
   });
 
   it("refuses PDFs with active content before starting the converter", async () => {
     const marker = path.join(scratchRoot(), "ran");
-    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot(), platform: "darwin" });
+    const sandbox = hostNeutralSandbox();
     const input = new TextEncoder().encode("%PDF-1.7\n1 0 obj << /OpenAction << /S /J#61vaScript >> >> endobj\n");
     const result = await sandbox.run(sh(`echo ran > ${marker}`, { input }));
     expect(result).toEqual({ outcome: "refused", reason: "active_content", details: ["/JavaScript", "/OpenAction"] });
