@@ -5,7 +5,7 @@ summary: Moves Graft's structural history off git-warp and onto Echo through a p
 type: decision
 audience: Graft maintainers deciding and executing Track B in ROADMAP.md
 visibility: public
-status: draft
+status: accepted
 authors: [James Ross, Claude Opus 5.5]
 created: 2026-12-04T00:00:00-08:00
 updated: 2026-12-05T12:00:00-08:00
