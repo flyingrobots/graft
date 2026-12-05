@@ -22,7 +22,7 @@ The prior #228 cycle established the internal authority seam:
 `RepoWorkspace` can analyze immutable admitted bytes through
 `AdmittedWorkspaceReadView`, and its governed operations do not silently fall
 back to a live filesystem when that view is present. Production composition
-still supplies `LiveWorkspaceReadSource`. There is no Graft-owned Edict
+still supplies `LiveWorkspaceReadSource`. There is no Graft-owned Ambyte
 declaration, production settlement decoder, retained request/settlement
 composition, or restart replay path.
 
@@ -32,7 +32,7 @@ workspace identity are available as the authority context for this cycle.
 
 ## Hill
 
-A real `file_outline` call causes a Graft-owned Edict operation to authorize a
+A real `file_outline` call causes a Graft-owned Ambyte operation to authorize a
 bounded workspace observation. Echo retains that request before the observer
 reads the workspace and retains the schema-admitted settlement before Graft
 reads the settled bytes. After process termination and recovery, the same
@@ -50,7 +50,7 @@ unreachable for reasons that have nothing to do with whether retention works.
 This cycle proves one complete causal round trip:
 
 ```text
-Graft-owned ObserveWorkspaceSnapshot Edict source
+Graft-owned ObserveWorkspaceSnapshot Ambyte source
   -> compiler-derived request admitted and retained by Echo
   -> authorized external observation
   -> schema-bound settlement admitted and retained by Echo
@@ -117,9 +117,9 @@ request basis. Its adapter then refuses any different observation as
 `stale-basis`. That is a verify-and-admit protocol. The production vertical
 cannot reuse that behavior unchanged.
 
-If the Edict/Echo contract cannot express this separation, implementation
+If the Ambyte/Echo contract cannot express this separation, implementation
 stops at that upstream contract boundary. It must not fabricate an expected
-workspace digest or add a Graft-native executor to bypass Edict.
+workspace digest or add a Graft-native executor to bypass Ambyte.
 
 ## Authority model
 
@@ -127,7 +127,7 @@ workspace digest or add a Graft-native executor to bypass Edict.
 
 The request binds only facts Graft is entitled to know before observation:
 
-- request identity derived from the admitted Edict operation;
+- request identity derived from the admitted Ambyte operation;
 - a caller-known observation key bound to the authenticated caller namespace;
 - requested workspace identity;
 - requested root;
@@ -158,7 +158,7 @@ that policy.
 
 The ordering proof instruments the external observation authority itself: the
 request WAL commit must exist before the first metadata or content read made
-through that authority. Request construction, Edict evaluation, and Echo
+through that authority. Request construction, Ambyte evaluation, and Echo
 admission receive no workspace-read capability.
 
 **Instrumenting that authority is necessary and not sufficient**, and this is
@@ -215,7 +215,7 @@ incomplete settlement never yields an analysis view.
 
 ## Canonical request contract
 
-Names below describe required semantics; the generated Edict/Wesley artifact
+Names below describe required semantics; the generated Ambyte/Wesley artifact
 is authoritative for final wire spelling.
 
 ```text
@@ -391,7 +391,7 @@ behind the adapter or silently widen the aperture to recover from mutation.
 ```mermaid
 sequenceDiagram
     participant G as Graft file_outline
-    participant D as Edict declaration
+    participant D as Ambyte declaration
     participant E as Echo WAL
     participant O as Workspace observer
     participant V as Settlement decoder
@@ -547,7 +547,7 @@ the corresponding recovery-state result. No case falls back to
 
 ### Contract and admission
 
-- [ ] A Graft-owned `ObserveWorkspaceSnapshot` Edict source is checked in and
+- [ ] A Graft-owned `ObserveWorkspaceSnapshot` Ambyte source is checked in and
       compiled through the repository's pinned generation path.
 - [ ] Generated artifacts declare an unknown workspace-basis request; no
       pre-observation workspace digest, sentinel digest, or proposal read is
@@ -561,7 +561,7 @@ the corresponding recovery-state result. No case falls back to
       causal basis.
 - [ ] Echo independently admits the exact compiler-derived request and retains
       it durably before granting observation authority.
-- [ ] Any required Edict/Echo substrate change is versioned and tested at its
+- [ ] Any required Ambyte/Echo substrate change is versioned and tested at its
       owning boundary; Graft does not substitute a hand-authored executor.
 
 ### Observation and settlement
@@ -893,11 +893,11 @@ drafts produced a rule that would have rejected valid results.
 
 ## Test strategy
 
-The RED proof uses real Edict-generated contracts and real Echo request, claim,
+The RED proof uses real Ambyte-generated contracts and real Echo request, claim,
 settlement, WAL, and recovery machinery. Test doubles may provide a bounded
 workspace and instrument its authority, but they may not replace Echo with the
 existing fake transport or call Graft analysis as a native callback from an
-Edict executor.
+Ambyte executor.
 
 1. A narrow integration fixture contains one source file whose `file_outline`
    result is stable and structured, **and** one Colorful-supported prose input.
@@ -964,8 +964,8 @@ console text.
 
 The cycle owns only the pieces required to ring this bell:
 
-1. Graft-owned Edict declaration and generated contract artifacts.
-2. The minimum versioned Edict/Echo contract support for unknown workspace
+1. Graft-owned Ambyte declaration and generated contract artifacts.
+2. The minimum versioned Ambyte/Echo contract support for unknown workspace
    basis, if the pinned substrate cannot yet express it.
 3. Production request/claim/settlement composition for one bounded read.
 4. Production settlement decoding into `AdmittedWorkspaceReadView` plus a
@@ -1015,7 +1015,7 @@ does not justify widening the Graft PR.
 - migration of Graft operations other than `file_outline`;
 - a new filesystem-shaped production adapter beside the retained-settlement
   decoder;
-- a hand-authored native application executor in place of Edict; and
+- a hand-authored native application executor in place of Ambyte; and
 - a temporary production fake transport.
 
 ## Playback questions
@@ -1034,7 +1034,7 @@ does not justify widening the Graft PR.
 
 ### Agent playback
 
-1. Which exact Edict source, Core artifact, Target IR artifact, schemas,
+1. Which exact Ambyte source, Core artifact, Target IR artifact, schemas,
    lawpack, and adapter identity produced the request and settlement?
 2. Do the request, claim, settlement, decoder evidence, and read-view evidence
    agree on request identity, roots, workspace identity, aperture, causal
@@ -1052,7 +1052,7 @@ does not justify widening the Graft PR.
 
 The cycle is done only when the complete vertical survives a real restart and
 the replay proof closes the external world. A green decoder unit test, an
-Edict artifact, a retained request without analysis, or a live run without
+Ambyte artifact, a retained request without analysis, or a live run without
 recovery is useful progress but is not this hill.
 
 Only after this proof lands may the next cycle migrate one structural-history

@@ -98,7 +98,7 @@ digraph backlog {
   }
 
   subgraph cluster_cool_ideas {
-    label="Cool Ideas (95)" labeljust=l fontsize=9 fontcolor="#555555"
+    label="Cool Ideas (105)" labeljust=l fontsize=9 fontcolor="#555555"
     style=rounded color="#cccccc" bgcolor="#fafafa"
     cool_ideas_bounded_neighborhood_for_references [label="bounded-neighborhood-for-references - S" fillcolor="#D4E8F7" penwidth=1]
     cool_ideas_CI_001_causal_collapse_visualizer [label="CI-001-causal-collapse-visualizer - L" fillcolor="#D4E8F7" penwidth=1]
@@ -107,6 +107,7 @@ digraph backlog {
     cool_ideas_CLEAN_CODE_parallel_agent_merge_shared_file_loss [label="CLEAN-CODE-parallel-agent-merge-shared-file-loss - M" fillcolor="#D4E8F7" penwidth=1]
     cool_ideas_CLEAN_contract_ledger_schema_and_lint [label="CLEAN-contract-ledger-schema-and-lint - M" fillcolor="#D4E8F7" penwidth=1]
     cool_ideas_CLEAN_generated_artifact_review_boundary [label="CLEAN-generated-artifact-review-boundary - S" fillcolor="#D4E8F7" penwidth=1]
+    cool_ideas_codebase_structural_time_machine [label="codebase-structural-time-machine - L" fillcolor="#D4E8F7" penwidth=1]
     cool_ideas_CORE_agent_handoff_protocol [label="CORE-agent-handoff-protocol - M" fillcolor="#D4E8F7" penwidth=1]
     cool_ideas_CORE_agent_task_acceptance_corpus [label="CORE-agent-task-acceptance-corpus" fillcolor="#D4E8F7" penwidth=1]
     cool_ideas_CORE_align_structural_evidence_with_continuum_evidence_posture [label="CORE-align-structural-evidence-with-continuum-evidence-posture" fillcolor="#D4E8F7" penwidth=1]
@@ -140,8 +141,17 @@ digraph backlog {
     cool_ideas_CORE_weslaw_semantic_law_for_structural_history [label="CORE-weslaw-semantic-law-for-structural-history - M" fillcolor="#D4E8F7" penwidth=1]
     cool_ideas_CORE_wesley_codec_and_observer_plan_generation_for_structural_history [label="CORE-wesley-codec-and-observer-plan-generation-for-structural-history - M" fillcolor="#D4E8F7" penwidth=1]
     cool_ideas_CORE_wire_primitives_into_runtime [label="CORE-wire-primitives-into-runtime - M" fillcolor="#D4E8F7" penwidth=1]
+    cool_ideas_counterfactual_refactoring [label="counterfactual-refactoring - L" fillcolor="#D4E8F7" penwidth=1]
+    cool_ideas_index_that_explains_itself [label="index-that-explains-itself - M" fillcolor="#D4E8F7" penwidth=1]
+    cool_ideas_jim_graft_live_structural_awareness [label="jim-graft-live-structural-awareness - L" fillcolor="#D4E8F7" penwidth=1]
     cool_ideas_METHOD_retro_recovery_mode [label="METHOD-retro-recovery-mode - M" fillcolor="#D4E8F7" penwidth=1]
     cool_ideas_monitor_tick_ceiling_tracking [label="monitor-tick-ceiling-tracking - S" fillcolor="#D4E8F7" penwidth=1]
+    cool_ideas_observation_fingerprint [label="observation-fingerprint - M" fillcolor="#D4E8F7" penwidth=1]
+    cool_ideas_portable_structural_evidence_bundles [label="portable-structural-evidence-bundles - L" fillcolor="#D4E8F7" penwidth=1]
+    cool_ideas_structural_blame_causal_explanations [label="structural-blame-causal-explanations - M" fillcolor="#D4E8F7" penwidth=1]
+    cool_ideas_structural_deltas_review_artifacts [label="structural-deltas-review-artifacts - M" fillcolor="#D4E8F7" penwidth=1]
+    cool_ideas_structural_git_bisect [label="structural-git-bisect - L" fillcolor="#D4E8F7" penwidth=1]
+    cool_ideas_structural_lockfiles [label="structural-lockfiles - L" fillcolor="#D4E8F7" penwidth=1]
     cool_ideas_SURFACE_active_causal_workspace_status [label="SURFACE-active-causal-workspace-status - M" fillcolor="#D4E8F7" penwidth=1]
     cool_ideas_SURFACE_asap_queue_health_dashboard [label="SURFACE-asap-queue-health-dashboard - M" fillcolor="#D4E8F7" penwidth=1]
     cool_ideas_SURFACE_attach_to_existing_causal_session [label="SURFACE-attach-to-existing-causal-session - M" fillcolor="#D4E8F7" penwidth=1]

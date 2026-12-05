@@ -184,24 +184,24 @@ Path forward:
 
    Evidence labels (`echo-native`, `git-warp-imported`, `fallback-translated`)
    say where a fact came from. Terms say how far it can be trusted.
-4. **Edict defines Graft's admitted application transitions and their domain
+4. **Ambyte defines Graft's admitted application transitions and their domain
    obstructions. Adapters supply observations; Echo enforces and records the
    transition.** Echo's ADR-0014 forbids hand-written native rules as an
    application authoring path. "Everything that decides what Graft records"
    is too broad: parsing decides which candidate facts exist, and parsing
-   stays outside Edict.
+   stays outside Ambyte.
    - Parsing and extraction stay in TypeScript. Parser facts bind to the
      observed source bytes and to the parser and extractor versions.
    - Parse the bytes actually observed. Recording a digest and then rereading
      a mutable file for parsing can bind facts to the wrong content.
-   - Edict validates and admits those facts under Graft's rules.
+   - Ambyte validates and admits those facts under Graft's rules.
    - Runtime enforcement stays: compiler acceptance and runtime validation
      establish different things.
    - A crashed host or broken transport is an infrastructure failure, never a
      fabricated application obstruction.
 
    Later gates require demonstrated capabilities, not merged PR numbers, and
-   need only the Edict and Echo features the operation actually uses.
+   need only the Ambyte and Echo features the operation actually uses.
    Text search, MCP and CLI surfaces, rendering and the daemon stay in
    TypeScript. Echo is reached through a pinned host that runs
    the compiled packages, as hello-echo does, not through a hand-written
@@ -237,20 +237,20 @@ A6's mutations:
 - a rename;
 - an unresolvable dynamic dispatch.
 
-## Track B: off git-warp, onto Echo, authored in Edict
+## Track B: off git-warp, onto Echo, authored in Ambyte
 
 BEARING slices 8 and 9 come first, unchanged; slice 8's
-`ObserveWorkspaceSnapshot` is already an Edict operation. B items continue
+`ObserveWorkspaceSnapshot` is already an Ambyte operation. B items continue
 from slice 9.
 
-**The pathfinder is jedit.** jedit is making the same move for text, a few
+**The pathfinder is jim-editor.** jim-editor is making the same move for text, a few
 steps ahead.
-- **Its model.** jedit design DL-0159 makes every structural relation an Echo
+- **Its model.** jim-editor design DL-0159 makes every structural relation an Echo
   edge. Immutable nodes are content-addressed over their facts and ordered
   children, so unchanged subtrees keep their identity across edits, and every
   head is anchored to a file coordinate and the digest of its imported bytes.
-- **Its first operation.** jedit's first Edict operation landed on 2026-10-19
-  (jedit#302, `edict/replace-range/draft/Reference.edict`). It reads typed
+- **Its first operation.** jim-editor's first Ambyte operation landed on 2026-10-19
+  (flyingrobots/jim-editor#302, `edict/replace-range/draft/Reference.edict`). It reads typed
   facts and edges, `ensure`s content-addressed nodes, and retargets the
   canonical head edge by compare-and-swap. Several of those constructs are
   still marked `PROPOSED` in that file.
@@ -260,15 +260,15 @@ machinery rather than invent its own.
 
 | Id | Outcome | Prerequisites | Done when |
 | --- | --- | --- | --- |
-| B1 | **One integration milestone: the minimum host, the producer lock and the first observation witness** (formerly B0's slice 8, B1 and B2's lock, which waited on each other). A Graft-owned Rust host built from a template against pinned Echo and Edict commits, a fail-closed `producers.lock.json`, and slice 8's workspace observation as one complete slice: observe source, submit an authored operation, obtain a receipt, restart, and recover the same evidence. The process boundary separates APIs and failure domains; it is not a security sandbox, and while both processes keep the same filesystem authority it does not stop the TypeScript process from touching the WAL, so the enforced boundary is described as exactly that | slice 7 (shipped) | The slice replays after restart with the same evidence; producer and package identities are pinned before results are interpreted; installation, scheduler controls and WAL paths are never in app requests; request and response sizes are bounded; diagnostics stay off protocol stdout; Echo's writer ownership and fencing are used; a host that commits but loses its response is retried with the original occurrence identity and recovers that outcome, never creating a second operation; the fake and the real host pass one conformance suite including framing, concurrency, shutdown and ambiguous completion |
+| B1 | **One integration milestone: the minimum host, the producer lock and the first observation witness** (formerly B0's slice 8, B1 and B2's lock, which waited on each other). A Graft-owned Rust host built from a template against pinned Echo and Ambyte commits, a fail-closed `producers.lock.json`, and slice 8's workspace observation as one complete slice: observe source, submit an authored operation, obtain a receipt, restart, and recover the same evidence. The process boundary separates APIs and failure domains; it is not a security sandbox, and while both processes keep the same filesystem authority it does not stop the TypeScript process from touching the WAL, so the enforced boundary is described as exactly that | slice 7 (shipped) | The slice replays after restart with the same evidence; producer and package identities are pinned before results are interpreted; installation, scheduler controls and WAL paths are never in app requests; request and response sizes are bounded; diagnostics stay off protocol stdout; Echo's writer ownership and fencing are used; a host that commits but loses its response is retried with the original occurrence identity and recovers that outcome, never creating a second operation; the fake and the real host pass one conformance suite including framing, concurrency, shutdown and ambiguous completion |
 | B1a | Slice 9 as BEARING defines it: one history or blame surface behind the port | B1 | As BEARING's packet says |
 | B2 | **Lifecycle measured, not assumed.** Start per-call; measure startup and recovery against representative retained histories (a tiny fresh WAL is not a lifecycle benchmark) before choosing a long-lived host; one shared Cargo target directory for every generated host | B1 | Measurements recorded; a change of lifecycle passes the same conformance suite, since persistence changes more than the adapter |
-| B3 | **A structural-history lawpack and data model in Edict.** Content-addressed nodes for files, symbols and their children (DL-0159's rope pattern); a head per indexed file, anchored to its path and byte digest; a canonical repository head retargeted by compare-and-swap; the facts typed by `schemas/graft-structural-history.graphql` through Wesley | echo#921 merged, because Edict can't write effects until the bridge exists; the Edict features jedit's reference marks `PROPOSED` and B3 needs (typed edge reads, edge `ensure`, compare-and-retarget, canonical encode) available on Edict `main`; A5, so facts carry their terms | The lawpack compiles against pinned Edict and Echo; a fixture of one file round-trips: ensure, then read back the same facts; re-ensuring an unchanged symbol reuses its node id |
-| B3a | **Indexing as an Edict operation.** The host parses with tree-sitter over a settled workspace observation (B0) and submits the result; an Edict intent admits it by `ensure`-ing nodes and edges and retargeting the file head. git-warp stays the default behind a selector | B3; B1, B2 | For a fixture repository, the Echo index holds the same facts as git-warp's, compared by schema value, not graph shape; an edit to one function changes that function's node and its ancestors' ids, and no others |
-| B3b | **`graft_edit` as an Edict operation,** following jedit's ReplaceRange: basis head, a range or exact `old_string` precondition, typed obstructions, a new head. Jedit's in-Echo text edit is not proof for filesystem bytes: external edits need stale-content checks and crash reconciliation between the file effect and its recorded outcome | B3a; the capabilities jedit's ReplaceRange demonstrates through Echo, as far as this operation needs them | Every existing `graft_edit` refusal becomes a typed obstruction with the same meaning; a stale basis is refused, not applied; an external edit between check and write is detected; a crash between the file write and the recorded outcome reconciles |
+| B3 | **A structural-history lawpack and data model in Ambyte.** Content-addressed nodes for files, symbols and their children (DL-0159's rope pattern); a head per indexed file, anchored to its path and byte digest; a canonical repository head retargeted by compare-and-swap; the facts typed by `schemas/graft-structural-history.graphql` through Wesley | echo#921 merged, because Ambyte can't write effects until the bridge exists; the Ambyte features jim-editor's reference marks `PROPOSED` and B3 needs (typed edge reads, edge `ensure`, compare-and-retarget, canonical encode) available on Ambyte `main`; A5, so facts carry their terms | The lawpack compiles against pinned Ambyte and Echo; a fixture of one file round-trips: ensure, then read back the same facts; re-ensuring an unchanged symbol reuses its node id |
+| B3a | **Indexing as an Ambyte operation.** The host parses with tree-sitter over a settled workspace observation (B0) and submits the result; an Ambyte intent admits it by `ensure`-ing nodes and edges and retargeting the file head. git-warp stays the default behind a selector | B3; B1, B2 | For a fixture repository, the Echo index holds the same facts as git-warp's, compared by schema value, not graph shape; an edit to one function changes that function's node and its ancestors' ids, and no others |
+| B3b | **`graft_edit` as an Ambyte operation,** following jim-editor's ReplaceRange: basis head, a range or exact `old_string` precondition, typed obstructions, a new head. The jim-editor in-Echo text edit is not proof for filesystem bytes: external edits need stale-content checks and crash reconciliation between the file effect and its recorded outcome | B3a; the capabilities jim-editor's ReplaceRange demonstrates through Echo, as far as this operation needs them | Every existing `graft_edit` refusal becomes a typed obstruction with the same meaning; a stale basis is refused, not applied; an external edit between check and write is detected; a crash between the file write and the recorded outcome reconciles |
 | B4 | **Executable parity harness.** It runs every structural surface against both substrates on fixed inputs and records the comparison per difference, separately from the owner's acceptance record, classified as in principle 1 | B3a | The harness is in CI; each difference is tied to a fixture and a contract; an unexplained mismatch fails CI; a capability loss cannot be accepted as parity |
 | B5 | **Surfaces move one at a time** behind `StructuralReadingPort`, in order of git-warp strain: references and dead symbols, blame, log and churn, refactor difficulty, precision, then symbol timeline | B4, with `MATCHED` for that surface | Each surface's normal path opens no git-warp handle (a retirement test per surface, as the migration design asks) |
-| B6 | **Local history** (`persisted-local-history*`, the local history DAG) is retained in Echo worldlines, one per worktree and actor lane, replacing sidecar repositories. Its ticks and strand admission are Edict operations | B3a; B5 for the readers that use it | Restart replay reproduces the local history view with zero git-warp opens |
+| B6 | **Local history** (`persisted-local-history*`, the local history DAG) is retained in Echo worldlines, one per worktree and actor lane, replacing sidecar repositories. Its ticks and strand admission are Ambyte operations | B3a; B5 for the readers that use it | Restart replay reproduces the local history view with zero git-warp opens |
 | B7 | **git-warp history import.** A one-way import of existing git-warp history as `git-warp-imported` evidence, with provenance kept | B4, so imported facts can be checked against it | Imported readings carry the label and their source commit; nothing is re-labelled `echo-native` |
 | B8 | **Cutover.** Echo becomes the default; git-warp opens only through an explicit fallback that labels results `fallback-translated`. Fallback is not automatic rollback: once Echo accepts new authoritative history, switching to an old git-warp view can lose it unless a reverse path exists | B5 complete for every surface; B6; B7 | With the fallback off, the full suite and the parity harness open no git-warp handle; the rollback story is stated |
 | B9 | **Removal.** `@git-stunts/git-warp` and the sidecar and pool code are removed | B8, plus one release of fallback telemetry showing no fallback reads | `package.json` no longer lists it, and the release independence test asserts it |
@@ -290,7 +290,7 @@ answers.
 | C1 | Canonical identity on every reading that names a symbol, not only indexed reads; unindexed symbols say so. Under B3's content-addressed model, a node id is the content identity, and lineage follows file heads; `sid:*` becomes the name for a symbol's lineage across heads | A5; B3 if identity is recorded in Echo | No reading returns a bare `sym:` address without saying it is non-canonical |
 | C2 | A resolved call graph: call edges from the qualified-reference resolver, with unresolved and dynamic edges kept as such, not dropped | A5; C1 | A6's dynamic-dispatch mutation reports "possible targets: N, unresolved" rather than a short exact list |
 | C3 | Versioned neighbourhoods: a reading of a symbol's neighbourhood names the node, edge and coverage versions it depends on, so an upstream change invalidates it without its bytes changing. Consider versioning body, interface, incoming callers, outgoing dependencies and resolution context separately, with evidence for absence | C2; A6 | A6's upstream-dispatch mutation invalidates the neighbourhood reading and nothing else |
-| C4 | **Static cost and memory marks (deferred).** Graft owns it; Edict keeps checking its own declared budgets. Start with loop and call-site annotations; symbolic costs such as `n × m` with cardinality assumptions stated; unresolved dependencies kept explicit; separate labels for heuristics, bounds established under stated assumptions, and measured observations. "No bound found" means unknown, not proven unbounded; nested loops alone do not prove superlinear work; a Rust type size is not a stack bound. Compiler-assisted analysis needs an explicit, isolated execution boundary, because Cargo builds can run `build.rs` | C2; scheduled after C1 to C3 | On a fixture with a nested loop over two collections derived from one input, the path is annotated with its loop sites and a symbolic cost under stated assumptions, labelled as such |
+| C4 | **Static cost and memory marks (deferred).** Graft owns it; Ambyte keeps checking its own declared budgets. Start with loop and call-site annotations; symbolic costs such as `n × m` with cardinality assumptions stated; unresolved dependencies kept explicit; separate labels for heuristics, bounds established under stated assumptions, and measured observations. "No bound found" means unknown, not proven unbounded; nested loops alone do not prove superlinear work; a Rust type size is not a stack bound. Compiler-assisted analysis needs an explicit, isolated execution boundary, because Cargo builds can run `build.rs` | C2; scheduled after C1 to C3 | On a fixture with a nested loop over two collections derived from one input, the path is annotated with its loop sites and a symbolic cost under stated assumptions, labelled as such |
 | C5 | History links: a structural fact linked to the commits and pull requests that introduced or changed it, with intent (pull request text) kept apart from implementation evidence | C1; B3 | A reading can answer "which change made this path reachable", and labels pull-request text as intent |
 
 ## Order
@@ -309,7 +309,7 @@ graph TD
   E921[echo#921 bridge] --> B3
   B3 --> B3a
   B3a --> B3b
-  JR[jedit ReplaceRange via Echo] --> B3b
+  JR[jim-editor ReplaceRange via Echo] --> B3b
   B3a --> B4
   B4 --> B5
   B3a --> B6

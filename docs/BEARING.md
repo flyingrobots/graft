@@ -90,7 +90,7 @@ The generated structural-history schema/model/codec contract, including
 `UNPINNED_COMMITTED`, is landed. PR #242 also established the
 `AdmittedWorkspaceReadView` authority seam. Production composition roots still
 construct `LiveWorkspaceReadSource`: Graft does not yet declare an observation
-through Edict, retain its request and settlement in Echo, or replay analysis
+through Ambyte, retain its request and settlement in Echo, or replay analysis
 after restart without filesystem reads.
 
 The narrow authority preflight is complete: issue #238 landed through PR #244.
@@ -101,7 +101,7 @@ or mismatched roots without becoming a routing rewrite.
 Issue #228 now resumes as
 [**First Retained Workspace Observation**](./design/CORE_first-retained-workspace-observation.md):
 
-1. Declare Graft-owned Edict operation `ObserveWorkspaceSnapshot`.
+1. Declare Graft-owned Ambyte operation `ObserveWorkspaceSnapshot`.
 2. Use an unknown-basis request: the request authorizes an observation and the
    settlement witnesses the bytes actually observed.
 3. Retain the admitted request before the first filesystem read.
@@ -154,7 +154,7 @@ Issue #228 now resumes as
 8. **First retained workspace observation** (active design; issue #228;
    packet
    [`CORE_first-retained-workspace-observation`](./design/CORE_first-retained-workspace-observation.md))
-   Complete the Edict request -> Echo retention -> authorized observation ->
+   Complete the Ambyte request -> Echo retention -> authorized observation ->
    settlement retention -> admitted read -> restart -> zero-read replay
    vertical using the unknown-basis request protocol.
 
