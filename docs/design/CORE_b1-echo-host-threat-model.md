@@ -67,11 +67,11 @@ Each surface is analysed with the STRIDE letters Spoofing, Tampering, Repudiatio
 | Endpoint | R | The endpoint carries no operation of its own; what ran is recorded by the occurrence record (D6) |
 | Request contents | S | Session identity is fixed at connection time (E1, E2); a request body cannot name another identity (R4) |
 | Diagnostics | S, E | Diagnostics are output only and accept no input, so there is nothing to impersonate or escalate |
-| Managed state and lifecycle | none | Every letter that applies has a row |
+| Managed state and lifecycle | S, R | State files carry no identity claim to spoof, and the occurrence record is the audit trail (D6), so no state file needs its own repudiation row |
 
 _Table 3. STRIDE letters deliberately without a row, per surface. Each gap is a choice with a reason, not an omission._
 
-The only letters left without a row are the ones whose threat is carried by another row.
+The only letters left without a row are the ones whose threat is carried by another row or that do not apply for the reason given.
 
 ## Surfaces
 
@@ -89,7 +89,7 @@ The protocol runs over the host's stdin and stdout, a pipe the daemon owns. The 
 | E4 | D | A client floods requests or holds connections open | Finite limits declared in `hello` (frames, requests in flight, queued responses, response bytes); breach gives typed `exhausted`, never silent dropping |
 | E5 | T | A second host takes the WAL lease through a different alias or after a crash | One WAL owner per namespace; a lock is never deleted to take ownership; unproven storage is refused ([packet, Ownership](CORE_b1-echo-host.md#ownership)) |
 | E6 | S | A different binary, Echo pin or package answers `hello` | The client refuses any mismatch with `protocol-mismatch`; there is no fallback |
-| E7 | I | `hello` discloses binary, pin and package identity to any peer that can connect | `hello` is answered only after the E1 peer check passes, so only the owning user sees identity; `hello` carries version identifiers and limits, never paths, hostnames, environment or repository names |
+| E7 | I | `hello` discloses binary, pin and package identity to any peer that can connect | `hello` is answered only after the E1 peer check passes, so only the owning user sees identity; `hello` carries version identifiers and limits, never paths, hostnames, environment or repository names. E7 concerns the rendezvous endpoint only; the `hello` the daemon exchanges with the host over the stdin and stdout pipe has no peer check and is not covered here |
 
 _Table 4. Endpoint threats and controls. The daemon owns the endpoint, so E1 and E2 are daemon controls and E7 depends on E1 passing first._
 
@@ -157,7 +157,7 @@ This surface covers resources and files that the host, daemon and client create 
 | Id | STRIDE | Threat | Control (all proposed) |
 | --- | --- | --- | --- |
 | M1 | D | A client allocates strands and contexts until memory is exhausted; the packet measures about 14 KB per fork, and Echo pins refuse the 65th | Allocation is refused with typed `exhausted` naming the resource on real exhaustion, and a read-only session never allocates; until the upstream strand work lands, divergent allocation is refused `unsupported` ([packet, Ownership](CORE_b1-echo-host.md#ownership)). A per-session allocation bound is proposed, not decided |
-| M2 | T, I | The client's pending-occurrence record is read or altered by another user, so a retry replays or hides an occurrence | The record is stored in the per-user directory with mode 0600; a record of unexpected owner or mode is ignored and the retry asks the host for status, so the record is never the source of truth |
+| M2 | T, I | The client's pending-occurrence record is read or altered by another user, so a retry replays or hides an occurrence | The record is stored in the per-user directory with mode 0600; a record of unexpected owner or mode is ignored and the retry asks the host for status, so the record is never the source of truth. `$XDG_RUNTIME_DIR` is usually cleared at logout, so the record can vanish; that is acceptable because a missing record falls back to the same status query |
 | M3 | T, I | The registry state files in the daemon state directory are read or altered by another user, redirecting a registration to another namespace | The state directory and its files are created mode 0700 and 0600 and owned by the current user; the daemon refuses to start on a wrong owner or mode, and refuses a registry entry whose namespace it cannot prove it created |
 | M4 | T, D | A corrupt or truncated WAL, manifest or package is served, or silently replaced by an empty history | The host fails closed: it refuses to serve, reports the corruption by code, and never initializes an empty history in place of one it cannot read ([packet, Ownership](CORE_b1-echo-host.md#ownership)) |
 | M5 | T, E | During an upgrade the old binary is swapped for a hostile one, or two hosts overlap on the WAL | The upgraded host takes the lease only after the old one has released it or is proven dead; the daemon starts only a binary whose `hello` identity matches (E6). A same-user binary swap is residual risk (Table 11) |
@@ -172,7 +172,7 @@ T11b implements the controls in Table 9, and each row names the evidence that fa
 
 | Control | Threats | Evidence that would fail | Owner and dependency |
 | --- | --- | --- | --- |
-| The endpoint is restricted to the owning user | E1, E2, E3 | A test asserts the owner and mode of the directory (0700) and the socket (0600), and that a wrong-mode or squatted path is refused at start | T11b, automated on Linux and macOS |
+| The endpoint is restricted to the owning user | E1, E2, E3 | A test asserts the owner and mode of the directory (0700) and the socket (0600), and that a wrong-mode or squatted path is refused at start. A client-side case points the client at a path owned by another user, a non-socket and a symlink, and each is refused before any connection | T11b, automated on Linux and macOS |
 | A peer of another user is refused at the connection | E1, E7 | A client running as a second OS user receives end of stream before any frame. CI on Linux creates the account with `useradd` and runs the client through `sudo -u`; on macOS this evidence is **manual**, recorded in the PR | T11b; Linux automated, macOS manual |
 | Requests with WAL paths, package bytes or executable paths are refused | R1, R2, R3 | Each field, sent to the real host, gets a typed refusal and no effect | T11b, after T1 (decoder) and T2 (build check, conformance) |
 | Indexer role is never taken from a request | R4 | The conformance Authorization group | T12 |
@@ -199,7 +199,8 @@ Table 10 says what makes each class of control real rather than proposed, so a r
 | --- | --- |
 | Endpoint controls (E1 to E3, E7) | T11b merges with the mode and second-user tests passing |
 | Decoder and request controls (R1 to R9) | T1 and T2 land and T11b adds the typed refusals |
-| Diagnostics and file controls (D1 to D7, M2, M3) | T11b merges with the file-mode test passing |
+| Diagnostics and file controls (D1 to D5, D7, M2, M3) | T11b merges with the file-mode test passing |
+| Occurrence controls (R6, D6) | T6 passes the conformance Occurrence group |
 | Lifecycle controls (E5, E6, M4, M5, M1) | T7, T10, T13a and T13b pass their conformance groups |
 
 _Table 10. When each class of control stops being proposed. Until then the rows above describe intent only._
