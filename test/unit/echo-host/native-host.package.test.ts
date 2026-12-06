@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import { spawn, spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import { buildHost, EXPECTED_PACKAGE } from "../../support/echo-host/process-host.js";
+// @ts-expect-error the generator script is plain ESM without types
+import { GENERATED, reproduce } from "../../../scripts/generate-echo-host-package.mjs";
+
+const BUILD_TIMEOUT_MS = 900_000;
+const cargoMissing = spawnSync("cargo", ["--version"], { encoding: "utf8" }).status !== 0;
+const helloLine = `${JSON.stringify({ protocol: "graft-echo-host/1", requestId: 1, kind: "hello", body: { client: "graft" } })}\n`;
+
+function hello(binary: string, args: readonly string[] = []): { status: number | null; stdout: string; stderr: string } {
+  return spawnSync(binary, [...args], { input: helloLine, encoding: "utf8" });
+}
+
+describe.skipIf(cargoMissing)("native host package registration", () => {
+  it("two clean generations from the pinned inputs are byte-identical and equal the committed package", () => {
+    const result = reproduce() as { identical: boolean; matchesCommitted: boolean; first: string };
+    expect(result.identical).toBe(true);
+    expect(result.matchesCommitted).toBe(true);
+    const hash = /GENERATED_RUST_ARTIFACT_HASH: &str =\s*"([0-9a-f]{64})"/.exec(result.first)?.[1];
+    expect(hash).toBeDefined();
+    expect(EXPECTED_PACKAGE.endsWith(`+${hash}`)).toBe(true);
+    expect(fs.existsSync(GENERATED as string)).toBe(true);
+  }, BUILD_TIMEOUT_MS);
+
+  it("hello reports the registered package identity, and it is the same after a restart", () => {
+    const binary = buildHost(false);
+    const identities = [1, 2, 3].map(() => {
+      const run = hello(binary);
+      expect(run.status).toBe(0);
+      return (JSON.parse(run.stdout.trim()) as { body: { package: string } }).body.package;
+    });
+    expect(identities).toEqual([EXPECTED_PACKAGE, EXPECTED_PACKAGE, EXPECTED_PACKAGE]);
+  }, BUILD_TIMEOUT_MS);
+
+  it("concurrent hosts register independently and report one identity", async () => {
+    const binary = buildHost(false);
+    const run = (): Promise<{ status: number | null; stdout: string }> => new Promise((resolve) => {
+      const child = spawn(binary, [], { stdio: ["pipe", "pipe", "ignore"] });
+      let stdout = "";
+      child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+      child.on("close", (status) => resolve({ status, stdout }));
+      child.stdin.end(helloLine);
+    });
+    const runs = await Promise.all(Array.from({ length: 8 }, run));
+    for (const r of runs) {
+      expect(r.status).toBe(0);
+      expect((JSON.parse(r.stdout.trim()) as { body: { package: string } }).body.package).toBe(EXPECTED_PACKAGE);
+    }
+  }, BUILD_TIMEOUT_MS);
+
+  it("a package that fails verification is refused: the host exits non-zero and emits no frame", () => {
+    const binary = buildHost(true);
+    expect(hello(binary).status, "the hooks build starts without the fault").toBe(0);
+    const run = hello(binary, ["--fault-corrupt-package"]);
+    expect(run.status).not.toBe(0);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).not.toContain("SECRET");
+  }, BUILD_TIMEOUT_MS);
+
+  it("a default build has no flag that corrupts the package", () => {
+    const binary = buildHost(false);
+    const run = hello(binary, ["--fault-corrupt-package"]);
+    expect(run.status).not.toBe(0);
+    expect(run.stdout).toBe("");
+  }, BUILD_TIMEOUT_MS);
+});

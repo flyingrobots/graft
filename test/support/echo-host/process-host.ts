@@ -8,11 +8,14 @@ import type { HostIdentity, HostOptions, HostTransport, HostUnderTest } from "./
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 export const HOST_CRATE = path.join(root, "native", "graft-echo-host");
 
+/** The package identity the release expects: name, version and the generated artifact hash. */
+export const EXPECTED_PACKAGE = "graft-host-package@0.1.0+PLACEHOLDER";
+
 /** What the native host reports in `hello`; the release expects exactly this. */
 export const NATIVE_IDENTITY: HostIdentity = {
   binary: "graft-echo-host 0.1.0",
   echoPin: "d1701c13",
-  package: "unregistered",
+  package: EXPECTED_PACKAGE,
 };
 
 function targetDir(): string {
