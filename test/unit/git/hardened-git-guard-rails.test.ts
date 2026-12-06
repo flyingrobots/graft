@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { ESLint } from "eslint";
-import { assertNeutralRepoLocalStore, RepoLocalStoreRefusedError } from "../../../src/git/hardened-git.js";
+import { assertNeutralRepoLocalStore, classifyExit, RepoLocalStoreRefusedError } from "../../../src/git/hardened-git.js";
 
 const REPO = path.resolve(import.meta.dirname, "../../..");
 
@@ -62,4 +62,15 @@ describe("preflight timeout", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 15_000);
+});
+
+describe("exit classification", () => {
+  it("counts an overflow as an overflow even when Node also marks the run killed", () => {
+    expect(classifyExit({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", killed: true }))
+      .toMatchObject({ outputExceeded: true, timedOut: false });
+  });
+
+  it("counts a kill without an overflow as a timeout", () => {
+    expect(classifyExit({ killed: true })).toMatchObject({ outputExceeded: false, timedOut: true });
+  });
 });
