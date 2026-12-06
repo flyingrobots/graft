@@ -197,11 +197,11 @@ export class ReceiptIssuer {
           }),
         };
       case "authorized-discovered-git-workspace":
-        if (request.rootId === undefined || !this.holdsRoot(grantId, request.rootId)) return NOT_GRANTED;
+        if (request.rootId !== resolution.rootId || !this.holdsRoot(grantId, resolution.rootId)) return NOT_GRANTED;
         return {
           ok: true,
           receipt: this.build(request, grantId, {
-            resourceScope: { kind: "opened-root", rootId: request.rootId },
+            resourceScope: { kind: "opened-root", rootId: resolution.rootId },
             workspace: null,
             workspaceView: null,
             visibilityContext: null,

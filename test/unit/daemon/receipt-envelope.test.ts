@@ -8,7 +8,8 @@ import { ReceiptIssuer, type ReceiptRuntime } from "../../../src/daemon/receipt-
 
 const WS = "ws_4ryqae2e6yt3ihteu43qq35fzu";
 const DOCS = { root: "docs/", include: ["**/*"], exclude: [] };
-const PARENT_ROOT = "/secret/parent-repo";
+const GRANT_ROOT = "/work/docs";
+const PARENT_ROOT = "/work";
 
 function setup(runtime: ReceiptRuntime = "daemon") {
   let now = 1_000_000;
@@ -20,7 +21,7 @@ function setup(runtime: ReceiptRuntime = "daemon") {
   const issuer = new ReceiptIssuer({ sessions, views, opened, runtime });
   const viewId = views.define(WS, DOCS);
   const grant = (viewIds: string[]) => {
-    const issued = sessions.issue({ roots: ["/work/docs"], ttlMs: 1000 });
+    const issued = sessions.issue({ roots: [GRANT_ROOT], ttlMs: 1000 });
     if (viewIds.length > 0) {
       capabilities.attach(issued.grantId, {
         capability: "workspace-read",
@@ -56,22 +57,46 @@ describe("view receipts", () => {
     expect(r.resolution).toEqual({ kind: "workspace-view" });
   });
 
-  it("matches the receipt redaction vector and leaks no parent path", () => {
+  it("matches the receipt redaction vector and leaks no host path", () => {
     const vectors = JSON.parse(fs.readFileSync("schemas/graft-workspace-store-slice0.vectors.json", "utf8")) as {
-      receiptRedactionVectors: { output: { workspace: unknown }; forbiddenOutputFields: string[] }[];
+      receiptRedactionVectors: { output: { workspace: unknown; workspaceView: unknown }; forbiddenOutputFields: string[] }[];
     };
     const { issuer, viewId, grant } = setup();
     const g = grant([viewId]);
     const result = issuer.forView(g.credential, viewId, { operationId: "op_1", rule: "r" });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
+    expect(vectors.receiptRedactionVectors.length).toBeGreaterThan(0);
     for (const vector of vectors.receiptRedactionVectors) {
-      expect(result.receipt.workspace).toMatchObject({ root: null, rootDisclosure: "redacted" });
+      expect(result.receipt.workspace).toEqual(vector.output.workspace);
+      expect(result.receipt.workspaceView).toEqual({ ...(vector.output.workspaceView as object), id: viewId });
       const text = JSON.stringify(result.receipt);
       for (const field of vector.forbiddenOutputFields) expect(text).not.toContain(field);
     }
-    expect(JSON.stringify(result.receipt)).not.toContain(PARENT_ROOT);
-    expect(JSON.stringify(result.receipt)).not.toContain(g.credential);
+    const text = JSON.stringify(result.receipt);
+    for (const hostPath of [GRANT_ROOT, PARENT_ROOT, "/repo"]) expect(text).not.toContain(hostPath);
+    expect(text).not.toContain(g.credential);
+  });
+
+  it("carries no path-bearing field beyond the contracted ones", () => {
+    const { issuer, viewId, grant } = setup();
+    const g = grant([viewId]);
+    const result = issuer.forView(g.credential, viewId, { operationId: "op_1", rule: "r" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const pathKeys: string[] = [];
+    const walk = (value: unknown, trail: string): void => {
+      if (typeof value === "string" && (value.startsWith("/") || value.includes("\\"))) pathKeys.push(trail);
+      if (value !== null && typeof value === "object") {
+        for (const [key, child] of Object.entries(value)) walk(child, `${trail}.${key}`);
+      }
+    };
+    walk(result.receipt, "receipt");
+    expect(pathKeys).toEqual([]);
+    expect(Object.keys(result.receipt).sort()).toEqual([
+      "incarnation", "operationId", "policy", "receiptId", "redaction", "resolution",
+      "resourceScope", "runtime", "schemaVersion", "visibilityContext", "workspace", "workspaceView",
+    ]);
   });
 
   it("issues nothing from knowing the view ID alone", () => {
@@ -157,7 +182,7 @@ describe("object and resolution receipts", () => {
     const rootId = opened.openRoot(g.grantId, { openBeneath: () => Promise.reject(new Error("unused")) }).rootId;
     const result = issuer.forResolution(
       g.credential,
-      { kind: "authorized-discovered-git-workspace", locator: { above: 2 } },
+      { kind: "authorized-discovered-git-workspace", rootId, locator: { above: 2 } },
       { operationId: "o", rule: "r", rootId },
     );
     expect(result.ok).toBe(true);
@@ -167,12 +192,25 @@ describe("object and resolution receipts", () => {
     expect(result.receipt.resolution).toEqual({ kind: "authorized-discovered-git-workspace" });
   });
 
+  it("refuses a discovered-workspace receipt whose request names another held root", () => {
+    const { issuer, grant, opened } = setup();
+    const g = grant([]);
+    const open = () => opened.openRoot(g.grantId, { openBeneath: () => Promise.reject(new Error("unused")) }).rootId;
+    const discovered = open();
+    const other = open();
+    const resolution = { kind: "authorized-discovered-git-workspace", rootId: discovered, locator: { above: 1 } } as const;
+    expect(issuer.forResolution(g.credential, resolution, { operationId: "o", rule: "r", rootId: other }))
+      .toEqual({ ok: false, reason: "not-granted" });
+    const matched = issuer.forResolution(g.credential, resolution, { operationId: "o", rule: "r", rootId: discovered });
+    expect(matched.ok && matched.receipt.resourceScope).toEqual({ kind: "opened-root", rootId: discovered });
+  });
+
   it("refuses a discovered-workspace receipt that names no opened root", () => {
     const { issuer, grant } = setup();
     const g = grant([]);
     expect(issuer.forResolution(
       g.credential,
-      { kind: "authorized-discovered-git-workspace", locator: { above: 1 } },
+      { kind: "authorized-discovered-git-workspace", rootId: "root_missing", locator: { above: 1 } },
       { operationId: "o", rule: "r" },
     )).toEqual({ ok: false, reason: "not-granted" });
   });
@@ -202,7 +240,7 @@ describe("object and resolution receipts", () => {
       expect(issuer.forResolution(g.credential,
         { kind: "scoped-directory-workspace", rootId, reason: "no-repository-in-grant" }, req)).toEqual({ ok: false, reason: "not-granted" });
       expect(issuer.forResolution(g.credential,
-        { kind: "authorized-discovered-git-workspace", locator: { above: 1 } }, { ...req, rootId }))
+        { kind: "authorized-discovered-git-workspace", rootId, locator: { above: 1 } }, { ...req, rootId }))
         .toEqual({ ok: false, reason: "not-granted" });
     }
   });
