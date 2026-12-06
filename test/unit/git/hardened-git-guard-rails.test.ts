@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { ESLint } from "eslint";
+import { assertNeutralRepoLocalStore, RepoLocalStoreRefusedError } from "../../../src/git/hardened-git.js";
+
+const REPO = path.resolve(import.meta.dirname, "../../..");
+
+/** Messages ESLint reports for `code` linted as if it lived at `relative`. */
+async function lintMessages(relative: string, code: string): Promise<readonly string[]> {
+  const eslint = new ESLint({ cwd: REPO });
+  const [result] = await eslint.lintText(code, { filePath: path.join(REPO, relative) });
+  return (result?.messages ?? []).filter((m) => m.severity === 2).map((m) => m.message);
+}
+
+const BYPASS = "Run Git against a repo-local store through runInRepoLocalStore";
+
+describe("hardened Git builder guard rails", () => {
+  const forms: Record<string, string> = {
+    "a named import": `import { hardenedGitInvocation } from "../git/hardened-git-invocation.js";\nexport const x = hardenedGitInvocation;\n`,
+    "a namespace import": `import * as builder from "../git/hardened-git-invocation.js";\nexport const x = builder;\n`,
+    "a dynamic import": `export const x = import("../git/hardened-git-invocation.js");\n`,
+    "a re-export": `export * from "../git/hardened-git-invocation.js";\n`,
+    "a named re-export": `export { hardenedGitInvocation } from "../git/hardened-git-invocation.js";\n`,
+    "a renamed module path": `import { hardenedGitInvocation } from "../git/renamed-builder.js";\nexport const x = hardenedGitInvocation;\n`,
+    "a name reached through a namespace": `import * as builder from "../git/renamed-builder.js";\nexport const x = builder.hardenedGitInvocation;\n`,
+    "a re-export of the name": `export { hardenedGitInvocation } from "../git/renamed-builder.js";\n`,
+  };
+  for (const [form, code] of Object.entries(forms)) {
+    it(`refuses ${form} in src`, async () => {
+      const messages = await lintMessages("src/git/repo-local-reader.ts", code);
+      expect(messages.some((m) => m.startsWith(BYPASS))).toBe(true);
+    });
+  }
+
+  it("lets the hardened module itself load the builder", async () => {
+    const messages = await lintMessages(
+      "src/git/hardened-git.ts",
+      `import { hardenedGitInvocation } from "./hardened-git-invocation.js";\nexport const x = hardenedGitInvocation;\n`,
+    );
+    expect(messages.filter((m) => m.startsWith(BYPASS))).toEqual([]);
+  });
+});
+
+describe("preflight timeout", () => {
+  it("refuses a FIFO config within the caller's timeout", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "graft-fifo-"));
+    try {
+      const store = path.join(dir, "store.git");
+      const init = spawnSync("git", ["init", "--bare", "-q", store]);
+      expect(init.status).toBe(0);
+      fs.rmSync(path.join(store, "config"));
+      expect(spawnSync("mkfifo", [path.join(store, "config")]).status).toBe(0);
+      const started = Date.now();
+      const refusal = await assertNeutralRepoLocalStore(store, process.env, {}, 500)
+        .then(() => null, (error: unknown) => error);
+      expect(refusal).toBeInstanceOf(RepoLocalStoreRefusedError);
+      expect(Date.now() - started).toBeLessThan(4_000);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
+});
