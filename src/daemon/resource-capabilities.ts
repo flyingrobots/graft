@@ -85,7 +85,7 @@ function parseCapability(input: unknown): StoredCapability | undefined {
   const resource = input["resource"];
   if (!isKind(resource["kind"])) return undefined;
   const kind = resource["kind"];
-  if ((SPECS[capability].kinds as readonly ResourceKind[]).includes(kind) === false) return undefined;
+  if (!(SPECS[capability].kinds as readonly ResourceKind[]).includes(kind)) return undefined;
   if (capability === "registry-admin") {
     if (!hasOnlyKeys(input, ["capability", "resource"]) || !hasOnlyKeys(resource, ["kind"])) return undefined;
     return { capability, kind, ids: new Set(), actions: new Set(ADMIN_ACTIONS) };
@@ -99,7 +99,7 @@ function parseCapability(input: unknown): StoredCapability | undefined {
   if (!Array.isArray(actions) || actions.length === 0) return undefined;
   const allowed = actionsOf(capability);
   if (!actions.every((a): a is string => typeof a === "string" && allowed.includes(a))) return undefined;
-  return { capability, kind, ids: new Set(ids as string[]), actions: new Set(actions as string[]) };
+  return { capability, kind, ids: new Set(ids), actions: new Set(actions) };
 }
 
 function parseResource(input: unknown): ResourceRef | undefined {
@@ -162,13 +162,14 @@ export class ResourceCapabilityStore {
   }
 
   /** The subset of `resources` this session may list. Unauthenticated callers see nothing. */
-  visibleResources(credential: string, resources: readonly ResourceRef[]): ResourceRef[] {
+  visibleResources(credential: string, resources: readonly unknown[]): ResourceRef[] {
     const auth = this.sessions.authenticate(credential);
     if (!auth.ok) return [];
     const held = this.byGrant.get(auth.grant.grantId) ?? [];
-    if (held.some((h) => h.capability === "registry-admin")) return [...resources];
+    const parsed = resources.flatMap((r) => parseResource(r) ?? []);
+    if (held.some((h) => h.capability === "registry-admin")) return parsed;
     const listers = held.filter((h) => h.capability === "registry-list");
-    return resources.filter((r) => listers.some((h) => covers(h, r)));
+    return parsed.filter((r) => listers.some((h) => covers(h, r)));
   }
 
   private decide(grantId: string, request: CapabilityRequest): CapabilityDecision {
