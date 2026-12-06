@@ -140,6 +140,10 @@ function exactKeys(value: unknown, keys: readonly string[], where: string): Reco
   return record;
 }
 
+function assertId(value: unknown): void {
+  if (typeof value !== "string" || value.length === 0) throw new TypeError("Identifier must be a non-empty string");
+}
+
 function assertContext(value: unknown): void {
   const c = exactKeys(value, ["grantId", "grantEpoch", "scopeDigest", "policyDigest"], "visibilityContext");
   if (typeof c["grantId"] !== "string" || typeof c["grantEpoch"] !== "number"
@@ -152,14 +156,18 @@ function assertStatus(value: unknown): void {
   if (typeof value !== "object" || value === null) throw new TypeError("status must be an object");
   const kind = (value as { kind?: unknown }).kind;
   if (kind === "history-binding") {
-    exactKeys(value, ["kind", "id"], "status");
+    assertId(exactKeys(value, ["kind", "id"], "status")["id"]);
     return;
   }
   const base = ["kind", "id", "root", "rootDisclosure"];
   const record = exactKeys(value, kind === "view" ? [...base, "workspaceId", "visibilityContext"] : base, "status");
   if (kind !== "view" && kind !== "workspace") throw new TypeError("Unknown status kind");
   if (record["root"] !== null || record["rootDisclosure"] !== "redacted") throw new TypeError("Root must be redacted");
-  if (kind === "view") assertContext(record["visibilityContext"]);
+  assertId(record["id"]);
+  if (kind === "view") {
+    assertId(record["workspaceId"]);
+    assertContext(record["visibilityContext"]);
+  }
 }
 
 /** Throws on any unknown field or a disclosed root; a closed-shape check for every disclosure result. */
@@ -178,5 +186,9 @@ export function assertDisclosureShape(value: unknown): void {
   }
   const r = exactKeys(value, ["ok", "resources"], "result");
   if (!Array.isArray(r["resources"])) throw new TypeError("resources must be an array");
-  for (const entry of r["resources"] as unknown[]) exactKeys(entry, ["kind", "id"], "resource");
+  for (const entry of r["resources"] as unknown[]) {
+    const e = exactKeys(entry, ["kind", "id"], "resource");
+    if (typeof e["kind"] !== "string" || !KINDS.includes(e["kind"])) throw new TypeError("Unknown resource kind");
+    assertId(e["id"]);
+  }
 }
