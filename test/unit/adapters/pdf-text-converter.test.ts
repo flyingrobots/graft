@@ -234,11 +234,10 @@ describe("adapters: pdftotext discovery trust", () => {
     expect(await discoverPdftotext([good], { uid: me })).toEqual({ outcome: "found", executable: good });
   });
 
-  it("refuses a target owned by neither root nor the current user, with a typed reason", async () => {
+  // As root every fixture is root-owned, so there is no way to build a foreign owner.
+  it.skipIf(me === 0)("refuses a target owned by neither root nor the current user, with a typed reason", async () => {
     const file = executable("foreign", 0o755);
     const result = await discoverPdftotext([file], { uid: me + 1 });
-    // Root owns it only if the suite runs as root, where the owner rule cannot be exercised.
-    if (me === 0) return;
     expect(result).toEqual({ outcome: "unsafe", path: file, reason: "unsafe_owner" });
     expect(await findPdftotext([file], { uid: me + 1 })).toBeNull();
   });
@@ -481,36 +480,65 @@ describe("adapters: pdftotext identity and re-resolution", () => {
     expect(result).not.toHaveProperty("text");
   });
 
-  it("coalesces concurrent probes, and retries a failed probe at most once per 60 seconds", async () => {
+  function probeReply(stderr: string): ConverterRunResult {
+    return { outcome: "completed", stdout: new Uint8Array(), stderr, stderrTruncated: false, guarantees: GUARANTEES };
+  }
+
+  it("coalesces concurrent probes into one in-flight probe", async () => {
+    const file = path.join(dir, "pdftotext");
+    fs.writeFileSync(file, "bin", { mode: 0o755 });
+    fs.chmodSync(file, 0o755);
+    let probes = 0;
+    let release: (r: ConverterRunResult) => void = () => undefined;
+    let probeStarted: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => {
+      probeStarted = resolve;
+    });
+    const sandbox: ConverterSandbox = {
+      run(request) {
+        if (!request.args.includes("-v")) return Promise.resolve(completed("t\f"));
+        probes += 1;
+        probeStarted();
+        return new Promise<ConverterRunResult>((resolve) => {
+          release = resolve;
+        });
+      },
+    };
+    const converter = createPdfTextConverter({ sandbox, executable: file });
+    const first = converter.convert(textPdf(["a"]), LIMITS);
+    await started;
+    const others = [converter.convert(textPdf(["a"]), LIMITS), converter.convert(textPdf(["a"]), LIMITS)];
+    // Let the others reach the pending probe through real filesystem round trips.
+    for (let i = 0; i < 8; i += 1) await fs.promises.stat(file);
+    expect(probes).toBe(1);
+    release(probeReply("pdftotext version 2.0\n"));
+    const results = await Promise.all([first, ...others]);
+    expect(results.map((r) => converted(r).converter.version)).toEqual(["2.0", "2.0", "2.0"]);
+    expect(probes).toBe(1);
+  });
+
+  it("retries a failed probe at most once per 60 seconds and keeps the hash", async () => {
     const file = path.join(dir, "pdftotext");
     fs.writeFileSync(file, "bin", { mode: 0o755 });
     fs.chmodSync(file, 0o755);
     let probes = 0;
     let succeed = false;
     const sandbox: ConverterSandbox = {
-      async run(request) {
-        if (!request.args.includes("-v")) return completed("t\f");
+      run(request) {
+        if (!request.args.includes("-v")) return Promise.resolve(completed("t\f"));
         probes += 1;
-        await new Promise((r) => setTimeout(r, 20));
-        if (!succeed) return { outcome: "failed", exitCode: 1, signal: null, stderr: "", guarantees: GUARANTEES };
-        return {
-          outcome: "completed",
-          stdout: new Uint8Array(),
-          stderr: "pdftotext version 2.0\n",
-          stderrTruncated: false,
-          guarantees: GUARANTEES,
-        };
+        return Promise.resolve(
+          succeed
+            ? probeReply("pdftotext version 2.0\n")
+            : { outcome: "failed", exitCode: 1, signal: null, stderr: "", guarantees: GUARANTEES },
+        );
       },
     };
     let clock = 1_000_000;
     const converter = createPdfTextConverter({ sandbox, executable: file, now: () => clock });
-    const burst = await Promise.all([1, 2, 3].map(() => converter.convert(textPdf(["a"]), LIMITS)));
-    expect(probes).toBe(1);
-    expect(burst.map((r) => converted(r).converter.version)).toEqual(["unknown", "unknown", "unknown"]);
-    // The hash is kept even though the probe failed.
-    expect(converted(burst[0]!).converter.sha256).toBe(
-      crypto.createHash("sha256").update("bin").digest("hex"),
-    );
+    const first = converted(await converter.convert(textPdf(["a"]), LIMITS));
+    expect(first.converter.version).toBe("unknown");
+    expect(first.converter.sha256).toBe(crypto.createHash("sha256").update("bin").digest("hex"));
 
     clock += 30_000;
     succeed = true;
@@ -520,6 +548,42 @@ describe("adapters: pdftotext identity and re-resolution", () => {
     clock += 31_000;
     expect(converted(await converter.convert(textPdf(["a"]), LIMITS)).converter.version).toBe("2.0");
     expect(probes).toBe(2);
+  });
+
+  // As root an unreadable file is still readable, so the hash cannot be made to fail.
+  it.skipIf(process.getuid?.() === 0)("keeps probe throttling when the executable cannot be hashed", async () => {
+    const file = path.join(dir, "pdftotext");
+    fs.writeFileSync(file, "bin");
+    fs.chmodSync(file, 0o111);
+    let probes = 0;
+    const sandbox: ConverterSandbox = {
+      run(request) {
+        if (!request.args.includes("-v")) return Promise.resolve(completed("t\f"));
+        probes += 1;
+        return Promise.resolve({ outcome: "failed", exitCode: 1, signal: null, stderr: "", guarantees: GUARANTEES });
+      },
+    };
+    const clock = 5_000_000;
+    const converter = createPdfTextConverter({ sandbox, executable: file, now: () => clock });
+    const first = converted(await converter.convert(textPdf(["a"]), LIMITS));
+    expect(first.converter.sha256).toBeNull();
+    await converter.convert(textPdf(["a"]), LIMITS);
+    await converter.convert(textPdf(["a"]), LIMITS);
+    expect(probes).toBe(1);
+  });
+
+  it("applies discovery's trust checks to a located path given as a string", async () => {
+    const file = path.join(dir, "pdftotext");
+    fs.writeFileSync(file, "bin");
+    fs.chmodSync(file, 0o777);
+    const { sandbox, requests } = fakeSandbox(completed("t\f"));
+    const converter = createPdfTextConverter({ sandbox, locate: () => Promise.resolve(file) });
+    expect(await converter.convert(textPdf(["a"]), LIMITS)).toEqual({
+      outcome: "unavailable",
+      converter: "pdftotext",
+      reason: "unsafe_mode",
+    });
+    expect(requests).toEqual([]);
   });
 });
 
