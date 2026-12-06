@@ -121,6 +121,18 @@ describe.skipIf(!supported)("beneath-root traversal", () => {
     expect(outcome).not.toBe("SECRET");
   });
 
+  it("never reads a directory that replaced the root after it was opened", async () => {
+    const dir = await openRoot();
+    renameSync(root, join(scratch, "root-moved"));
+    mkdirSync(root);
+    writeFileSync(join(root, "a.txt"), "REPLACED");
+    const outcome = await dir.opener.openBeneath("a.txt").then(
+      (bytes) => text(bytes),
+      (error: unknown) => (error instanceof OpenedResourceRefusal ? error.code : "other-error"),
+    );
+    expect(outcome).not.toBe("REPLACED");
+  });
+
   it("never returns outside bytes while a component is swapped for a symlink", async () => {
     mkdirSync(join(root, "d"));
     writeFileSync(join(root, "d", "f"), "inside-f");
