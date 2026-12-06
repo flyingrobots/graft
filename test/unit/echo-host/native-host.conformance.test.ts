@@ -6,6 +6,10 @@ import { HOST_CRATE, NATIVE_IDENTITY, buildHost, nativeHost } from "../../suppor
 
 const BUILD_TIMEOUT_MS = 600_000;
 
+const cargoMissing = spawnSync("cargo", ["--version"], { encoding: "utf8" }).status !== 0;
+const requireNative = process.env["GRAFT_REQUIRE_NATIVE_HOST"] === "1";
+
+function defineNativeSuite(): void {
 describe("native host build", () => {
   it("a default build carries no test hooks, so no flag can inject faults or identity", () => {
     const binary = buildHost(false);
@@ -39,3 +43,20 @@ runHostConformance({
   ...nativeHost(""),
   create: (options) => nativeHost(binary).create(options),
 });
+}
+
+if (cargoMissing && requireNative) {
+  // CI sets GRAFT_REQUIRE_NATIVE_HOST=1: a missing toolchain must fail, never skip.
+  describe("native host build", () => {
+    it("cargo is available (GRAFT_REQUIRE_NATIVE_HOST=1)", () => {
+      throw new Error("GRAFT_REQUIRE_NATIVE_HOST=1 but `cargo` is not on PATH; install a Rust toolchain");
+    });
+  });
+} else if (cargoMissing) {
+  // Local run without Rust: skip visibly, with the reason in the suite name.
+  describe.skip("native host (skipped: cargo not on PATH; set GRAFT_REQUIRE_NATIVE_HOST=1 to require it)", () => {
+    it("is skipped", () => undefined);
+  });
+} else {
+  defineNativeSuite();
+}
