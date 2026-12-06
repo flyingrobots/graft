@@ -368,10 +368,10 @@ describe("G8.9 migration completion", () => {
       id: "rewrite-two",
       records: ["data/a.json", "data/b.json", "data/extra.json"],
       apply: async ({ store }) => {
-        for (const [rel, gen] of [["data/a.json", 1], ["data/b.json", 1]] as const) {
+        for (const rel of ["data/a.json", "data/b.json"]) {
           const cur = await store.read(rel, any);
           if (cur.status === "ok" && (cur.data as { v: string }).v === "new") continue;
-          await store.write(rel, { v: "new" }, { expectedGeneration: gen });
+          await store.write(rel, { v: "new" }, { expectedGeneration: cur.status === "ok" ? cur.generation : 0 });
         }
         const extra = await store.read("data/extra.json", any);
         if (extra.status === "absent") await store.write("data/extra.json", { made: true }, { expectedGeneration: 0 });
@@ -484,11 +484,19 @@ describe("G8.9 migration completion", () => {
         expect(await rollbackManagedStore({ store: fresh(), steps: [step] })).toEqual({ status: "rolled-back", from: 1 });
         release();
         const outcome = await opener;
-        expect(outcome).toBeInstanceOf(StoreVersionRefusedError);
-        expect(await fresh().read("data/a.json", any)).toMatchObject({ data: { v: "old" } });
-        expect(await fresh().read("data/b.json", any)).toMatchObject({ data: { v: "old" } });
-        expect(await fresh().read("data/extra.json", any)).toEqual({ status: "absent" });
-        expect(await fresh().read(VERSION, any)).toMatchObject({ data: { major: 1 } });
+        if (!resume) {
+          expect(outcome).toBeInstanceOf(StoreVersionRefusedError);
+          expect(await fresh().read("data/a.json", any)).toMatchObject({ data: { v: "old" } });
+          expect(await fresh().read("data/b.json", any)).toMatchObject({ data: { v: "old" } });
+          expect(await fresh().read("data/extra.json", any)).toEqual({ status: "absent" });
+          expect(await fresh().read(VERSION, any)).toMatchObject({ data: { major: 1 } });
+        } else {
+          // An explicit resume migrates forward again, from restored records, to a consistent v2.
+          expect(outcome).toBe("opened");
+          expect(await fresh().read("data/a.json", any)).toMatchObject({ data: { v: "new" } });
+          expect(await fresh().read(VERSION, any)).toMatchObject({ data: { major: 2 } });
+          expect(await fresh().read(JOURNAL, any)).toMatchObject({ data: { phase: "committed" } });
+        }
       },
     );
   });

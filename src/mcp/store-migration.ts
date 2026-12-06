@@ -70,7 +70,7 @@ interface IdentityRecord {
 }
 
 interface Journal {
-  readonly phase: "begun" | "committed" | "rolled-back";
+  readonly phase: "begun" | "committed" | "rolling-back" | "rolled-back";
   readonly from: number;
   readonly to: number;
   readonly stepId: string;
@@ -111,7 +111,8 @@ function isBackup(value: unknown): value is Backup {
 function isJournal(value: unknown): value is Journal {
   return isObject(value)
     && onlyKeys(value, ["phase", "from", "to", "stepId", "backups"])
-    && (value["phase"] === "begun" || value["phase"] === "committed" || value["phase"] === "rolled-back")
+    && (value["phase"] === "begun" || value["phase"] === "committed"
+      || value["phase"] === "rolling-back" || value["phase"] === "rolled-back")
     && isMajor(value["from"])
     && isMajor(value["to"])
     && typeof value["stepId"] === "string"
@@ -161,6 +162,23 @@ async function assertIdentityVersion(store: RecordStore, supported: number): Pro
   }
 }
 
+/** Restore each backed-up record (removing ones that did not exist). Idempotent; fails closed on quarantine. */
+async function restoreBackups(store: RecordStore, backups: readonly Backup[]): Promise<void> {
+  for (const backup of backups) {
+    const current = await store.read(backup.path, (_v): _v is unknown => true, { failClosedOnQuarantine: true });
+    if (current.status === "quarantined") {
+      throw new StoreVersionRefusedError(`record ${backup.path} is quarantined; refusing to roll back over it`);
+    }
+    if (backup.generation === 0) {
+      if (current.status === "ok") await store.remove(backup.path, { expectedGeneration: current.generation });
+    } else if (current.status !== "ok" || !isDeepStrictEqual(current.data, backup.data)) {
+      await store.write(backup.path, backup.data, {
+        expectedGeneration: current.status === "ok" ? current.generation : 0,
+      });
+    }
+  }
+}
+
 function validateChain(steps: readonly MigrationStep[], from: number, target: number): void {
   for (let major = from; major < target; major += 1) {
     const matches = steps.filter((s) => s.from === major);
@@ -187,6 +205,21 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
     }
   }
   throw new StoreVersionRefusedError("the store kept changing under concurrent openers");
+
+  /**
+   * An opener that stalled inside `apply` may write migrated records after a rollback
+   * restored them. Its marker write then loses the compare-and-set; if the journal shows
+   * that rollback, put the records back so no migrated data outlives it.
+   */
+  async function undoLeakedApply(pending: Journal): Promise<void> {
+    const now = await store.read(JOURNAL_PATH, isJournal, { failClosedOnQuarantine: true });
+    if (now.status !== "ok") return;
+    const j = now.data;
+    const same = j.stepId === pending.stepId && j.from === pending.from && j.to === pending.to;
+    if (same && (j.phase === "rolling-back" || j.phase === "rolled-back")) {
+      await restoreBackups(store, j.backups);
+    }
+  }
 
   async function settle(): Promise<OpenManagedStoreResult | "again"> {
     const marker = await store.read(VERSION_PATH, isMarker, { failClosedOnQuarantine: true });
@@ -215,6 +248,10 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
       );
     }
 
+    if (journal.status === "ok" && journal.data.phase === "rolling-back") {
+      throw new StoreVersionRefusedError("a rollback is in progress; retry once it completes");
+    }
+
     if (journal.status === "ok" && journal.data.phase === "begun") {
       const pending = journal.data;
       const known = steps.find((s) => s.id === pending.stepId && s.from === pending.from && s.to === pending.to);
@@ -224,7 +261,12 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
       if (marker.data.major === pending.from) {
         validateChain(steps, pending.from, target);
         await known.apply({ store });
-        await store.write(VERSION_PATH, { major: pending.to, minor: 0 }, { expectedGeneration: marker.generation });
+        try {
+          await store.write(VERSION_PATH, { major: pending.to, minor: 0 }, { expectedGeneration: marker.generation });
+        } catch (error: unknown) {
+          if (error instanceof RecordGenerationConflictError) await undoLeakedApply(pending);
+          throw error;
+        }
         migratedFrom ??= pending.from;
       } else if (marker.data.major !== pending.to) {
         throw new StoreVersionRefusedError("the version marker disagrees with the interrupted migration");
@@ -289,8 +331,8 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
 /**
  * Revert the last journaled migration step: restore each backed-up record (removing
  * the ones that did not exist), move the marker back to `from`, and journal
- * `rolled-back`. Every stage is idempotent; a crash part-way leaves the journal as it
- * was, so the next open converges forward. Writes made to restored records after the
+ * `rolled-back`, after first journaling `rolling-back` so opens refuse during the restore.
+ * Every stage is idempotent; a crash part-way is finished by a rollback retry. Writes made to restored records after the
  * step committed are lost, so this is an explicit operator action.
  */
 export async function rollbackManagedStore(options: {
@@ -300,7 +342,9 @@ export async function rollbackManagedStore(options: {
   const { store, steps } = options;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     try {
-      return await rollbackOnce();
+      const outcome = await rollbackOnce();
+      if (outcome === "again") continue;
+      return outcome;
     } catch (error: unknown) {
       if (error instanceof RecordGenerationConflictError) continue;
       throw error;
@@ -308,7 +352,7 @@ export async function rollbackManagedStore(options: {
   }
   throw new StoreVersionRefusedError("the store kept changing under a concurrent writer during rollback");
 
-  async function rollbackOnce(): Promise<RollbackResult> {
+  async function rollbackOnce(): Promise<RollbackResult | "again"> {
     const marker = await store.read(VERSION_PATH, isMarker, { failClosedOnQuarantine: true });
     if (marker.status === "quarantined") throw new StoreVersionRefusedError("the version marker is malformed or quarantined");
     const journal = await store.read(JOURNAL_PATH, isJournal, { failClosedOnQuarantine: true });
@@ -319,7 +363,8 @@ export async function rollbackManagedStore(options: {
     const entry = journal.data;
     // A journal already rolled-back with the marker still at `to` is a rollback caught
     // between its two writes: finish it rather than report it done.
-    const unfinished = entry.phase === "rolled-back" && marker.data.major === entry.to;
+    const unfinished = entry.phase === "rolling-back"
+      || (entry.phase === "rolled-back" && marker.data.major === entry.to);
     if (entry.phase === "rolled-back" && !unfinished) return { status: "already-rolled-back", from: entry.from };
     const known = steps.find((s) => s.id === entry.stepId && s.from === entry.from && s.to === entry.to);
     if (known === undefined) {
@@ -328,19 +373,13 @@ export async function rollbackManagedStore(options: {
     if (marker.data.major !== entry.from && marker.data.major !== entry.to) {
       throw new StoreVersionRefusedError("the version marker disagrees with the journaled migration");
     }
-    for (const backup of entry.backups) {
-      const current = await store.read(backup.path, (_v): _v is unknown => true, { failClosedOnQuarantine: true });
-      if (current.status === "quarantined") {
-        throw new StoreVersionRefusedError(`record ${backup.path} is quarantined; refusing to roll back over it`);
-      }
-      if (backup.generation === 0) {
-        if (current.status === "ok") await store.remove(backup.path, { expectedGeneration: current.generation });
-      } else if (current.status !== "ok" || !isDeepStrictEqual(current.data, backup.data)) {
-        await store.write(backup.path, backup.data, {
-          expectedGeneration: current.status === "ok" ? current.generation : 0,
-        });
-      }
+    // Fence the restore phase: journal `rolling-back` first, so an open refuses while
+    // records are being restored and a crash here is finished by a retry.
+    if (entry.phase === "begun" || entry.phase === "committed") {
+      await store.write(JOURNAL_PATH, { ...entry, phase: "rolling-back" }, { expectedGeneration: journal.generation });
+      return "again";
     }
+    await restoreBackups(store, entry.backups);
     // Journal first, then the marker, each compare-and-set. Once the journal says
     // rolled-back, an opener that sees the marker still at `to` refuses, so it cannot
     // migrate forward in the gap. A stale opener's marker write moves the marker
@@ -348,7 +387,7 @@ export async function rollbackManagedStore(options: {
     // restores the records again and completes. Always rewrite the marker at its read
     // generation, even when it already equals `from`, to fence an opener that read it
     // before rollback began.
-    if (entry.phase !== "rolled-back") {
+    if (entry.phase === "rolling-back") {
       await store.write(JOURNAL_PATH, { ...entry, phase: "rolled-back" }, { expectedGeneration: journal.generation });
     }
     await store.write(VERSION_PATH, { major: entry.from, minor: 0 }, { expectedGeneration: marker.generation });
