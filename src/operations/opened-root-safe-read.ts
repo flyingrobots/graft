@@ -14,7 +14,10 @@ export interface OpenedRootReadBasis {
 
 export interface OpenedRootSafeReadResult {
   readonly read: SafeReadResult;
-  /** Null when no bytes were observed (the opener refused or the file is absent). */
+  /**
+   * Null unless the projection delivered content or an outline. A refused read
+   * must not reveal the digest or size of bytes policy withheld.
+   */
   readonly basis: OpenedRootReadBasis | null;
   readonly resourceScope: OpenedRootScope;
 }
@@ -47,12 +50,12 @@ export async function safeReadOpenedRoot(
     };
   }
   const read = await safeRead(observed, options);
+  const delivered = read.projection === "content" || read.projection === "outline";
   return {
     read,
-    basis: {
-      digest: `sha256:${sha256Hex(observed.bytes)}`,
-      bytes: observed.bytes.byteLength,
-    },
+    basis: delivered
+      ? { digest: `sha256:${sha256Hex(observed.bytes)}`, bytes: observed.bytes.byteLength }
+      : null,
     resourceScope,
   };
 }

@@ -103,6 +103,20 @@ describe.skipIf(!supported)("safe_read through opened roots", () => {
     }, { codec })).toEqual({ ok: false, reason: "not-granted" });
   });
 
+  it("refuses a root the credential does not hold even when the issuer would allow it", async () => {
+    const { sessions, opened, deps } = build();
+    const grant = sessions.issue({ roots: [serverDir], ttlMs: 1000 });
+    const other = sessions.issue({ roots: [siblingDir], ttlMs: 1000 });
+    const sibling = await hold(opened, other.grantId, siblingDir);
+    const real = deps.issuer.forResolution.bind(deps.issuer);
+    // Make the issuer say yes by issuing for the sibling's own credential.
+    const stub = { forResolution: () => real(other.credential, resolutionFor(sibling.rootId), { operationId: "op", rule: "r", rootId: sibling.rootId }) } as unknown as ReceiptIssuer;
+    const outcome = await safeReadThroughOpenedRoot({ ...deps, issuer: stub }, {
+      credential: grant.credential, resolution: resolutionFor(sibling.rootId), path: "src/c.ts", operationId: "op_1",
+    }, { codec });
+    expect(outcome).toEqual({ ok: false, reason: "not-granted" });
+  });
+
   it("refuses an object handle id used as a root", async () => {
     const { sessions, opened, deps } = build();
     const grant = sessions.issue({ roots: [serverDir], ttlMs: 1000 });

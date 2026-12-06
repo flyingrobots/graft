@@ -59,11 +59,36 @@ describe("safeReadOpenedRoot", () => {
     expect(result.basis?.digest).toBe(sha(versions[0]!));
   });
 
-  it("applies read policy to the observed bytes and still reports their basis", async () => {
+  it("applies read policy to the observed bytes and withholds their basis", async () => {
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]);
     const result = await safeReadOpenedRoot(new OpenedRoot("r", opener({ "logo.png": bytes })), "logo.png", { codec });
     expect(result.read.projection).toBe("refused");
-    expect(result.basis).toEqual({ digest: sha(bytes), bytes: 6 });
+    expect(result.basis).toBeNull();
+    expect(JSON.stringify(result)).not.toContain(sha(bytes));
+  });
+
+  it("withholds the basis of a graftignored file", async () => {
+    const bytes = enc("TOKEN=hunter2\n");
+    const result = await safeReadOpenedRoot(new OpenedRoot("r", opener({ "secret.ts": bytes })), "secret.ts", {
+      codec,
+      graftignorePatterns: ["secret.ts"],
+    });
+    expect(result.read.projection).toBe("refused");
+    expect(result.basis).toBeNull();
+  });
+
+  it("withholds the basis of a banned lockfile", async () => {
+    const bytes = enc("{}\n");
+    const result = await safeReadOpenedRoot(new OpenedRoot("r", opener({ "package-lock.json": bytes })), "package-lock.json", { codec });
+    expect(result.read.projection).toBe("refused");
+    expect(result.basis).toBeNull();
+  });
+
+  it("keeps the basis when the projection is an outline", async () => {
+    const bytes = enc(Array.from({ length: 700 }, (_, i) => `export const v${String(i)} = ${String(i)};`).join("\n") + "\n");
+    const result = await safeReadOpenedRoot(new OpenedRoot("r", opener({ "big.ts": bytes })), "big.ts", { codec });
+    expect(result.read.projection).toBe("outline");
+    expect(result.basis).toEqual({ digest: sha(bytes), bytes: bytes.byteLength });
   });
 
   it("refuses invalid UTF-8 content without substituting characters", async () => {
@@ -72,6 +97,7 @@ describe("safeReadOpenedRoot", () => {
     expect(result.read.projection).toBe("refused");
     expect(result.read.reason).toBe("INVALID_UTF8");
     expect(result.read.content).toBeUndefined();
+    expect(result.basis).toBeNull();
   });
 
   it.each(["SYMLINK_REFUSED", "SPECIAL_FILE", "TOO_LARGE", "MOUNT_CROSSING", "TRAVERSAL_UNSUPPORTED", "ROOT_CHANGED", "PATH_OUTSIDE_ROOT"] as const)(
