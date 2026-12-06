@@ -23,6 +23,22 @@ export class HostOwnedError extends Error {
 export class HostOwnerCorruptError extends Error {}
 export class HostNotRunningError extends Error {}
 
+/** What a host's `hello` must report; any difference refuses the host (threat model E6, M5). */
+export interface ExpectedHostIdentity {
+  readonly protocol: string;
+  readonly binary: string;
+  readonly echoPin: string;
+  readonly package: string;
+}
+
+/** The host answered `hello` with another identity; the daemon refuses it with `protocol-mismatch` and runs no fallback. */
+export class HostIdentityMismatchError extends Error {
+  readonly code = "protocol-mismatch";
+  constructor(readonly fields: readonly string[]) {
+    super(`The host's hello identity does not match the release (protocol-mismatch: ${fields.join(", ")})`);
+  }
+}
+
 export interface HostInfo {
   readonly repositoryId: string;
   readonly namespace: string;
@@ -43,6 +59,8 @@ export interface HostSupervisorOptions {
   readonly stateDir: string;
   /** Path of the graft-echo-host binary. */
   readonly binary: string;
+  /** The identity the host must report in `hello`, fixed or per registration. A mismatch refuses the host. */
+  readonly expectedIdentity: ExpectedHostIdentity | ((entry: RegistryEntry) => ExpectedHostIdentity);
   /** Extra launch arguments for one registration's host. */
   readonly hostArgs?: (entry: RegistryEntry) => readonly string[];
   /** How long a host may take to exit after its stdin closes before it is killed; default 5 s. */
@@ -55,6 +73,7 @@ const OWNER_FORMAT = "graft.host-owner/1";
 const OWNER_KEYS = ["daemonId", "daemonPid", "format", "hostPid"];
 const CLAIM_WAIT_MS = 30_000;
 const CLAIM_STALE_MS = 60_000;
+const MAX_LINE_CHARS = 4 * 1024 * 1024;
 const HANDSHAKE = { protocol: "graft-echo-host/1", kind: "hello", body: { client: "graft" } } as const;
 
 interface OwnerRecord {
@@ -98,6 +117,7 @@ class RunningHost {
   readonly pending = new Map<number, { resolve: (f: HostFrame) => void; reject: (e: Error) => void }>();
   private nextId = 1;
   private partial = "";
+  private overflowed = false;
   gone = false;
   readonly exited: Promise<void>;
 
@@ -105,6 +125,8 @@ class RunningHost {
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => { this.onData(chunk); });
     child.stdin?.on("error", () => undefined);
+    // A post-spawn child error must not become an uncaught daemon exception; exit settles the host.
+    child.on("error", () => undefined);
     this.exited = new Promise<void>((resolve) => {
       child.on("exit", () => {
         this.gone = true;
@@ -116,7 +138,19 @@ class RunningHost {
   }
 
   private onData(chunk: string): void {
+    if (this.overflowed) {
+      const at = chunk.indexOf("\n");
+      if (at < 0) return;
+      this.overflowed = false;
+      chunk = chunk.slice(at + 1);
+    }
     this.partial += chunk;
+    if (!this.partial.includes("\n") && this.partial.length > MAX_LINE_CHARS) {
+      // An unterminated line past the cap is dropped, never buffered without bound.
+      this.partial = "";
+      this.overflowed = true;
+      return;
+    }
     for (let at = this.partial.indexOf("\n"); at >= 0; at = this.partial.indexOf("\n")) {
       const line = this.partial.slice(0, at);
       this.partial = this.partial.slice(at + 1);
@@ -245,6 +279,10 @@ export class HostSupervisor {
     try {
       const frame = await host.send(HANDSHAKE);
       if (frame["stage"] !== "settled") throw new Error("The host refused its handshake");
+      const expected = typeof this.options.expectedIdentity === "function" ? this.options.expectedIdentity(entry) : this.options.expectedIdentity;
+      const body = (typeof frame["body"] === "object" && frame["body"] !== null ? frame["body"] : {}) as Record<string, unknown>;
+      const mismatched = (["protocol", "binary", "echoPin", "package"] as const).filter((f) => body[f] !== expected[f]);
+      if (mismatched.length > 0) throw new HostIdentityMismatchError(mismatched);
     } catch (error) {
       await this.terminate(host);
       throw error;

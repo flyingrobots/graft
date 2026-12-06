@@ -3,9 +3,10 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { buildHost } from "../../support/echo-host/process-host.js";
+import { buildHost, NATIVE_IDENTITY } from "../../support/echo-host/process-host.js";
 import { RepositoryRegistry, type RegistryEntry } from "../../../src/daemon/repository-registry.js";
 import {
+  HostIdentityMismatchError,
   HostNotRunningError,
   HostOwnedError,
   HostOwnerCorruptError,
@@ -40,6 +41,9 @@ async function until(check: () => boolean, ms = 15_000): Promise<boolean> {
   }
   return check();
 }
+
+const PROTOCOL = "graft-echo-host/1";
+const identityFor = (repositoryId: string) => ({ protocol: PROTOCOL, ...NATIVE_IDENTITY, binary: `host-of-${repositoryId}` });
 
 const hello = { protocol: "graft-echo-host/1", kind: "hello", body: { client: "graft" } } as const;
 const bodyBinary = (frame: Record<string, unknown>): unknown => (frame["body"] as { binary?: unknown }).binary;
@@ -77,6 +81,7 @@ describe.skipIf(cargoMissing)("HostSupervisor (B1' T9)", () => {
       registry: new RepositoryRegistry({ stateDir }),
       stateDir,
       binary,
+      expectedIdentity: (entry: RegistryEntry) => identityFor(entry.repositoryId),
       hostArgs: (entry: RegistryEntry) => ["--identity-binary", `host-of-${entry.repositoryId}`],
     });
     supervisors.push(s);
@@ -172,7 +177,7 @@ describe.skipIf(cargoMissing)("HostSupervisor (B1' T9)", () => {
       import { RepositoryRegistry } from ${JSON.stringify(path.resolve("src/daemon/repository-registry.ts"))};
       import { HostSupervisor, HostOwnedError } from ${JSON.stringify(path.resolve("src/daemon/host-supervisor.ts"))};
       const [stateDir, target, binary] = process.argv.slice(2);
-      const s = new HostSupervisor({ registry: new RepositoryRegistry({ stateDir }), stateDir, binary });
+      const s = new HostSupervisor({ registry: new RepositoryRegistry({ stateDir }), stateDir, binary, expectedIdentity: ${JSON.stringify({ protocol: PROTOCOL, ...NATIVE_IDENTITY, binary: "graft-echo-host 0.1.0" })} });
       try {
         const info = await s.start(target);
         console.log(JSON.stringify({ ok: true, hostPid: info.hostPid }));
@@ -278,6 +283,88 @@ describe.skipIf(cargoMissing)("HostSupervisor (B1' T9)", () => {
     await expect(d.start(repo)).rejects.toBeInstanceOf(HostOwnerCorruptError);
     expect(fs.readFileSync(ownerFile(entry.namespace), "utf8")).toBe(content);
     expect(d.list()).toEqual([]);
+  }, 60_000);
+
+  /** A scripted stand-in host: answers `hello` with the given stage and body, optionally ignoring stdin close. */
+  function fakeHost(opts: { stage?: string; body?: Record<string, unknown>; lingerOnClose?: boolean }): string {
+    const file = path.join(root, `fake-host-${String(Math.random()).slice(2)}.mjs`);
+    const body = { protocol: PROTOCOL, ...NATIVE_IDENTITY, limits: {}, ...opts.body };
+    fs.writeFileSync(file, `#!${process.execPath}
+let buf = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (c) => {
+  buf += c;
+  for (let i = buf.indexOf("\\n"); i >= 0; i = buf.indexOf("\\n")) {
+    const req = JSON.parse(buf.slice(0, i));
+    buf = buf.slice(i + 1);
+    process.stdout.write(JSON.stringify({ requestId: req.requestId, stage: ${JSON.stringify(opts.stage ?? "settled")}, final: true, body: ${JSON.stringify(body)} }) + "\\n");
+  }
+});
+${opts.lingerOnClose === true ? 'process.stdin.on("end", () => { setInterval(() => undefined, 1000); });' : ""}
+`, { mode: 0o755 });
+    return file;
+  }
+
+  function daemonWith(fake: string, extra: { stopGraceMs?: number } = {}): HostSupervisor {
+    const s = new HostSupervisor({
+      registry: new RepositoryRegistry({ stateDir }),
+      stateDir,
+      binary: fake,
+      expectedIdentity: { protocol: PROTOCOL, ...NATIVE_IDENTITY },
+      ...extra,
+    });
+    supervisors.push(s);
+    return s;
+  }
+
+  it.each(["protocol", "binary", "echoPin", "package"])("refuses a host whose hello reports another %s, kills it and records no owner (E6, M5)", async (field) => {
+    const repo = makeRepo("a");
+    const entry = await new RepositoryRegistry({ stateDir }).register(repo);
+    const d = daemonWith(fakeHost({ body: { [field]: "other" } }));
+    const refusal = await d.start(repo).catch((e: unknown) => e);
+    expect(refusal).toBeInstanceOf(HostIdentityMismatchError);
+    expect((refusal as HostIdentityMismatchError).code).toBe("protocol-mismatch");
+    expect((refusal as HostIdentityMismatchError).fields).toEqual([field]);
+    expect(d.list()).toEqual([]);
+    expect(fs.existsSync(ownerFile(entry.namespace))).toBe(false);
+    await expect(d.request(repo, hello)).rejects.toBeInstanceOf(HostNotRunningError);
+  }, 60_000);
+
+  it("refuses a host whose hello does not settle even when its identity matches", async () => {
+    const repo = makeRepo("a");
+    const d = daemonWith(fakeHost({ stage: "rejected" }));
+    const refusal = await d.start(repo).catch((e: unknown) => e);
+    expect(refusal).toBeInstanceOf(Error);
+    expect(refusal).not.toBeInstanceOf(HostIdentityMismatchError);
+    expect(d.list()).toEqual([]);
+  }, 60_000);
+
+  it("stop kills a host that ignores its stdin closing, after the grace period", async () => {
+    const repo = makeRepo("a");
+    const d = daemonWith(fakeHost({ lingerOnClose: true }), { stopGraceMs: 200 });
+    const info = await d.start(repo);
+    expect(alive(info.hostPid)).toBe(true);
+    await d.stop();
+    expect(await until(() => !alive(info.hostPid))).toBe(true);
+    expect(d.list()).toEqual([]);
+  }, 30_000);
+
+  it("refuses while the owner daemon is dead but its host is still alive", async () => {
+    const repo = makeRepo("a");
+    const entry = await new RepositoryRegistry({ stateDir }).register(repo);
+    const deadPid = Number(spawnSync(process.execPath, ["-p", "process.pid"], { encoding: "utf8" }).stdout.trim());
+    const survivor = spawn(process.execPath, ["-e", "setInterval(() => undefined, 1000)"], { stdio: "ignore" });
+    try {
+      fs.mkdirSync(path.join(stateDir, "hosts"), { recursive: true });
+      fs.writeFileSync(ownerFile(entry.namespace), JSON.stringify({ format: "graft.host-owner/1", daemonId: "gone", daemonPid: deadPid, hostPid: survivor.pid }));
+      const d = daemon();
+      const refusal = await d.start(repo).catch((e: unknown) => e);
+      expect(refusal).toBeInstanceOf(HostOwnedError);
+      expect((refusal as HostOwnedError).hostPid).toBe(survivor.pid);
+      expect(d.list()).toEqual([]);
+    } finally {
+      survivor.kill("SIGKILL");
+    }
   }, 60_000);
 
   it("stopping the daemon stops every host and is idempotent", async () => {

@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   linked worktrees included), and stops the hosts with the daemon. A second
   daemon on an owned registration refuses with `HostOwnedError`; a daemon killed
   without cleanup leaves no live host because the host exits when its stdin
-  closes. Nothing in the daemon calls it yet, and the WAL lease proof is T10.
+  closes. A host whose `hello` identity differs from the expected one is killed
+  and refused with `protocol-mismatch`. Nothing in the daemon calls it yet, and the WAL lease proof is T10.
 
 - **Generated package registration (internal, B1' T4)**: the native host links
   Echo `d1701c13`, installs a Wesley-generated package through
