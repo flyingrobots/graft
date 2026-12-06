@@ -40,18 +40,29 @@ export async function requireFeatureCoverage(assessor: SelectionAssessor, reques
         candidates: a.candidates.map((c) => ({ historyBindingId: c.historyBindingId, trackingScopeId: c.trackingScopeId })),
       };
     case "assessed": {
-      if (a.satisfied) return { status: "covered", assessment: a };
       const from = point(a.coverage.from);
       const through = point(a.coverage.through);
+      const coverage: HistoryCoverage = {
+        basis: a.coverage.basis,
+        ...(from === undefined ? {} : { from }),
+        ...(through === undefined ? {} : { through }),
+        continuity: a.coverage.continuity,
+      };
+      if (a.satisfied) {
+        return {
+          status: "covered",
+          assessment: {
+            status: "assessed", rule: a.rule, stale: a.stale,
+            ...(a.scopeCompleteness === "insufficient" ? { scopeCompleteness: a.scopeCompleteness, code: a.code } : { scopeCompleteness: a.scopeCompleteness }),
+            temporalCompleteness: a.temporalCompleteness, coverage,
+            requirement: { ...a.requirement }, satisfied: a.satisfied, shortfalls: [...a.shortfalls],
+          },
+        };
+      }
       return {
         status: "error", code: "INSUFFICIENT_HISTORY_COVERAGE", feature: a.requirement.feature,
         shortfalls: [...a.shortfalls], scopeCompleteness: a.scopeCompleteness, temporalCompleteness: a.temporalCompleteness, stale: a.stale,
-        coverage: {
-          basis: a.coverage.basis,
-          ...(from === undefined ? {} : { from }),
-          ...(through === undefined ? {} : { through }),
-          continuity: a.coverage.continuity,
-        },
+        coverage,
       };
     }
   }
