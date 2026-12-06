@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { types } from "node:util";
 import { createOwnerTokenLock, type OwnerTokenLock } from "../mcp/owner-token-lock.js";
 import type { RegistryEntry, RepositoryRegistry } from "./repository-registry.js";
 
@@ -61,7 +62,7 @@ export interface HostSupervisorOptions {
   readonly binary: string;
   /** The identity the host must report in `hello`, fixed or per registration. A mismatch refuses the host. */
   readonly expectedIdentity: ExpectedHostIdentity | ((entry: RegistryEntry) => ExpectedHostIdentity);
-  /** Extra launch arguments for one registration's host. */
+  /** Extra launch arguments for one registration's host. The supervisor always adds `--indexer` itself (T12). */
   readonly hostArgs?: (entry: RegistryEntry) => readonly string[];
   /** How long a host may take to exit after its stdin closes before it is killed; default 5 s. */
   readonly stopGraceMs?: number;
@@ -171,9 +172,19 @@ class RunningHost {
     }
   }
 
+  /** A refusal built here for a request that must not reach the host; `unauthorized` is the only one. */
+  refusal(): HostFrame {
+    return { protocol: "graft-echo-host/1", requestId: this.nextId++, stage: "refused", final: true, code: "unauthorized", body: {} };
+  }
+
   send(request: HostRequest): Promise<HostFrame> {
     if (this.gone) return Promise.reject(new HostNotRunningError("The host exited"));
-    const requestId = this.nextId++;
+    const copy = snapshotPlain(request);
+    if (copy === null) return Promise.reject(new Error("The request is not plain data"));
+    const requestId = this.nextId;
+    const line = encodeFrame(copy, requestId);
+    if (line === null) return Promise.reject(new Error("The request exceeds the frame size limit"));
+    this.nextId++;
     return new Promise<HostFrame>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
@@ -183,7 +194,7 @@ class RunningHost {
         resolve: (f) => { clearTimeout(timer); resolve(f); },
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
-      this.child.stdin?.write(`${JSON.stringify({ ...request, requestId })}\n`);
+      this.child.stdin?.write(line);
     });
   }
 }
@@ -213,11 +224,33 @@ export class HostSupervisor {
     return attempt;
   }
 
+  /**
+   * The session path (B1' T12). A role belongs to the connection origin, never
+   * to a request: only `hello` and `status` are forwarded, and every other
+   * kind, `submit` included, is refused `unauthorized` here without reaching
+   * the host. An allowlist, so a new kind stays refused until added on purpose.
+   */
   async request(target: string, request: HostRequest): Promise<HostFrame> {
+    const host = this.runningHost(target);
+    const snapshot = snapshotSessionRequest(request);
+    if (snapshot === null) return host.refusal();
+    return host.send(snapshot);
+  }
+
+  /**
+   * The daemon's committed-history indexer path: the only way a `submit`
+   * reaches the host, which this supervisor launches as the indexer. Hand
+   * client-reachable code `request`, never this method.
+   */
+  async indexerRequest(target: string, request: HostRequest): Promise<HostFrame> {
+    return this.runningHost(target).send(request);
+  }
+
+  private runningHost(target: string): RunningHost {
     const entry = this.options.registry.lookup(target);
     const host = entry === null ? undefined : this.hosts.get(entry.repositoryId);
     if (host === undefined || host.gone) throw new HostNotRunningError("No host is running for this repository");
-    return host.send(request);
+    return host;
   }
 
   async stop(): Promise<void> {
@@ -270,7 +303,7 @@ export class HostSupervisor {
   }
 
   private async spawnHost(entry: RegistryEntry): Promise<RunningHost> {
-    const child = spawn(this.options.binary, [...(this.options.hostArgs?.(entry) ?? [])], { stdio: ["pipe", "pipe", "inherit"] });
+    const child = spawn(this.options.binary, [...(this.options.hostArgs?.(entry) ?? []), "--indexer"], { stdio: ["pipe", "pipe", "inherit"] });
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
       child.once("error", reject);
@@ -315,6 +348,165 @@ export class HostSupervisor {
       // absent or not ours: nothing of ours to remove
     }
   }
+}
+
+const SESSION_KINDS: readonly unknown[] = ["hello", "status"];
+
+const MAX_DEPTH = 16;
+const MAX_NODES = 10_000;
+
+/**
+ * A deep copy of the caller's request into plain data, or null when anything
+ * in it is not plain JSON data: an accessor, a function, a `toJSON` or
+ * `__proto__` key, a Symbol key, a non-plain object (Proxy, class instance,
+ * Date, Map), a non-finite number, or a value past the depth or size bound.
+ * Each own property is read once, through its descriptor. The caller's object
+ * is never read again: admission and the wire bytes both come from this copy.
+ */
+function snapshotSessionRequest(request: unknown): HostRequest | null {
+  const record = snapshotPlain(request);
+  if (record === null || !SESSION_KINDS.includes(record["kind"])) return null;
+  return record as unknown as HostRequest;
+}
+
+function snapshotPlain(request: unknown): Record<string, unknown> | null {
+  const copy = plainCopy(request, 0, { nodes: 0 });
+  if (copy === null || typeof copy !== "object" || Array.isArray(copy)) return null;
+  return copy as Record<string, unknown>;
+}
+
+const MAX_FRAME_BYTES = 1_048_576;
+
+/**
+ * The wire line for a frozen plain-data snapshot plus `requestId`, or null when
+ * it is over the frame limit. Written here rather than by JSON.stringify so no
+ * `toJSON` (own, or on Object, Array or String prototypes) and no inherited
+ * property can run or be read: only own descriptors of the snapshot are used.
+ */
+function encodeFrame(snapshot: Record<string, unknown>, requestId: number): string | null {
+  const parts: string[] = [];
+  let size = 0;
+  const emit = (text: string): boolean => {
+    parts.push(text);
+    size += text.length;
+    return size <= MAX_FRAME_BYTES;
+  };
+  const walk = (value: unknown): boolean => {
+    if (value === null) return emit("null");
+    if (typeof value === "string") return emitString(value, emit);
+    if (typeof value === "number") return emit(String(value === 0 ? 0 : value));
+    if (typeof value === "boolean") return emit(value ? "true" : "false");
+    if (Array.isArray(value)) {
+      if (!emit("[")) return false;
+      for (let i = 0; i < value.length; i++) {
+        if (i > 0 && !emit(",")) return false;
+        if (!walk(Object.getOwnPropertyDescriptor(value, String(i))?.value)) return false;
+      }
+      return emit("]");
+    }
+    if (typeof value !== "object") return false;
+    if (!emit("{")) return false;
+    let first = true;
+    for (const key of Object.getOwnPropertyNames(value)) {
+      if (!first && !emit(",")) return false;
+      first = false;
+      if (!emitString(key, emit) || !emit(":")) return false;
+      if (!walk(Object.getOwnPropertyDescriptor(value, key)?.value)) return false;
+    }
+    return emit("}");
+  };
+  if (!emit(`{"requestId":${String(requestId)}`)) return null;
+  for (const key of Object.getOwnPropertyNames(snapshot)) {
+    if (key === "requestId") continue;
+    if (!emit(",") || !emitString(key, emit) || !emit(":")) return null;
+    if (!walk(Object.getOwnPropertyDescriptor(snapshot, key)?.value)) return null;
+  }
+  if (!emit("}\n")) return null;
+  const line = parts.join("");
+  return Buffer.byteLength(line, "utf8") <= MAX_FRAME_BYTES ? line : null;
+}
+
+function emitString(value: string, emit: (text: string) => boolean): boolean {
+  if (value.length > MAX_FRAME_BYTES) return false;
+  let out = '"';
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    if (c === 0x22) out += '\\"';
+    else if (c === 0x5c) out += "\\\\";
+    else if (c < 0x20 || (c >= 0xd800 && c <= 0xdfff && !isPairedSurrogate(value, i))) out += `\\u${c.toString(16).padStart(4, "0")}`;
+    else out += value.charAt(i);
+  }
+  return emit(`${out}"`);
+}
+
+function isPairedSurrogate(value: string, i: number): boolean {
+  const c = value.charCodeAt(i);
+  if (c <= 0xdbff) {
+    const next = value.charCodeAt(i + 1);
+    return next >= 0xdc00 && next <= 0xdfff;
+  }
+  const prev = value.charCodeAt(i - 1);
+  return prev >= 0xd800 && prev <= 0xdbff;
+}
+
+const REFUSED = Symbol("refused");
+
+function plainCopy(value: unknown, depth: number, budget: { nodes: number }): unknown {
+  const copy = copyValue(value, depth, budget);
+  return copy === REFUSED ? null : copy;
+}
+
+function copyValue(value: unknown, depth: number, budget: { nodes: number }): unknown {
+  if (++budget.nodes > MAX_NODES || depth > MAX_DEPTH) return REFUSED;
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number") return Number.isFinite(value) ? value : REFUSED;
+  if (typeof value !== "object") return REFUSED;
+  if (types.isProxy(value)) return REFUSED;
+  let proto: unknown;
+  try {
+    proto = Object.getPrototypeOf(value);
+    if (Array.isArray(value)) return copyArray(value, depth, budget);
+  } catch {
+    return REFUSED;
+  }
+  if (proto !== Object.prototype && proto !== null) return REFUSED;
+  try {
+    const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    if (Object.getOwnPropertySymbols(value).length > 0) return REFUSED;
+    for (const key of Object.getOwnPropertyNames(value)) {
+      if (key === "toJSON" || key === "__proto__") return REFUSED;
+      const d = Object.getOwnPropertyDescriptor(value, key);
+      if (d === undefined || !("value" in d)) return REFUSED;
+      if (d.enumerable !== true) continue;
+      const child = copyValue(d.value, depth + 1, budget);
+      if (child === REFUSED) return REFUSED;
+      Object.defineProperty(out, key, { value: child, enumerable: true, writable: true, configurable: true });
+    }
+    return Object.freeze(out);
+  } catch {
+    return REFUSED;
+  }
+}
+
+function copyArray(value: readonly unknown[], depth: number, budget: { nodes: number }): unknown {
+  if (Object.getPrototypeOf(value) !== Array.prototype) return REFUSED;
+  if (Object.getOwnPropertySymbols(value).length > 0) return REFUSED;
+  const out: unknown[] = [];
+  const keys = Object.getOwnPropertyNames(value);
+  for (const key of keys) {
+    if (key === "length") continue;
+    if (key === "toJSON" || !/^(0|[1-9]\d*)$/.test(key)) return REFUSED;
+  }
+  const length = value.length;
+  if (length !== keys.length - 1 || length > MAX_NODES) return REFUSED;
+  for (let i = 0; i < length; i++) {
+    const d = Object.getOwnPropertyDescriptor(value, String(i));
+    if (d === undefined || !("value" in d)) return REFUSED;
+    const child = copyValue(d.value, depth + 1, budget);
+    if (child === REFUSED) return REFUSED;
+    out.push(child);
+  }
+  return Object.freeze(out);
 }
 
 function info(host: RunningHost): HostInfo {
