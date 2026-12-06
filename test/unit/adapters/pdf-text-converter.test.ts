@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { createDarwinConverterSandbox } from "../../../src/adapters/darwin-converter-sandbox.js";
 import {
   createPdfTextConverter,
+  discoverPdftotext,
   findPdftotext,
   type PdfTextResult,
 } from "../../../src/adapters/pdf-text-converter.js";
@@ -106,7 +107,7 @@ describe("adapters: pdf text converter result shaping", () => {
     expect(result.pages).toBe(2);
     expect(result.textCoverage).toBe("full");
     expect(result.warnings).toEqual([]);
-    expect(result.converter).toEqual({ name: "pdftotext", version: "26.12.0" });
+    expect(result.converter).toEqual({ name: "pdftotext", version: "26.12.0", sha256: null });
     expect(result.artifactSha256).toBe(
       crypto.createHash("sha256").update("Hello page one\n\fSecond page\n\f").digest("hex"),
     );
@@ -165,7 +166,7 @@ describe("adapters: pdf text converter result shaping", () => {
   it("reports an unknown version rather than omitting identity when the probe fails", async () => {
     const { sandbox } = fakeSandbox(completed("text\f"), "garbage");
     const result = converted(await createPdfTextConverter({ sandbox, executable: "/x" }).convert(textPdf(["a"]), LIMITS));
-    expect(result.converter).toEqual({ name: "pdftotext", version: "unknown" });
+    expect(result.converter).toEqual({ name: "pdftotext", version: "unknown", sha256: null });
   });
 });
 
@@ -187,6 +188,142 @@ describe("adapters: pdftotext discovery", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("adapters: pdftotext discovery trust", () => {
+  let dir = "";
+  beforeEach(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graft-pdftotext-trust-")));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  function executable(name: string, mode: number): string {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, "#!/bin/sh\n");
+    fs.chmodSync(file, mode);
+    return file;
+  }
+  const me = process.getuid?.() ?? 0;
+
+  it("accepts a target owned by the current user and not group- or world-writable", async () => {
+    const good = executable("good", 0o755);
+    expect(await discoverPdftotext([good], { uid: me })).toEqual({ outcome: "found", executable: good });
+  });
+
+  it("refuses a target owned by neither root nor the current user, with a typed reason", async () => {
+    const file = executable("foreign", 0o755);
+    const result = await discoverPdftotext([file], { uid: me + 1 });
+    // Root owns it only if the suite runs as root, where the owner rule cannot be exercised.
+    if (me === 0) return;
+    expect(result).toEqual({ outcome: "unsafe", path: file, reason: "unsafe_owner" });
+    expect(await findPdftotext([file], { uid: me + 1 })).toBeNull();
+  });
+
+  it.each([0o775, 0o757, 0o777])("refuses a target with mode %o that others can write", async (mode) => {
+    const file = executable("writable", mode);
+    expect(await discoverPdftotext([file], { uid: me })).toEqual({
+      outcome: "unsafe",
+      path: file,
+      reason: "unsafe_mode",
+    });
+  });
+
+  it("judges the symlink's resolved target, not the link", async () => {
+    const target = executable("target", 0o777);
+    const link = path.join(dir, "link");
+    fs.symlinkSync(target, link);
+    expect(await discoverPdftotext([link], { uid: me })).toMatchObject({ outcome: "unsafe", path: target });
+  });
+
+  it("skips an unsafe candidate only when a later safe one exists, and reports unsafe over missing", async () => {
+    const bad = executable("bad", 0o777);
+    const good = executable("good", 0o755);
+    expect(await discoverPdftotext([bad, good], { uid: me })).toEqual({ outcome: "found", executable: good });
+    expect(await discoverPdftotext([path.join(dir, "none"), bad], { uid: me })).toMatchObject({
+      outcome: "unsafe",
+    });
+    expect(await discoverPdftotext([path.join(dir, "none")], { uid: me })).toEqual({ outcome: "missing" });
+  });
+});
+
+describe("adapters: pdftotext identity and re-resolution", () => {
+  let dir = "";
+  beforeEach(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graft-pdftotext-id-")));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("records the SHA-256 of the executable alongside the version", async () => {
+    const file = path.join(dir, "pdftotext");
+    fs.writeFileSync(file, "binary-one");
+    const { sandbox } = fakeSandbox(completed("t\f"));
+    const result = converted(await createPdfTextConverter({ sandbox, executable: file }).convert(textPdf(["a"]), LIMITS));
+    expect(result.converter.sha256).toBe(crypto.createHash("sha256").update("binary-one").digest("hex"));
+  });
+
+  it("retries the version probe after a transient failure instead of caching unknown", async () => {
+    const calls: string[][] = [];
+    let probes = 0;
+    const sandbox: ConverterSandbox = {
+      run(request) {
+        calls.push([...request.args]);
+        if (request.args.includes("-v")) {
+          probes += 1;
+          if (probes === 1) {
+            return Promise.resolve({ outcome: "failed", exitCode: 1, signal: null, stderr: "", guarantees: GUARANTEES });
+          }
+          return Promise.resolve({
+            outcome: "completed",
+            stdout: new Uint8Array(),
+            stderr: "pdftotext version 26.12.0\n",
+            stderrTruncated: false,
+            guarantees: GUARANTEES,
+          });
+        }
+        return Promise.resolve(completed("t\f"));
+      },
+    };
+    const converter = createPdfTextConverter({ sandbox, executable: "/x" });
+    expect(converted(await converter.convert(textPdf(["a"]), LIMITS)).converter.version).toBe("unknown");
+    expect(converted(await converter.convert(textPdf(["a"]), LIMITS)).converter.version).toBe("26.12.0");
+    // Once known, the version is cached.
+    await converter.convert(textPdf(["a"]), LIMITS);
+    expect(probes).toBe(2);
+  });
+
+  it("re-resolves the executable at each conversion so an upgraded Cellar path is used", async () => {
+    const oldPath = path.join(dir, "Cellar-1", "pdftotext");
+    const newPath = path.join(dir, "Cellar-2", "pdftotext");
+    fs.mkdirSync(path.dirname(oldPath));
+    fs.mkdirSync(path.dirname(newPath));
+    fs.writeFileSync(oldPath, "old");
+    fs.writeFileSync(newPath, "new");
+    const link = path.join(dir, "pdftotext-link");
+    fs.symlinkSync(oldPath, link);
+    const { sandbox, requests } = fakeSandbox(completed("t\f"));
+    const converter = createPdfTextConverter({ sandbox, locate: () => findPdftotext([link]) });
+
+    const first = converted(await converter.convert(textPdf(["a"]), LIMITS));
+    expect(first.converter.sha256).toBe(crypto.createHash("sha256").update("old").digest("hex"));
+
+    // brew upgrade: the old Cellar version is removed and the link now points at the new one.
+    fs.rmSync(oldPath);
+    fs.rmSync(link);
+    fs.symlinkSync(newPath, link);
+    const second = converted(await converter.convert(textPdf(["a"]), LIMITS));
+    expect(second.converter.sha256).toBe(crypto.createHash("sha256").update("new").digest("hex"));
+    expect(requests.filter((r) => !r.args.includes("-v")).map((r) => r.executable)).toEqual([oldPath, newPath]);
+  });
+
+  it("is unavailable when the located executable disappears", async () => {
+    const { sandbox } = fakeSandbox(completed("t\f"));
+    const converter = createPdfTextConverter({ sandbox, locate: () => Promise.resolve(null) });
+    expect(await converter.convert(textPdf(["a"]), LIMITS)).toEqual({ outcome: "unavailable", converter: "pdftotext" });
   });
 });
 
