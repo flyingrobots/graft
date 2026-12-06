@@ -275,6 +275,7 @@ export function createHistoryBindingService(
       }
       await mutate(key, (b) => {
         if (b.availability === "corrupt") throw new Error("History binding is corrupt; refusing to resume it");
+        if (b.availability !== "readable") throw new Error("History binding is not readable; refusing to resume it");
         const renewed = options?.authorityExpiresAt === undefined
           ? b : { ...b, authorityExpiresAt: options.authorityExpiresAt };
         if (expired(renewed)) throw new Error("History authority has expired; refusing to resume");
@@ -285,7 +286,7 @@ export function createHistoryBindingService(
     },
 
     markUnavailable: (key) => mutate(key, (b) =>
-      b.availability === "unavailable" ? undefined : { ...b, availability: "unavailable" }),
+      b.availability !== "readable" ? undefined : { ...b, availability: "unavailable" }),
 
     markCorrupt: (key) => mutate(key, (b) =>
       b.availability === "corrupt" ? undefined

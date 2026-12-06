@@ -153,6 +153,33 @@ describe("history binding model", () => {
     await expect(svc.resume(key)).rejects.toThrow(/corrupt/);
   });
 
+  it("markUnavailable never launders a corrupt binding", async () => {
+    const { svc } = open();
+    await svc.activate(input());
+    await svc.markCorrupt(key);
+    await svc.markUnavailable(key);
+    expect((await svc.query(key)).status).toBe("corrupt");
+  });
+
+  it("refuses to resume a binding whose availability is not readable", async () => {
+    const { svc } = open();
+    await svc.activate(input());
+    await svc.markUnavailable(key);
+    await svc.pause(key);
+    await expect(svc.resume(key)).rejects.toThrow(/readable/);
+    expect((await svc.query(key)).status).toBe("unavailable");
+  });
+
+  it("refuses to update a binding that is unavailable", async () => {
+    const { svc } = open();
+    await svc.activate(input());
+    await svc.markUnavailable(key);
+    await expect(svc.update(key, {
+      watermark: { observedAt: iso(nowMs + 1000), sequence: 1 },
+      coverage: { basis: "observed-events", continuity: "continuous" },
+    })).rejects.toThrow(/not readable/);
+  });
+
   it("surfaces a record with an invalid lifecycle/availability pair as quarantined", async () => {
     const { svc, repos } = open();
     await svc.activate(input());
