@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { generateTypedId } from "../../../src/identity/id-codec.js";
-import { createRecordRepositories } from "../../../src/mcp/record-repositories.js";
+import { ExclusionRegistryQuarantinedError, createRecordRepositories } from "../../../src/mcp/record-repositories.js";
 import { RecordGenerationConflictError, createRecordStore } from "../../../src/mcp/record-store.js";
 
 describe("record repositories", () => {
@@ -128,12 +128,29 @@ describe("record repositories", () => {
     expect(after.status === "ok" ? after.data.excludedWorkspaceIds.length : 0).toBe(7);
   });
 
-  it("quarantines a malformed exclusion registry and recovers on the next exclude", async () => {
-    fs.mkdirSync(path.join(storeRoot, "exclusions"), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(path.join(storeRoot, "exclusions", "workspaces.json"), "{not json", { mode: 0o600 });
+  it.each(["exclude", "include"] as const)("fails closed on %s when the exclusion registry is corrupt", async (method) => {
+    const dir = path.join(storeRoot, "exclusions");
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(dir, "workspaces.json"), "{not json", { mode: 0o600 });
+    const error = await open().exclusions[method](ws).then(() => undefined, (e: unknown) => e);
+    expect(error).toBeInstanceOf(ExclusionRegistryQuarantinedError);
+    const qPath = (error as ExclusionRegistryQuarantinedError).quarantinePath;
+    expect(fs.readFileSync(qPath, "utf8")).toBe("{not json");
+    expect(fs.existsSync(path.join(dir, "workspaces.json"))).toBe(false);
+    expect(listAll(storeRoot)).toEqual([`exclusions/${path.basename(qPath)}`]);
+  });
+
+  it("propagates a non-conflict write failure from an exclusion change", async () => {
+    const real = createRecordStore({ root: storeRoot });
+    const boom = new Error("disk on fire");
+    const repos = createRecordRepositories({ ...real, write: () => Promise.reject(boom) });
+    await expect(repos.exclusions.exclude(ws)).rejects.toBe(boom);
+  });
+
+  it("writes nothing outside the store root", async () => {
     const repos = open();
-    expect((await repos.exclusions.get()).status).toBe("quarantined");
+    await repos.views.create({ workspaceId: ws, viewId: view }, { workspaceId: ws, viewId: view });
     await repos.exclusions.exclude(ws);
-    expect((await repos.exclusions.get()).status).toBe("ok");
+    expect(fs.readdirSync(root)).toEqual(["home"]);
   });
 });

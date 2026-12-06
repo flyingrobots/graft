@@ -84,6 +84,14 @@ export interface RecordRepositories {
   };
 }
 
+/** The exclusion registry is a deny list; a corrupt one must not be treated as empty. */
+export class ExclusionRegistryQuarantinedError extends Error {
+  constructor(readonly quarantinePath: string, readonly reason: string) {
+    super(`Exclusion registry is corrupt and was quarantined at ${quarantinePath}; refusing to change exclusions`);
+    this.name = "ExclusionRegistryQuarantinedError";
+  }
+}
+
 const EXCLUSION_PATH = "exclusions/workspaces.json";
 const EXCLUSION_RETRIES = 50;
 
@@ -110,6 +118,9 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
     typedId("workspace", workspaceId);
     for (let attempt = 0; attempt < EXCLUSION_RETRIES; attempt += 1) {
       const current = await store.read(EXCLUSION_PATH, isExclusionRegistry);
+      if (current.status === "quarantined") {
+        throw new ExclusionRegistryQuarantinedError(current.quarantinePath, current.reason);
+      }
       const generation = current.status === "ok" ? current.generation : 0;
       const ids = new Set(current.status === "ok" ? current.data.excludedWorkspaceIds : []);
       if (ids.has(workspaceId) === add) {
