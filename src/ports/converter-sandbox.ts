@@ -28,7 +28,7 @@ export interface ConverterRunRequest {
   readonly args: readonly string[];
   /**
    * Absolute directories the converter may read, normally its own install
-   * tree. Defaults to the directory of `executable` (as given and resolved).
+   * tree. Defaults to the directory of `executable` (as given and resolved). The executable file itself is always readable.
    * `/` is refused.
    */
   readonly installRoots?: readonly string[];

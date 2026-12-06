@@ -152,10 +152,11 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
     fs.writeFileSync(secret, "SECRET-TOKEN-4242");
     const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
     // `read` is a builtin: command substitution would fork, which is denied for another reason.
-    const script = `read -r line < ${secret} || exit 3; printf '%s' "$line"`;
+    const script = `read -r line < ${secret} || [ -n "$line" ] || exit 3; printf '%s' "$line"`;
 
     const denied = await sandbox.run(sh(script));
     expect(denied.outcome).toBe("failed");
+    if (denied.outcome === "failed") expect(denied.stderr).toContain("Operation not permitted");
     expect(JSON.stringify(denied)).not.toContain("SECRET-TOKEN-4242");
 
     // Control: the same read succeeds once its directory is a declared install root.

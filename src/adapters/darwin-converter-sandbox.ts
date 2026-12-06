@@ -66,7 +66,7 @@ export function darwinSandboxProfile(
     // scratch directory, the install roots and what a native binary needs to
     // load. Metadata stays allowed so path traversal and dyld still work.
     "(deny file-read-data)",
-    `(allow file-read-data ${[scratchDir, ...readRoots, ...SYSTEM_READ_ROOTS].map((dir) => `(subpath ${sandboxString(dir)})`).join(" ")} ${SYSTEM_READ_LITERALS.map((file) => `(literal ${sandboxString(file)})`).join(" ")})`,
+    `(allow file-read-data ${[scratchDir, ...readRoots, ...SYSTEM_READ_ROOTS].map((dir) => `(subpath ${sandboxString(dir)})`).join(" ")} ${[...SYSTEM_READ_LITERALS, ...executables].map((file) => `(literal ${sandboxString(file)})`).join(" ")})`,
     "(deny file-write*)",
     `(allow file-write* (subpath ${sandboxString(scratchDir)}) (literal "/dev/null"))`,
   ].join("\n");
