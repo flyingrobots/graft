@@ -3,7 +3,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import {
-  mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,6 +170,60 @@ describe.skipIf(!supported)("beneath-root traversal", () => {
     }
   }, 60_000);
 
+  it("never returns outside bytes while the root itself is renamed away and back", async () => {
+    const swapper = spawn(process.execPath, ["-e", `
+      const fs = require("node:fs");
+      const [root, outside, scratch] = process.argv.slice(1);
+      const away = scratch + "/root-away", tmp = scratch + "/outside-away";
+      for (;;) {
+        try {
+          fs.renameSync(root, away); fs.renameSync(outside, root);
+          fs.renameSync(root, tmp); fs.renameSync(away, root); fs.renameSync(tmp, outside);
+        } catch {}
+      }
+    `, root, outside, scratch], { stdio: "ignore" });
+    try {
+      const dir = await openRoot();
+      const outcomes: string[] = [];
+      for (let i = 0; i < 800; i += 1) {
+        outcomes.push(await dir.opener.openBeneath("a.txt").then(
+          (bytes) => text(bytes),
+          (error: unknown) => {
+            if (error instanceof OpenedResourceRefusal) return error.code;
+            return "other-error";
+          },
+        ));
+      }
+      expect(outcomes).not.toContain("SECRET");
+    } finally {
+      swapper.kill("SIGKILL");
+    }
+  }, 60_000);
+
+  it("does not report a permission error as a missing file", async () => {
+    if (process.getuid?.() === 0) return;
+    mkdirSync(join(root, "locked"));
+    writeFileSync(join(root, "locked", "f"), "x");
+    chmodSync(join(root, "locked"), 0o000);
+    try {
+      const dir = await openRoot();
+      expect(await refusalOf(dir.opener.openBeneath("locked/f"))).toBe("OPEN_FAILED");
+    } finally {
+      chmodSync(join(root, "locked"), 0o755);
+    }
+  });
+
+  it("lets an in-flight read finish before close releases the root", async () => {
+    const dir = await openRoot();
+    const reads = Array.from({ length: 40 }, () => dir.opener.openBeneath("sub/deep/b.txt"));
+    const closing = dir.close();
+    const results = await Promise.all(reads.map((r) => r.then((b) => text(b), (e: unknown) => e)));
+    await closing;
+    for (const result of results) {
+      expect(result === "inside-b" || (result instanceof OpenedResourceRefusal && result.code === "ROOT_CLOSED")).toBe(true);
+    }
+  });
+
   it("serves concurrent reads and refuses a closed root after restart", async () => {
     const first = await openRoot();
     const reads = await Promise.all(Array.from({ length: 50 }, () => first.opener.openBeneath("a.txt")));
@@ -190,5 +244,44 @@ describe.skipIf(process.platform !== "linux")("linux mount policy", () => {
     expect(text(await denied.opener.openBeneath("a.txt"))).toBe("inside-a");
     const allowed = await openRoot({ mountInfo, policy: { mountCrossing: "allow" } });
     expect(text(await allowed.opener.openBeneath("sub/deep/b.txt"))).toBe("inside-b");
+  });
+});
+
+describe.skipIf(process.platform !== "darwin")("darwin root anchoring", () => {
+  it("refuses a read opened through an attacker directory that stood in for the root during the open", async () => {
+    writeFileSync(join(outside, "a.txt"), "SECRET");
+    const away = join(scratch, "root-away");
+    const dir = await openRoot({
+      testHooks: {
+        beforeOpen: () => {
+          renameSync(root, away);
+          renameSync(outside, root);
+        },
+        afterOpen: () => {
+          renameSync(root, outside);
+          renameSync(away, root);
+        },
+      },
+    });
+    const outcome = await dir.opener.openBeneath("a.txt").then(
+      (bytes) => text(bytes),
+      (error: unknown) => (error instanceof OpenedResourceRefusal ? error.code : "other-error"),
+    );
+    expect(outcome).toBe("PATH_OUTSIDE_ROOT");
+  });
+
+  it("still reads inside the root after the root is renamed and restored between reads", async () => {
+    const dir = await openRoot();
+    renameSync(root, join(scratch, "root-away"));
+    renameSync(join(scratch, "root-away"), root);
+    expect(text(await dir.opener.openBeneath("a.txt"))).toBe("inside-a");
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("linux leaf and close", () => {
+  it("refuses a leaf that is itself a mount point", async () => {
+    const mountInfo = (): string => `36 35 8:1 / ${join(root, "a.txt")} rw - ext4 /dev/sda1 rw\n`;
+    const dir = await openRoot({ mountInfo });
+    expect(await refusalOf(dir.opener.openBeneath("a.txt"))).toBe("MOUNT_CROSSING");
   });
 });

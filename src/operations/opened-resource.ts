@@ -36,6 +36,7 @@ export type OpenedResourceRefusalCode =
   | "MOUNT_CROSSING"
   | "TOO_LARGE"
   | "NOT_FOUND"
+  | "OPEN_FAILED"
   | "ROOT_CHANGED"
   | "ROOT_CLOSED"
   | "DUPLICATE_HANDLE_ID";

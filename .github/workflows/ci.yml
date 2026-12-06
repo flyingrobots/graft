@@ -105,6 +105,7 @@ jobs:
         run: >-
           pnpm exec vitest run test/unit/adapters/darwin-converter-sandbox.test.ts
           test/unit/adapters/pdf-text-converter.test.ts
+          test/unit/library/beneath-root-opener.test.ts
           --reporter=default --reporter=json
           --outputFile.json="$RUNNER_TEMP/converter-sandbox.json"
       - name: Require darwin enforcement tests to have run
@@ -115,6 +116,8 @@ jobs:
             const suites = [
               "adapters: darwin converter sandbox enforcement",
               "adapters: pdftotext in the darwin converter sandbox",
+              "darwin root anchoring",
+              "beneath-root traversal",
             ];
             let failed = false;
             for (const suite of suites) {

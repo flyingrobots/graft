@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // © James Ross Ω FLYING•ROBOTS <https://github.com/flyingrobots>
 
+import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { lstat, open, readFile, readlink, realpath, stat } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
@@ -24,7 +25,13 @@ import {
  *   against the object's resolved location and `/proc/self/mountinfo`, because
  *   a bind mount shares `st_dev` with its parent.
  * - macOS: one open with `O_NOFOLLOW_ANY`, which refuses a symlink at any
- *   component, plus identity checks on the root around the open.
+ *   component, identity checks on the root around the open, and then
+ *   `F_GETPATH` on both the opened file and the held root handle: the file's
+ *   kernel-reported location must lie beneath the held root's. A root or
+ *   ancestor renamed away and restored during the open leaves the file's
+ *   location outside the held root and is refused. Node has no `fcntl`, so a
+ *   short `perl` helper inherits both descriptors and prints their paths; if
+ *   it cannot run, the read is refused.
  *
  * Messages and codes carry no host path.
  */
@@ -41,6 +48,11 @@ export interface OpenRootOptions {
   readonly policy?: BeneathRootPolicy;
   /** Test seam: the text of `/proc/self/mountinfo`. */
   readonly mountInfo?: () => string | Promise<string>;
+  /** Test seam (macOS): run inside the open window, to model a racing writer. */
+  readonly testHooks?: {
+    readonly beforeOpen?: () => void | Promise<void>;
+    readonly afterOpen?: () => void | Promise<void>;
+  };
 }
 
 export interface HeldDirectory {
@@ -70,7 +82,7 @@ function refusalFromErrno(error: unknown, isSymlink: boolean): never {
   const code = errnoOf(error);
   if (code === "ELOOP" || isSymlink) refuse("SYMLINK_REFUSED", "a path component is a symbolic link");
   if (code === "ENOENT" || code === "ENOTDIR") refuse("NOT_FOUND", "no such file beneath the root");
-  return refuse("NOT_FOUND", `the file could not be opened (${code})`);
+  return refuse("OPEN_FAILED", `the file could not be opened (${code})`);
 }
 
 async function closeQuietly(handle: FileHandle | null): Promise<void> {
@@ -113,6 +125,50 @@ function mountPointsOf(mountInfo: string): Set<string> {
   return points;
 }
 
+/** Counts in-flight reads so `close` can wait for them before releasing the root. */
+class ReadGate {
+  private active = 0;
+  private closing = false;
+  private idle: (() => void) | null = null;
+
+  enter(): void {
+    if (this.closing) refuse("ROOT_CLOSED", "the root handle was closed");
+    this.active += 1;
+  }
+
+  leave(): void {
+    this.active -= 1;
+    if (this.active === 0) this.idle?.();
+  }
+
+  async drain(): Promise<void> {
+    this.closing = true;
+    if (this.active > 0) await new Promise<void>((resolve) => { this.idle = resolve; });
+  }
+}
+
+/** Kernel-reported locations (F_GETPATH) of two held descriptors, via a perl helper. */
+function darwinPathsOf(rootFd: number, fileFd: number): Promise<{ root: string; file: string }> {
+  const script =
+    'for $n (3,4){open(F,"<&=$n")||exit 2;$b="\\0" x 1024;fcntl(F,50,$b)||exit 3;$b=~s/\\0.*//s;print "$b\\0"}';
+  const unknown = (): OpenedResourceRefusal =>
+    new OpenedResourceRefusal("TRAVERSAL_UNSUPPORTED", "the opened file's location cannot be determined");
+  return new Promise((resolve, reject) => {
+    const child = spawn("/usr/bin/perl", ["-e", script], { stdio: ["ignore", "pipe", "ignore", rootFd, fileFd] });
+    const chunks: Buffer[] = [];
+    child.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.on("error", () => { reject(unknown()); });
+    child.on("close", (code) => {
+      const [root, file] = Buffer.concat(chunks).toString("utf8").split("\0");
+      if (code !== 0 || root === undefined || file === undefined || root === "" || file === "") {
+        reject(unknown());
+        return;
+      }
+      resolve({ root, file });
+    });
+  });
+}
+
 async function linuxOpener(
   rootPath: string,
   options: OpenRootOptions,
@@ -126,7 +182,7 @@ async function linuxOpener(
   }
   const rootHandle = await open(rootPath, constants.O_RDONLY | constants.O_DIRECTORY);
   const rootDev = (await rootHandle.stat()).dev;
-  let closed = false;
+  const gate = new ReadGate();
 
   const readMounts = async (): Promise<Set<string>> => {
     try {
@@ -137,7 +193,15 @@ async function linuxOpener(
   };
 
   const openBeneath = async (relativePath: string): Promise<Uint8Array> => {
-    if (closed) refuse("ROOT_CLOSED", "the root handle was closed");
+    gate.enter();
+    try {
+      return await openBeneathGated(relativePath);
+    } finally {
+      gate.leave();
+    }
+  };
+
+  const openBeneathGated = async (relativePath: string): Promise<Uint8Array> => {
     const names = relativePath.split("/");
     const leaf = names[names.length - 1] ?? "";
     let dir: FileHandle = rootHandle;
@@ -171,7 +235,7 @@ async function linuxOpener(
       if (denyMounts) {
         if ((await file.stat()).dev !== rootDev) refuse("MOUNT_CROSSING", "the path crosses a file system boundary");
         const mounts = await readMounts();
-        const below = here.slice(rootNow.length + 1).split("/").slice(0, -1);
+        const below = here.slice(rootNow.length + 1).split("/");
         let prefix = rootNow;
         for (const name of below) {
           prefix = `${prefix}/${name}`;
@@ -188,17 +252,17 @@ async function linuxOpener(
   return {
     opener: { openBeneath },
     close: async () => {
-      closed = true;
+      await gate.drain();
       await closeQuietly(rootHandle);
     },
   };
 }
 
-async function darwinOpener(rootPath: string, maxBytes: number, denyMounts: boolean): Promise<HeldDirectory> {
+async function darwinOpener(rootPath: string, options: OpenRootOptions, maxBytes: number, denyMounts: boolean): Promise<HeldDirectory> {
   const rootReal = await realpath(rootPath);
   const rootHandle = await open(rootReal, constants.O_RDONLY | constants.O_DIRECTORY);
   const rootInfo = await rootHandle.stat();
-  let closed = false;
+  const gate = new ReadGate();
 
   const rootIntact = async (): Promise<boolean> => {
     try {
@@ -210,16 +274,29 @@ async function darwinOpener(rootPath: string, maxBytes: number, denyMounts: bool
   };
 
   const openBeneath = async (relativePath: string): Promise<Uint8Array> => {
-    if (closed) refuse("ROOT_CLOSED", "the root handle was closed");
+    gate.enter();
+    try {
+      return await openBeneathGated(relativePath);
+    } finally {
+      gate.leave();
+    }
+  };
+
+  const openBeneathGated = async (relativePath: string): Promise<Uint8Array> => {
     if (!(await rootIntact())) refuse("ROOT_CHANGED", "the root was moved or replaced");
     let file: FileHandle | null = null;
     try {
+      await options.testHooks?.beforeOpen?.();
       try {
         file = await open(`${rootReal}/${relativePath}`, (READ_FLAGS & ~constants.O_NOFOLLOW) | DARWIN_O_NOFOLLOW_ANY);
       } catch (error) {
         return refusalFromErrno(error, false);
+      } finally {
+        await options.testHooks?.afterOpen?.();
       }
       if (!(await rootIntact())) refuse("ROOT_CHANGED", "the root was moved or replaced");
+      const where = await darwinPathsOf(rootHandle.fd, file.fd);
+      if (!where.file.startsWith(`${where.root}/`)) refuse("PATH_OUTSIDE_ROOT", "the object is not beneath the root");
       if (denyMounts && (await file.stat()).dev !== rootInfo.dev) {
         refuse("MOUNT_CROSSING", "the path crosses a file system boundary");
       }
@@ -232,7 +309,7 @@ async function darwinOpener(rootPath: string, maxBytes: number, denyMounts: bool
   return {
     opener: { openBeneath },
     close: async () => {
-      closed = true;
+      await gate.drain();
       await closeQuietly(rootHandle);
     },
   };
@@ -251,6 +328,6 @@ export async function openRootDirectory(rootPath: string, options: OpenRootOptio
   const unsupported: HeldDirectory = { opener: refusingBeneathRootOpener(), close: () => Promise.resolve() };
   if (platform !== process.platform) return unsupported;
   if (platform === "linux") return (await linuxOpener(rootPath, options, maxBytes, denyMounts)) ?? unsupported;
-  if (platform === "darwin") return darwinOpener(rootPath, maxBytes, denyMounts);
+  if (platform === "darwin") return darwinOpener(rootPath, options, maxBytes, denyMounts);
   return unsupported;
 }

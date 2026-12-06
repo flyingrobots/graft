@@ -27,7 +27,12 @@ read is refused. There is no best-effort path read.
 - macOS: one `open` of `<root>/<relative>` with `O_NOFOLLOW_ANY`, which makes
   the kernel refuse a symlink at any component. The root is held by file
   descriptor and its identity (device and inode) is re-checked against the root
-  path before and after the open, so a replaced or moved root is refused.
+  path before and after the open, so a replaced or moved root is refused. The
+  identity check alone cannot see a root renamed away and restored during the
+  open, so the opened file's kernel-reported location (`F_GETPATH`, read through
+  a short `perl` helper that inherits the descriptors) must also lie beneath the
+  held root descriptor's location; otherwise `PATH_OUTSIDE_ROOT`. If the helper
+  cannot run the read is refused.
   Mount crossing is refused by comparing `st_dev` with the root's (macOS has no
   bind mounts).
 - Every other platform (including Windows, which needs junction and reparse
