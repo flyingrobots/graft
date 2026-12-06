@@ -41,6 +41,25 @@ export type WorkspaceResolution =
   | { readonly kind: "object-only-operation"; readonly receipt: ObjectOnlyReceiptFields }
   | { readonly kind: "host-declared-workspace"; readonly workspaceId: string };
 
+/** The most levels above the opened root a grant may authorize for metadata discovery. */
+export const MAX_METADATA_ABOVE = 64;
+
+/** A directory grant whose `metadataAbove` is not a whole number from 0 to MAX_METADATA_ABOVE. */
+export class InvalidDiscoveryGrantError extends Error {
+  public constructor(public readonly metadataAbove: unknown) {
+    super(`metadataAbove must be an integer from 0 to ${String(MAX_METADATA_ABOVE)}; got ${String(metadataAbove)}`);
+    this.name = "InvalidDiscoveryGrantError";
+  }
+}
+
+function boundedMetadataAbove(value: number | undefined): number {
+  if (value === undefined) return 0;
+  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_METADATA_ABOVE) {
+    throw new InvalidDiscoveryGrantError(value);
+  }
+  return value;
+}
+
 /** Candidates nearest-first: the requested directory up to the root, then granted levels above it. */
 function candidatesFor(startPath: string | undefined, above: number): DiscoveryCandidate[] {
   const out: DiscoveryCandidate[] = [];
@@ -75,7 +94,7 @@ export async function resolveWorkspace(
   if (grant.kind === "file-object") {
     return { kind: "object-only-operation", receipt: objectOnlyReceiptFields(grant.handle) };
   }
-  const above = Math.max(0, Math.floor(grant.metadataAbove ?? 0));
+  const above = boundedMetadataAbove(grant.metadataAbove);
   for (const candidate of candidatesFor(input.startPath, above)) {
     const marker = await probe.markerAt(candidate);
     if (marker === null) continue;

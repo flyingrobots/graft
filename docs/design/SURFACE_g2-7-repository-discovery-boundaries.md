@@ -25,7 +25,7 @@ that authorization. Knowing a workspace id grants nothing.
   `checkRootRelativePath`; a traversal spelling is refused with
   `PATH_OUTSIDE_ROOT` before the probe runs.
 - The walk stops at the opened root. It continues above it only for the number
-  of levels the grant names in `metadataAbove` (default 0). The probe is never
+  of levels the grant names in `metadataAbove` (default 0). The count must be a whole number from 0 to 64; any other value, including `Infinity` or `NaN`, is refused with `InvalidDiscoveryGrantError` before any probing. The probe is never
   called for an unauthorized candidate.
 - A `.git` directory, or a `.git` file whose git dir lies inside the grant
   (submodule), yields a discovered Git workspace located by a root-relative

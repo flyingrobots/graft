@@ -4,6 +4,8 @@
 import { describe, expect, it } from "vitest";
 import {
   HostDeclarationTable,
+  InvalidDiscoveryGrantError,
+  MAX_METADATA_ABOVE,
   resolveWorkspace,
   type DiscoveryCandidate,
   type DiscoveryProbe,
@@ -99,6 +101,25 @@ describe("authorized Git discovery", () => {
     const probe = fakeProbe({ "root:sub": { kind: "git-file", commonDir: "inside-grant" } });
     const outcome = await resolveWorkspace({ grant: docsGrant, startPath: "sub" }, probe);
     expect(outcome.kind).toBe("authorized-discovered-git-workspace");
+  });
+});
+
+describe("metadataAbove bounds", () => {
+  it.each([Infinity, -1, 1.5, Number.NaN, MAX_METADATA_ABOVE + 1])(
+    "refuses metadataAbove %s before asking the probe anything",
+    async (metadataAbove) => {
+      const probe = fakeProbe({ "root:": { kind: "git-dir" } });
+      await expect(resolveWorkspace({ grant: { ...docsGrant, metadataAbove } }, probe)).rejects.toBeInstanceOf(
+        InvalidDiscoveryGrantError,
+      );
+      expect(probe.asked).toEqual([]);
+    },
+  );
+
+  it("accepts the largest bounded count", async () => {
+    const probe = fakeProbe({});
+    await resolveWorkspace({ grant: { ...docsGrant, metadataAbove: MAX_METADATA_ABOVE } }, probe);
+    expect(probe.asked).toContain(`above:${String(MAX_METADATA_ABOVE)}`);
   });
 });
 
