@@ -65,6 +65,15 @@ text is returned.
 - Concurrent conversions return their own text.
 - Invalid UTF-8 in the output is replaced and reported as a warning.
 
+## Trust model
+
+The current user and root are trusted: discovery defends against other users and
+loose permissions, not a same-user attacker. The macOS `admin` group is trusted
+for ancestor directories only, never for the binary itself, and a static
+`executable` bypasses discovery's checks. A root-owned sticky directory such as
+`/tmp` is a safe ancestor even when world-writable; a non-sticky world-writable
+ancestor is refused.
+
 ## Non-goals
 
 - Markdown conversion, layout analysis or OCR.
