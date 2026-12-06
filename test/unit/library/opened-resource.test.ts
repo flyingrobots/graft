@@ -57,12 +57,29 @@ describe("opened root", () => {
     ["backslash", "guide\\intro.md"],
     ["nul byte", "guide/intro.md\0"],
     ["empty segment", "guide//intro.md"],
+    ["drive-qualified", "C:secret"],
+    ["control character", "guide/in\u0007tro.md"],
+    ["C1 control character", "guide/in\u0085tro.md"],
+    ["non-NFC text", "guide/cafe\u0301.md"],
+    ["lone surrogate", "guide/\uD800.md"],
+    ["over-long (4097 bytes)", "a".repeat(4097)],
   ])("refuses a %s path before opening anything", async (_label, path) => {
     const opener = recordingOpener({ "guide/intro.md": "# Intro\n" });
     const root = new OpenedRoot("root_1", opener);
 
     await expect(root.readBytes(path)).rejects.toMatchObject({ code: "PATH_OUTSIDE_ROOT" });
     expect(opener.calls).toEqual([]);
+  });
+
+  it("accepts a path of exactly 4096 bytes and a name with glob characters", async () => {
+    const long = "a".repeat(4096);
+    const opener = recordingOpener({ [long]: "x", "notes/[draft]*.md": "y" });
+    const root = new OpenedRoot("root_1", opener);
+
+    await root.readBytes(long);
+    await root.readBytes("notes/[draft]*.md");
+
+    expect(opener.calls).toEqual([long, "notes/[draft]*.md"]);
   });
 
   it("fails closed when no race-safe traversal exists for the platform", async () => {
