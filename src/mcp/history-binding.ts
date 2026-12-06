@@ -284,6 +284,14 @@ export function createHistoryBindingService(
     await mutate(key, (b) => { const n = expire(b); return n === b ? undefined : n; });
   }
 
+  /** Re-check consent after an active write; if revoked meanwhile, pause the binding and refuse. */
+  async function fenceConsent(key: HistoryBindingKey, consentAuthorityRecordId: string): Promise<void> {
+    if (consentGate === undefined || await consentGate(key.workspaceId, consentAuthorityRecordId)) return;
+    await mutate(key, (b) =>
+      b.lifecycle === "paused" ? undefined : { ...b, lifecycle: "paused", pauseReason: "consent-revoked" });
+    throw new Error("History binding consent authority was revoked concurrently; the binding is paused");
+  }
+
   return {
     async activate(input) {
       const problem = inputProblem(input);
@@ -335,6 +343,8 @@ export function createHistoryBindingService(
         }
         throw error;
       }
+      // Fence: a revoke may have landed between the check and the write above.
+      await fenceConsent(key, input.consentAuthorityRecordId);
     },
 
     async storeOwner(historyStoreId) {
@@ -398,6 +408,8 @@ export function createHistoryBindingService(
         const { pauseReason: _dropped, ...rest } = renewed;
         return { ...rest, lifecycle: "active" } as HistoryBinding;
       });
+      const after = await read(key);
+      if (after.status === "ok") await fenceConsent(key, after.data.consentAuthorityRecordId);
     },
 
     markUnavailable: (key) => mutate(key, (b) =>

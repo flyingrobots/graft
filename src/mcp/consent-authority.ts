@@ -49,11 +49,14 @@ export type PruneResult =
   | { readonly prunable: false; readonly reason: "BINDING_EXISTS"; readonly historyBindingIds: readonly string[] }
   | { readonly prunable: false; readonly reason: "BINDING_UNREADABLE"; readonly historyBindingIds: readonly string[] };
 
-export interface ResidualRecord {
-  readonly kind: "consent-audit";
-  readonly retentionDays: number;
-  readonly containsAbsolutePaths: false;
-}
+export type ResidualRecord =
+  | {
+    readonly kind: "consent-audit";
+    readonly retentionDays: number;
+    readonly containsAbsolutePaths: false;
+  }
+  /** A receipt that is quarantined or malformed: its workspace and retention cannot be read. */
+  | { readonly kind: "consent-audit-unreadable"; readonly receiptId: string };
 
 export interface ReconcileReport {
   readonly paused: readonly string[];
@@ -266,7 +269,9 @@ export function createConsentAuthority(options: ConsentAuthorityOptions): Consen
         const id = RECEIPT_FILE.exec(name)?.[1];
         if (id === undefined) continue;
         const r = await repos.receipts.get({ receiptId: id });
-        if (r.status === "ok" && isReceipt(r.data) && r.data.workspaceId === workspaceId) {
+        if (r.status === "quarantined" || (r.status === "ok" && !isReceipt(r.data))) {
+          out.push({ kind: "consent-audit-unreadable", receiptId: id });
+        } else if (r.status === "ok" && isReceipt(r.data) && r.data.workspaceId === workspaceId) {
           out.push({ kind: "consent-audit", retentionDays: r.data.retentionDays, containsAbsolutePaths: false });
         }
       }

@@ -242,4 +242,62 @@ describe("consent authority records", () => {
     expect(consent.auditExpired(mine, new Date(NOW.getTime() + 89 * day))).toBe(false);
     expect(consent.auditExpired(mine, new Date(NOW.getTime() + 90 * day))).toBe(true);
   });
+  it("fences activate: a revoke between the consent check and the binding write leaves no active binding", async () => {
+    const { store, repos, consent } = open();
+    const g = grantInput();
+    await consent.grant(g);
+    const key = { workspaceId: ws, consentAuthorityRecordId: g.consentAuthorityRecordId };
+    let checks = 0;
+    const racing = async (w: string, id: string): Promise<boolean> => {
+      const ok = await consent.gate(w, id);
+      checks += 1;
+      if (checks === 1) await consent.revoke(key); // lands after the check, before the write
+      return ok;
+    };
+    const bindings = createHistoryBindingService(repos, () => NOW, racing);
+    const b = bindingInput(g.consentAuthorityRecordId);
+    await expect(bindings.activate(b)).rejects.toThrow(/consent/i);
+    const q = await createHistoryBindingService(createRecordRepositories(store), () => NOW)
+      .query({ workspaceId: ws, historyBindingId: b.historyBindingId });
+    expect(q.status === "readable" && q.frozen).toBe(true);
+    expect(q.status === "readable" && q.binding.pauseReason).toBe("consent-revoked");
+  });
+
+  it("fences resume: a revoke between the consent check and the write leaves the binding paused", async () => {
+    const { repos, consent } = open();
+    const g = grantInput();
+    await consent.grant(g);
+    const key = { workspaceId: ws, consentAuthorityRecordId: g.consentAuthorityRecordId };
+    const b = bindingInput(g.consentAuthorityRecordId);
+    await createHistoryBindingService(repos, () => NOW, consent.gate).activate(b);
+    const bk = { workspaceId: ws, historyBindingId: b.historyBindingId };
+    await createHistoryBindingService(repos, () => NOW).pause(bk);
+    let checks = 0;
+    const racing = async (w: string, id: string): Promise<boolean> => {
+      const ok = await consent.gate(w, id);
+      checks += 1;
+      if (checks === 1) await consent.revoke(key);
+      return ok;
+    };
+    const bindings = createHistoryBindingService(repos, () => NOW, racing);
+    await expect(bindings.resume(bk)).rejects.toThrow(/consent/i);
+    const q = await bindings.query(bk);
+    expect(q.status === "readable" && q.frozen).toBe(true);
+    expect(q.status === "readable" && q.binding.pauseReason).toBe("consent-revoked");
+  });
+
+  it("reports unreadable audit receipts instead of dropping them from disclosure", async () => {
+    const { store, consent } = open();
+    const g = grantInput();
+    await consent.grant(g);
+    const r = receipt(g.consentAuthorityRecordId);
+    await consent.recordAudit(r);
+    const file = path.join(storeRoot, "consent", `${r.receiptId}.json`);
+    expect(fs.existsSync(file)).toBe(true);
+    fs.writeFileSync(file, "{ not json");
+    expect(store).toBeDefined();
+    const residual = await consent.residualRecords(ws);
+    expect(residual).toHaveLength(1);
+    expect(residual[0]?.kind).toBe("consent-audit-unreadable");
+  });
 });
