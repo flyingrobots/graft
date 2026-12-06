@@ -182,6 +182,31 @@ describe("store migration scaffold", () => {
       expect(await fresh().read("store/migration-journal.json", any)).toEqual({ status: "absent" });
     });
 
+    it("refuses a chain with a gap after the first step before running anything", async () => {
+      await base();
+      let ran = false;
+      const first = step({ from: 1, apply: () => { ran = true; return Promise.resolve(); } });
+      await expect(openManagedStore({ store: fresh(), steps: [first], targetMajor: target })).rejects.toBeInstanceOf(
+        StoreVersionRefusedError,
+      );
+      expect(ran).toBe(false);
+      expect(await fresh().read("store/migration-journal.json", any)).toEqual({ status: "absent" });
+    });
+
+    it("refuses a begun journal that the version marker contradicts", async () => {
+      await seedMarker(3);
+      const s = step({ from: 1, to: 2 });
+      await fresh().write(
+        "store/migration-journal.json",
+        { phase: "begun", from: 1, to: 2, stepId: s.id, backups: [] },
+        { expectedGeneration: 0 },
+      );
+      await expect(openManagedStore({ store: fresh(), steps: [s], targetMajor: 3 })).rejects.toBeInstanceOf(
+        StoreVersionRefusedError,
+      );
+      expect(await fresh().read("store/migration-journal.json", any)).toMatchObject({ data: { phase: "begun" } });
+    });
+
     it("refuses a begun journal naming a step this build does not know", async () => {
       await base();
       await fresh().write(
