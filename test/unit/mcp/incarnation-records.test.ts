@@ -168,6 +168,39 @@ describe("incarnation records", () => {
     expect(await restarted.replace(WS, WI_A, rec(WI_B, "unknown"), "mismatch")).toEqual({ status: "replaced" });
   });
 
+  it("binds a resumed replace to the successor it started with", async () => {
+    const records = createIncarnationRecords({ root: home });
+    const WI_C = generateTypedId("incarnation");
+    await records.create(rec(WI_A, "confirmed"));
+    await records.replace(WS, WI_A, rec(WI_B, "unknown"), "x");
+    await expect(records.replace(WS, WI_A, rec(WI_C, "unknown"), "x")).rejects.toThrow();
+    expect((await records.get(WS, WI_C)).status).toBe("absent");
+    expect(await records.get(WS, WI_A)).toMatchObject({ data: { successorIncarnationId: WI_B } });
+  });
+
+  it("refuses a successor id held by an incarnation that is not its successor", async () => {
+    const records = createIncarnationRecords({ root: home });
+    await records.create(rec(WI_A, "confirmed"));
+    await records.create(rec(WI_B, "confirmed"));
+    await expect(records.replace(WS, WI_A, rec(WI_B, "unknown"), "x")).rejects.toThrow(/successor id/);
+    expect(await records.get(WS, WI_B)).toMatchObject({ data: { incarnationStatus: "confirmed" } });
+  });
+
+  it("does not recreate a quarantined incarnation, by create or by replace", async () => {
+    const records = createIncarnationRecords({ root: home });
+    await records.create(rec(WI_A, "suspect"));
+    await records.quarantine(WS, WI_A, "operator");
+    await expect(records.create(rec(WI_A, "confirmed"))).rejects.toThrow();
+    expect(await records.canAttachDurableState(WS, WI_A)).toBe(false);
+    const WI_C = generateTypedId("incarnation");
+    await records.create(rec(WI_C, "confirmed"));
+    await records.quarantine(WS, WI_B, "none").catch(() => undefined);
+    await records.create(rec(WI_B, "unknown"));
+    await records.quarantine(WS, WI_B, "operator");
+    await expect(records.replace(WS, WI_C, rec(WI_B, "unknown"), "x")).rejects.toThrow();
+    expect(await records.canAttachDurableState(WS, WI_B)).toBe(false);
+  });
+
   it("refuses to replace an incarnation that does not exist or with a conflicting successor", async () => {
     const records = createIncarnationRecords({ root: home });
     await expect(records.replace(WS, WI_A, rec(WI_B, "unknown"), "x")).rejects.toThrow();
@@ -183,7 +216,7 @@ describe("incarnation records", () => {
     const result = await records.quarantine(WS, WI_A, "operator");
     expect(result.status).toBe("quarantined");
     if (result.status === "quarantined") expect(fs.existsSync(result.quarantinePath)).toBe(true);
-    expect(await records.get(WS, WI_A)).toEqual({ status: "absent" });
+    expect(await records.get(WS, WI_A)).toMatchObject({ status: "quarantined" });
     expect(await records.canAttachDurableState(WS, WI_A)).toBe(false);
     expect(await records.quarantine(WS, WI_A, "again")).toEqual({ status: "absent" });
   });
@@ -194,7 +227,7 @@ describe("incarnation records", () => {
     const file = path.join(home, "workspaces", WS, "incarnations", WI_A, "metadata.json");
     fs.writeFileSync(file, "{ not json");
     expect(await records.canAttachDurableState(WS, WI_A)).toBe(false);
-    expect((await createIncarnationRecords({ root: home }).get(WS, WI_A)).status).toBe("absent");
+    expect((await createIncarnationRecords({ root: home }).get(WS, WI_A)).status).toBe("quarantined");
     await records.create(rec(WI_B, "confirmed"));
     fs.copyFileSync(
       path.join(home, "workspaces", WS, "incarnations", WI_B, "metadata.json"),

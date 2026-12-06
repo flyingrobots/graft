@@ -14,6 +14,7 @@ const ALLOWED_FIELDS = new Set([
   "incarnationStatus",
   "evidence",
   "previousIncarnationId",
+  "successorIncarnationId",
   "statusReason",
   "createdAt",
   "updatedAt",
@@ -41,6 +42,8 @@ export interface IncarnationRecord {
     readonly repositoryFingerprint?: string | undefined;
   };
   readonly previousIncarnationId?: string | undefined;
+  /** Set when the record is retired by `replace`; binds a resumed replace to one successor. */
+  readonly successorIncarnationId?: string | undefined;
   readonly statusReason?: string | undefined;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -111,6 +114,7 @@ export function isIncarnationRecord(value: unknown): value is IncarnationRecord 
     typedIdOf(requireString(value["workspaceId"]), "workspace");
     typedIdOf(requireString(value["incarnationId"]), "incarnation");
     if (value["previousIncarnationId"] !== undefined) typedIdOf(requireString(value["previousIncarnationId"]), "incarnation");
+    if (value["successorIncarnationId"] !== undefined) typedIdOf(requireString(value["successorIncarnationId"]), "incarnation");
   } catch {
     return false;
   }
@@ -133,12 +137,13 @@ export function createIncarnationRecords(options: RecordStoreOptions): Incarnati
 
   const get: IncarnationRecords["get"] = async (workspaceId, incarnationId) =>
     store.read(recordPath(workspaceId, incarnationId), (value): value is IncarnationRecord =>
-      isIncarnationRecord(value) && value.workspaceId === workspaceId && value.incarnationId === incarnationId);
+      isIncarnationRecord(value) && value.workspaceId === workspaceId && value.incarnationId === incarnationId,
+      { failClosedOnQuarantine: true });
 
   const create: IncarnationRecords["create"] = async (record) => {
     if (!isIncarnationRecord(record)) throw new Error("Refusing invalid incarnation record");
     try {
-      await store.write(recordPath(record.workspaceId, record.incarnationId), record, { expectedGeneration: 0 });
+      await store.write(recordPath(record.workspaceId, record.incarnationId), record, { expectedGeneration: 0, failClosedOnQuarantine: true });
       return { status: "created" };
     } catch (error: unknown) {
       if (error instanceof RecordGenerationConflictError) return { status: "exists" };
@@ -195,8 +200,23 @@ export function createIncarnationRecords(options: RecordStoreOptions): Incarnati
       if (!isIncarnationRecord(successor)) throw new Error("Refusing invalid incarnation record");
       const old = await get(workspaceId, oldIncarnationId);
       if (old.status !== "ok") throw new Error(`Cannot replace an incarnation that is ${old.status}`);
+      if (old.data.successorIncarnationId !== undefined && old.data.successorIncarnationId !== next.incarnationId) {
+        throw new Error("The incarnation was already replaced by a different successor");
+      }
       if (old.data.incarnationStatus !== "replaced") {
-        await transition(workspaceId, oldIncarnationId, "replaced", { expectedGeneration: old.generation, reason });
+        if (!TRANSITIONS[old.data.incarnationStatus].includes("replaced")) {
+          throw new IncarnationTransitionError(old.data.incarnationStatus, "replaced");
+        }
+      }
+      if (old.data.incarnationStatus !== "replaced" || old.data.successorIncarnationId === undefined) {
+        const retired: IncarnationRecord = {
+          ...old.data,
+          incarnationStatus: "replaced",
+          successorIncarnationId: next.incarnationId,
+          statusReason: old.data.incarnationStatus === "replaced" ? old.data.statusReason : reason,
+          updatedAt: new Date().toISOString(),
+        };
+        await store.write(recordPath(workspaceId, oldIncarnationId), retired, { expectedGeneration: old.generation });
       }
       const created = await create(successor);
       if (created.status === "exists") {
