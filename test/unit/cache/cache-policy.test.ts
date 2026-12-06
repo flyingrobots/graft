@@ -171,14 +171,23 @@ describe("cache policy backend", () => {
     expect(await policyCache().put(w.src, "maps", env, {})).toEqual({ status: "refused", reason: "sensitive-input" });
   });
 
-  it("fails closed to no-store for an unregistered workspace, an unknown value and a non-string value", async () => {
+  it("fails closed to no-store for an unregistered workspace, and an unknown value", async () => {
     const unregistered = await workspace("derived-content", false);
     expect(await policyCache().put(unregistered.docs, "outlines", envelopeFor(unregistered.docs), {})).toEqual({ status: "refused", reason: "policy-no-store" });
-    for (const bad of ["everything", "DERIVED-CONTENT", "", 7]) {
+    for (const bad of ["everything", "DERIVED-CONTENT", ""]) {
       const w = await workspace(bad);
       expect(await policyCache().put(w.docs, "outlines", envelopeFor(w.docs), {})).toEqual({ status: "refused", reason: "policy-no-store" });
       expect(fs.existsSync(cacheDir(w))).toBe(false);
     }
+  });
+
+  it("treats metadata that fails its shape guard as quarantined, not as a default", async () => {
+    const w = await workspace("derived-content", false);
+    await createRecordStore({ root: home }).write(
+      `workspaces/${w.workspaceId}/metadata.json`, metadata(w.workspaceId, w.incarnationId, 7), { expectedGeneration: 0 });
+    const got = await policyCache().put(w.docs, "outlines", envelopeFor(w.docs), {});
+    expect(got.status).toBe("quarantined");
+    expect(fs.existsSync(cacheDir(w))).toBe(false);
   });
 
   it("reads only an own string cachePolicy from retention", () => {

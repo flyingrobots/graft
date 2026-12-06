@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Cache policy backend (internal, G4.3)**: a workspace's
+  `retention.cachePolicy` now decides durable derived caching through
+  `createPolicyCache`. `derived-content` stores outlines, documents and maps;
+  `metadata-only` and `no-store` write and serve nothing, including artifacts
+  stored earlier under a wider policy. An unregistered workspace or an unknown
+  policy resolves to `no-store`, a quarantined metadata record is reported
+  rather than defaulted, and an artifact with a sensitive input (`.env`,
+  `.pem`, `.key`, `credentials.*`) is never stored or served under any policy.
+  Raw reads have no cache kind and are never cached.
 - **Migration completion (internal, G8.9)**: the managed store format is now
   major 2. The real v1 to v2 step stamps `store/identity.json` with the
   identity version workspace IDs were derived with; fresh stores are stamped
