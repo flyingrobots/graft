@@ -471,6 +471,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Rollback restore fence (internal, #473)**: `rollbackManagedStore` now
+  journals `rolling-back` before restoring records, and opens refuse while it
+  is in that state, so a crash mid-restore can no longer leave the store
+  reporting the newer major over older-shaped records; a retry finishes the
+  rollback. An opener stalled inside `apply` that loses its marker
+  compare-and-set to a rollback restores the journaled backups instead of
+  leaving migrated records behind.
+
 - **Docker test image git pin**: the `Dockerfile` installs `git~2.54` instead of
   `git=2.54.0-r0`. Alpine stopped serving `2.54.0-r0` after `2.54.1-r0` landed,
   so `apk add` failed and the `test (20)`/`test (22)` jobs failed on every PR.
