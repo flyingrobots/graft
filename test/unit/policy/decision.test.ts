@@ -186,7 +186,7 @@ describe("policy decision: output shape and concurrency", () => {
     );
     results.forEach((d, n) => {
       expect(String(d.blockedBy)).toBe(expected[n % 4]);
-      expect(d).toEqual(decideRead(inputs[n] as ReadDecisionInput));
+      expect(d).toEqual(decideRead(inputs[n]!));
     });
   });
 });
