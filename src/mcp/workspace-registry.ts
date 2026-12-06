@@ -3,7 +3,8 @@ import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { encodeCanonicalCbor, type CborValue } from "../echo/canonical-cbor.js";
 
-const WORKSPACE_ID_SCHEMA_VERSION = 1;
+/** The identity version `deriveWorkspaceId` hashes; changing it changes every derived workspace ID. */
+export const IDENTITY_VERSION = 1;
 const INSTALLATION_FILE = "installation.json";
 const WORKSPACES_DIR = "workspaces";
 const METADATA_FILE = "metadata.json";
@@ -553,7 +554,7 @@ function observedIncarnationStatus(
 export function deriveWorkspaceId(input: WorkspaceIdentityInput): string {
   return typedDigestId("ws_", [
     "graft-workspace",
-    WORKSPACE_ID_SCHEMA_VERSION,
+    IDENTITY_VERSION,
     input.installationId,
     input.platformNamespace,
     input.volumeNamespace,
