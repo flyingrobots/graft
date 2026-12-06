@@ -151,7 +151,8 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
     const secret = path.join(secretDir, ".gitconfig");
     fs.writeFileSync(secret, "SECRET-TOKEN-4242");
     const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
-    const script = `printf '%s' "$(<${secret})"`;
+    // `read` is a builtin: command substitution would fork, which is denied for another reason.
+    const script = `read -r line < ${secret} || exit 3; printf '%s' "$line"`;
 
     const denied = await sandbox.run(sh(script));
     expect(denied.outcome).toBe("failed");
@@ -169,13 +170,19 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, "visible-name"), "x");
     const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
-    const result = await sandbox.run(sh(`for f in ${dir}/*; do printf '%s' "$f"; done; ls_ok=$(compgen -G '${dir}/*'); [ -z "$ls_ok" ]`));
-    expect(JSON.stringify(result)).not.toContain("visible-name");
+    const script = `for f in ${dir}/*; do printf '%s' "$f"; done`;
+    const denied = await sandbox.run(sh(script));
+    expect(JSON.stringify(denied)).not.toContain("visible-name");
+    // Control: the glob does list the directory once it is an install root.
+    const allowed = await sandbox.run(sh(script, { installRoots: [dir] }));
+    expect(allowed.outcome).toBe("completed");
+    if (allowed.outcome !== "completed") return;
+    expect(DECODER.decode(allowed.stdout)).toContain("visible-name");
   });
 
   it("still reads the scratch directory it writes", async () => {
     const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
-    const result = await sandbox.run(sh(`echo hi > t.txt; printf '%s' "$(<t.txt)"`));
+    const result = await sandbox.run(sh(`echo hi > t.txt; read -r line < t.txt; printf '%s' "$line"`));
     expect(result.outcome).toBe("completed");
     if (result.outcome !== "completed") return;
     expect(DECODER.decode(result.stdout)).toBe("hi");

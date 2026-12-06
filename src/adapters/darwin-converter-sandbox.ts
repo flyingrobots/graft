@@ -30,12 +30,20 @@ const DEFAULT_SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 const DEFAULT_MEMORY_SAMPLE_INTERVAL_MS = 50;
 const PS_PATH = "/bin/ps";
 
+const SYSTEM_READ_ROOTS = ["/usr/lib", "/System", "/Library/Apple", "/private/var/db/dyld"];
+// "/" itself is needed by dyld; its listing reveals only top-level names.
+const SYSTEM_READ_LITERALS = ["/", "/dev/null", "/dev/urandom", "/dev/random"];
+
 function sandboxString(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")}"`;
 }
 
 /** The kernel sandbox profile. Exported for review; not a public contract. */
-export function darwinSandboxProfile(scratchDir: string, executables: readonly string[]): string {
+export function darwinSandboxProfile(
+  scratchDir: string,
+  executables: readonly string[],
+  readRoots: readonly string[] = [],
+): string {
   const execAllow = executables.map((file) => `(literal ${sandboxString(file)})`).join(" ");
   return [
     "(version 1)",
@@ -54,6 +62,11 @@ export function darwinSandboxProfile(scratchDir: string, executables: readonly s
     "(allow signal (target self))",
     // No POSIX shared memory or semaphores.
     "(deny ipc-posix*)",
+    // File contents (and directory listings) are readable only from the
+    // scratch directory, the install roots and what a native binary needs to
+    // load. Metadata stays allowed so path traversal and dyld still work.
+    "(deny file-read-data)",
+    `(allow file-read-data ${[scratchDir, ...readRoots, ...SYSTEM_READ_ROOTS].map((dir) => `(subpath ${sandboxString(dir)})`).join(" ")} ${SYSTEM_READ_LITERALS.map((file) => `(literal ${sandboxString(file)})`).join(" ")})`,
     "(deny file-write*)",
     `(allow file-write* (subpath ${sandboxString(scratchDir)}) (literal "/dev/null"))`,
   ].join("\n");
@@ -84,6 +97,23 @@ async function isExecutable(file: string): Promise<boolean> {
   }
 }
 
+async function installReadRoots(
+  request: ConverterRunRequest,
+  executables: readonly string[],
+): Promise<string[]> {
+  const declared = request.installRoots ?? executables.map((file) => path.dirname(file));
+  const roots = new Set<string>();
+  for (const dir of declared) {
+    roots.add(dir);
+    try {
+      roots.add(await fs.realpath(dir));
+    } catch {
+      // A missing root grants nothing.
+    }
+  }
+  return [...roots];
+}
+
 function residentBytes(pid: number): Promise<number | null> {
   return new Promise((resolve) => {
     execFile(PS_PATH, ["-o", "rss=", "-p", String(pid)], { env: {} }, (error, stdout) => {
@@ -112,6 +142,12 @@ class DarwinConverterSandbox implements ConverterSandbox {
     // Request refusals come first so they are the same on every host.
     const problems = invalidLimits(request.limits);
     if (!path.isAbsolute(request.executable)) problems.push("executable must be an absolute path");
+    for (const root of request.installRoots ?? []) {
+      if (!path.isAbsolute(root) || path.resolve(root) === path.parse(root).root) {
+        problems.push("installRoots must be absolute directories other than the filesystem root");
+        break;
+      }
+    }
     if (problems.length > 0) return refused("invalid_request", problems);
 
     const format: string = request.sourceFormat;
@@ -139,7 +175,8 @@ class DarwinConverterSandbox implements ConverterSandbox {
         // A missing executable fails at exec time and is reported as `failed`.
       }
       const executables = [...new Set([request.executable, resolved])];
-      return await this.supervise(request, scratchDir, executables);
+      const readRoots = await installReadRoots(request, executables);
+      return await this.supervise(request, scratchDir, executables, readRoots);
     } finally {
       await fs.rm(scratchDir, { recursive: true, force: true });
     }
@@ -154,7 +191,7 @@ class DarwinConverterSandbox implements ConverterSandbox {
       signals: "self-only",
       posixIpc: "denied",
       fileWrites: "scratch-directory-only",
-      fileReads: "unrestricted",
+      fileReads: "allowlist-only",
       environment: "fixed-sanitized",
       time: "supervisor-kill",
       output: "supervisor-kill",
@@ -167,12 +204,13 @@ class DarwinConverterSandbox implements ConverterSandbox {
     request: ConverterRunRequest,
     scratchDir: string,
     executables: readonly string[],
+    readRoots: readonly string[],
   ): Promise<ConverterRunResult> {
     const { limits } = request;
     const guarantees = this.guarantees();
     const child = spawn(
       this.sandboxExecPath,
-      ["-p", darwinSandboxProfile(scratchDir, executables), request.executable, ...request.args],
+      ["-p", darwinSandboxProfile(scratchDir, executables, readRoots), request.executable, ...request.args],
       {
         cwd: scratchDir,
         env: { PATH: "/usr/bin:/bin", LC_ALL: "C", HOME: scratchDir, TMPDIR: scratchDir },
