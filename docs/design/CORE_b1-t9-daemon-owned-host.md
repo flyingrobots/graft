@@ -14,7 +14,7 @@ Parent packet: [B1': the Graft Echo host](CORE_b1-echo-host.md), task T9 (Table 
 
 ## Hill
 
-`HostSupervisor`, the class the daemon will hold, runs exactly one native host process per registered repository, routes each request to the host of its registration, stops the hosts when it stops, and a second daemon on the same repository refuses instead of starting a second host. Wiring the supervisor into daemon start and stop is not part of this task (a follow-up task, to be filed); this task proves the contract through the class API. No structural operation uses the hosts yet.
+`HostSupervisor`, the class the daemon will hold, runs exactly one native host process per registered repository, routes each request to the host of its registration, stops the hosts when it stops, and a second daemon on the same repository refuses instead of starting a second host. Wiring the supervisor into daemon start and stop is not part of this task (flyingrobots/graft#452); this task proves the contract through the class API. No structural operation uses the hosts yet.
 
 ## Acceptance criteria
 
