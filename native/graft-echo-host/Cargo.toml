@@ -1,0 +1,18 @@
+[package]
+name = "graft-echo-host"
+version = "0.1.0"
+edition = "2021"
+description = "Native host for the graft-echo-host/1 protocol (B1' T3 skeleton)"
+license = "Apache-2.0"
+publish = false
+
+[features]
+# Test-only: identity overrides, a fault plan, an effects file and a control
+# descriptor. A default build has none of them.
+test-hooks = []
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+panic = "abort"

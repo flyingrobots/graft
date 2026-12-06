@@ -60,6 +60,10 @@ export function runHostConformance(host: HostUnderTest): void {
   };
   const injected = host.capabilities.injectOutcomes;
   const realOnly = (name: string, why: string): void => {
+    if (host.kind === "real" && host.realOnlyPending === true) {
+      it.todo(`[real-only] ${name} (pending ${why})`);
+      return;
+    }
     it.skipIf(host.kind === "fake")(`[real-only] ${name}`, () => {
       throw new Error(`not implemented until ${why}`);
     });

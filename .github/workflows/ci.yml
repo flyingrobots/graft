@@ -9,6 +9,10 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
   WESLEY_CLI_VERSION: "0.1.0"
+  # Toolchain for native/graft-echo-host (no rust-toolchain.toml; pinned here).
+  RUST_TOOLCHAIN: "1.100.1"
+  # The native host conformance test must fail, not skip, when cargo is missing.
+  GRAFT_REQUIRE_NATIVE_HOST: "1"
 
 permissions:
   contents: read
@@ -33,6 +37,18 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        if: matrix.node-version == 22
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: actions/cache@2c8a9bd7457de244a408f35966fab2fb45fda9c8
+        if: matrix.node-version == 22
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/graft-echo-host/target
+          key: ${{ runner.os }}-cargo-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('native/graft-echo-host/Cargo.lock') }}
       - uses: actions/cache@2c8a9bd7457de244a408f35966fab2fb45fda9c8
         if: matrix.node-version == 22
         id: cache-wesley

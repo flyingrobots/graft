@@ -77,5 +77,11 @@ export interface HostUnderTest {
   /** The identity the release expects `hello` to report. */
   readonly expected: HostIdentity;
   readonly capabilities: HostCapabilities;
+  /**
+   * True while a real host does not implement the real-only groups yet (the
+   * native skeleton, B1' T3). They are then reported as todo, never passed, and
+   * the flag is removed when the task that owns them lands.
+   */
+  readonly realOnlyPending?: boolean;
   readonly create: HostFactory;
 }
