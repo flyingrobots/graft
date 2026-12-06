@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Incarnation-partitioned durable cache layout (internal, G4.2)**:
+  `createIncarnationCache` stores derived artifacts under
+  `workspaces/<workspace-id>/incarnations/<incarnation-id>/cache/<kind>/` and
+  checks the G4.1 envelope against the caller's context on every read and
+  write. Only a `confirmed` incarnation attaches, so a same-path replacement
+  starts empty and a docs-only view gets a miss for a source-wide artifact. A
+  quarantined artifact fails closed. No tool serves this cache yet.
+
 - **Durable occurrence for each host operation (internal, B1' T6)**: the
   native host records every submit as the generated `recordOccurrence`
   mutation. The occurrence binding (registration, context, operation, basis,
