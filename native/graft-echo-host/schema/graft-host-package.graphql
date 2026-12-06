@@ -1,0 +1,12 @@
+# Graft host package (B1' T4)
+#
+# The smallest package the pinned generator can lower to an installable
+# registry: one object and one query. The host installs no observer for it, so
+# it serves no mutations and no reads. Real operations arrive with T6.
+type HostPackage {
+  packageId: ID!
+}
+
+type Query {
+  hostPackage: HostPackage!
+}
