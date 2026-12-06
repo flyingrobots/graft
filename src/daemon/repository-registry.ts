@@ -23,6 +23,14 @@ export interface RegistryEntry {
 
 export interface RepositoryRegistryOptions {
   readonly stateDir: string;
+  /**
+   * Recovery policy: a repository deleted and re-created at the same path
+   * carries a new id. The old entry is replaced (new id, new namespace) and
+   * this callback reports it.
+   */
+  readonly onReplace?: (replaced: RegistryEntry, by: RegistryEntry) => void;
+  /** How long to wait for the writer lock; default 30 s. */
+  readonly lockWaitMs?: number;
 }
 
 const REGISTRY_FILE = "repository-registry.json";
@@ -32,6 +40,22 @@ const FORMAT = "graft.repository-registry/1";
 const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LOCK_WAIT_MS = 30_000;
 const STALE_LOCK_MS = 60_000;
+
+function holderIsDead(lock: string): boolean {
+  let pid: number;
+  try {
+    pid = Number.parseInt(fs.readFileSync(lock, "utf-8").trim(), 10);
+  } catch {
+    return false;
+  }
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
 
 function sleep(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -95,7 +119,8 @@ function parseEntries(raw: string): RegistryEntry[] {
     if (
       e === null || typeof e !== "object" ||
       typeof e.repositoryId !== "string" || !ID_PATTERN.test(e.repositoryId) ||
-      typeof e.namespace !== "string" || typeof e.commonDir !== "string" ||
+      e.namespace !== `ns-${e.repositoryId}` ||
+      typeof e.commonDir !== "string" || !path.isAbsolute(e.commonDir) ||
       seenIds.has(e.repositoryId) || seenNamespaces.has(e.namespace)
     ) {
       throw new RegistryCorruptError("Repository registry has an invalid entry");
@@ -108,9 +133,13 @@ function parseEntries(raw: string): RegistryEntry[] {
 
 export class RepositoryRegistry {
   private readonly stateDir: string;
+  private readonly onReplace: RepositoryRegistryOptions["onReplace"];
+  private readonly lockWaitMs: number;
 
   constructor(options: RepositoryRegistryOptions) {
     this.stateDir = options.stateDir;
+    this.onReplace = options.onReplace;
+    this.lockWaitMs = options.lockWaitMs ?? LOCK_WAIT_MS;
   }
 
   list(): readonly RegistryEntry[] {
@@ -122,24 +151,28 @@ export class RepositoryRegistry {
     const commonDir = resolveCommonDir(target);
     const id = readId(commonDir);
     if (id === null) return null;
-    return entries.find((e) => e.repositoryId === id) ?? null;
+    const known = entries.find((e) => e.repositoryId === id);
+    if (known === undefined) return null;
+    if (known.commonDir !== commonDir && this.stillCarriesId(known.commonDir, id)) {
+      throw new RegistryNamespaceCollisionError(
+        `${commonDir} carries the id of ${known.commonDir}, which still exists; refusing to share a namespace`,
+      );
+    }
+    return known;
   }
 
   register(target: string): RegistryEntry {
     const commonDir = resolveCommonDir(target);
     return this.withLock(() => {
-      const entries = this.read();
+      let entries = this.read();
       const id = ensureId(commonDir);
-      const sameDir = entries.find((e) => e.commonDir === commonDir);
-      if (sameDir !== undefined && sameDir.repositoryId !== id) {
-        throw new RegistryNamespaceCollisionError(
-          `${commonDir} is registered under a different id than it now carries`,
-        );
-      }
+      const stale = entries.find((e) => e.commonDir === commonDir && e.repositoryId !== id);
+      if (stale !== undefined) entries = entries.filter((e) => e !== stale);
       const known = entries.find((e) => e.repositoryId === id);
       if (known === undefined) {
         const entry: RegistryEntry = { repositoryId: id, namespace: `ns-${id}`, commonDir };
         this.write([...entries, entry]);
+        if (stale !== undefined) this.onReplace?.(stale, entry);
         return entry;
       }
       if (known.commonDir === commonDir) return known;
@@ -150,6 +183,7 @@ export class RepositoryRegistry {
       }
       const relocated: RegistryEntry = { ...known, commonDir };
       this.write(entries.map((e) => (e.repositoryId === id ? relocated : e)));
+      if (stale !== undefined) this.onReplace?.(stale, relocated);
       return relocated;
     });
   }
@@ -176,25 +210,74 @@ export class RepositoryRegistry {
   private write(entries: readonly RegistryEntry[]): void {
     const file = path.join(this.stateDir, REGISTRY_FILE);
     const tmp = `${file}.${String(process.pid)}.tmp`;
-    fs.writeFileSync(tmp, `${JSON.stringify({ format: FORMAT, entries }, null, 2)}\n`);
-    fs.renameSync(tmp, file);
+    try {
+      const fd = fs.openSync(tmp, "w");
+      try {
+        fs.writeFileSync(fd, `${JSON.stringify({ format: FORMAT, entries }, null, 2)}\n`);
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.renameSync(tmp, file);
+    } catch (error) {
+      fs.rmSync(tmp, { force: true });
+      throw error;
+    }
+    try {
+      const dirFd = fs.openSync(this.stateDir, "r");
+      try {
+        fs.fsyncSync(dirFd);
+      } finally {
+        fs.closeSync(dirFd);
+      }
+    } catch {
+      // directory fsync is unsupported on some platforms; the rename already happened
+    }
+  }
+
+  /**
+   * Atomically move a stale lock out of the way. The rename moves exactly one
+   * inode; if it turns out not to be the one judged stale (another waiter
+   * already replaced it), it is a live lock and is put back.
+   */
+  private breakStaleLock(lock: string): void {
+    let judged: fs.Stats;
+    try {
+      judged = fs.statSync(lock);
+      if (!(Date.now() - judged.mtimeMs > STALE_LOCK_MS || holderIsDead(lock))) return;
+    } catch {
+      return;
+    }
+    const grave = `${lock}.stale.${String(process.pid)}.${randomUUID()}`;
+    try {
+      fs.renameSync(lock, grave);
+    } catch {
+      return;
+    }
+    try {
+      if (fs.statSync(grave).ino !== judged.ino) {
+        try {
+          fs.linkSync(grave, lock);
+        } catch {
+          // someone else already took the lock; nothing safe to restore
+        }
+      }
+    } finally {
+      fs.rmSync(grave, { force: true });
+    }
   }
 
   private withLock<T>(body: () => T): T {
     fs.mkdirSync(this.stateDir, { recursive: true });
     const lock = path.join(this.stateDir, LOCK_FILE);
-    const deadline = Date.now() + LOCK_WAIT_MS;
+    const deadline = Date.now() + this.lockWaitMs;
     for (;;) {
       try {
         fs.writeFileSync(lock, String(process.pid), { flag: "wx" });
         break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        try {
-          if (Date.now() - fs.statSync(lock).mtimeMs > STALE_LOCK_MS) fs.rmSync(lock, { force: true });
-        } catch {
-          // lock vanished; retry
-        }
+        this.breakStaleLock(lock);
         if (Date.now() > deadline) throw new Error("Timed out waiting for the repository registry lock", { cause: error });
         sleep(10);
       }
@@ -202,7 +285,11 @@ export class RepositoryRegistry {
     try {
       return body();
     } finally {
-      fs.rmSync(lock, { force: true });
+      try {
+        if (fs.readFileSync(lock, "utf-8").trim() === String(process.pid)) fs.rmSync(lock, { force: true });
+      } catch {
+        // already gone
+      }
     }
   }
 }
