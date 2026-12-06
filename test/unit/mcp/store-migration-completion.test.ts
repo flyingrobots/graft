@@ -119,6 +119,12 @@ describe("G8.9 migration completion", () => {
       expect(await fresh().read(IDENTITY, any)).toEqual(before);
     });
 
+    it("refuses a fresh store holding a stray newer identity record without writing the marker", async () => {
+      await fresh().write(IDENTITY, { identityVersion: IDENTITY_VERSION + 1 }, { expectedGeneration: 0 });
+      await expect(openGraftManagedStore(fresh())).rejects.toBeInstanceOf(StoreVersionRefusedError);
+      expect(await fresh().read(VERSION, any)).toEqual({ status: "absent" });
+    });
+
     it("refuses an older identity version rather than rewriting IDs or merging workspaces", async () => {
       await stampedV2({ identityVersion: IDENTITY_VERSION });
       await expect(
@@ -260,6 +266,32 @@ describe("G8.9 migration completion", () => {
       await openGraftManagedStore(fresh(), { resumeAfterRollback: true });
       expect(await fresh().read(IDENTITY, any)).toMatchObject({ status: "ok", data: { identityVersion: IDENTITY_VERSION } });
       expect(await fresh().read(VERSION, any)).toMatchObject({ data: { major: 2 } });
+    });
+
+    it("rollback fences an opener paused inside apply: exactly one of them wins", async () => {
+      await base();
+      let release!: () => void;
+      let entered!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const inApply = new Promise<void>((r) => { entered = r; });
+      const step = rolling({
+        apply: async ({ store }) => {
+          entered();
+          await gate;
+          await store.write("data/a.json", { v: "new" }, { expectedGeneration: 1 });
+        },
+      });
+      const opener = openManagedStore({ store: fresh(), steps: [step], targetMajor: 2 }).then(
+        (r) => ({ ok: true as const, r }),
+        (e: unknown) => ({ ok: false as const, e }),
+      );
+      await inApply;
+      expect(await rollbackManagedStore({ store: fresh(), steps: [step] })).toEqual({ status: "rolled-back", from: 1 });
+      release();
+      const outcome = await opener;
+      expect(outcome.ok).toBe(false);
+      expect(await fresh().read(VERSION, any)).toMatchObject({ data: { major: 1 } });
+      expect(await fresh().read(JOURNAL, any)).toMatchObject({ data: { phase: "rolled-back" } });
     });
 
     it("rejects a rolled-back journal with unknown fields", async () => {

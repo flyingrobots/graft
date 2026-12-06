@@ -202,7 +202,10 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
       if (journal.status !== "absent") {
         throw new StoreVersionRefusedError("a migration journal exists without a version marker");
       }
-      if (options.identityVersion !== undefined) await stampIdentityRecord(store, options.identityVersion);
+      if (options.identityVersion !== undefined) {
+        await stampIdentityRecord(store, options.identityVersion);
+        await assertIdentityVersion(store, options.identityVersion);
+      }
       await store.write(VERSION_PATH, { major: target, minor: 0 }, { expectedGeneration: 0 });
       return { status: "current", major: target };
     }
@@ -327,9 +330,9 @@ export async function rollbackManagedStore(options: {
         });
       }
     }
-    if (marker.data.major === entry.to) {
-      await store.write(VERSION_PATH, { major: entry.from, minor: 0 }, { expectedGeneration: marker.generation });
-    }
+    // Always rewrite the marker at its read generation, even when it already equals `from`:
+    // the bump fences an opener that read the marker before rollback began.
+    await store.write(VERSION_PATH, { major: entry.from, minor: 0 }, { expectedGeneration: marker.generation });
     await store.write(JOURNAL_PATH, { ...entry, phase: "rolled-back" }, { expectedGeneration: journal.generation });
     return { status: "rolled-back", from: entry.from };
   }
