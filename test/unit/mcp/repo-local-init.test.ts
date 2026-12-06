@@ -41,6 +41,7 @@ describe("repo-local initialize and bind", () => {
     credential = issued.credential;
     grantId = issued.grantId;
     caps.attach(grantId, mutate(ws));
+    basePlan = planFor();
   });
   afterEach(() => {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -71,10 +72,11 @@ describe("repo-local initialize and bind", () => {
     if (!r.ok) throw new Error(r.reason);
     return r.plan;
   };
+  let basePlan: OperationPlan;
   const request = (over: Partial<RepoLocalInitInput> = {}, key = "key-1"): RepoLocalInitInput => ({
     credential,
     idempotencyKey: key,
-    plan: planFor(),
+    plan: basePlan,
     repoRoot: repo,
     binding: { workspaceId: ws, historyBindingId: hb, historyStoreId: hs, provider: { ...PROVIDER } },
     ...over,
@@ -282,7 +284,7 @@ describe("repo-local initialize and bind", () => {
       const svc = service();
       await svc.initialize(request());
       expect(await svc.initialize(request())).toMatchObject({ status: "committed", replayed: true });
-      const other = planFor(ws, hb, { grantEpoch: 2 });
+      const other = planFor(ws, hb);
       expect(await svc.initialize(request({ plan: other }))).toMatchObject({ status: "refused", reason: "IDEMPOTENCY_KEY_REUSED" });
     });
   });
