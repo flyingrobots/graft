@@ -18,6 +18,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   state failures suppress them too (`STATE_UNAVAILABLE`). Nothing in advisory
   mode blocks a read. The hooks are not wired to it yet. Internal module only.
 
+- **Indexer role at host admission (internal, B1' T12)**: `HostSupervisor`
+  now launches every native host as the indexer itself and splits the two
+  origins in front of the one connection. `request` is the session path and
+  forwards only `hello` and `status`; any other kind, `submit` included, and
+  any inherited or non-string kind is refused `unauthorized` without reaching
+  the host. `indexerRequest` is the daemon's committed-history indexer path and
+  the only way a base-worldline `submit` is admitted. The role comes from the
+  connection origin, never from a request field. The session path validates and
+  forwards one frozen snapshot of the request's own data properties and refuses
+  accessor properties, so a stateful getter cannot change an admitted kind.
+  Internal modules only; no public tool.
+
+- **Exact cache prune (internal, G5.6)**: `createCachePruner` plans a prune of
+  incarnation cache artifacts without deleting anything, then commits the
+  reviewed plan through the mutation journal so the commit deletes exactly the
+  reviewed set. A target that vanished or changed generation, a moved fence, an
+  expired plan or a plan that is not a well-formed prune refuses with no
+  deletion, and an artifact created after planning is never deleted. A retried
+  commit replays the stored result, concurrent commits of one key delete once,
+  and a restart mid-commit rolls forward to the reviewed set, aborts, or
+  quarantines. Quarantined artifacts and a quarantined fence fail closed.
+  `artifactPath` and `storedGuard` are now exported from the incarnation
+  cache. Not wired to a tool or CLI yet.
 - **Repo-local initialize and bind (internal, G9.5)**: `createRepoLocalInitService`
   turns an approved G9.4 repo-local plan into a portable `.graft/manifest.json`
   (store ID and provider only, no workspace ID or host path), the provider
