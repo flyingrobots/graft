@@ -285,6 +285,36 @@ describe("exact cache prune", () => {
     });
   });
 
+  describe("removal races after the recheck", () => {
+    it("reports an artifact rewritten between recheck and removal as failed and keeps it", async () => {
+      const a = await seed();
+      const rel = `workspaces/${WS}/incarnations/${INC}/cache/outlines/${a}.json`;
+      const store = createRecordStore({ root: home });
+      const p = pruner({
+        hooks: {
+          beforeRemove: async () => {
+            const cur = await store.read(rel, (v): v is unknown => true);
+            if (cur.status !== "ok") throw new Error("missing");
+            await store.write(rel, cur.data, { expectedGeneration: cur.generation });
+          },
+        },
+      });
+      const reviewed = await plan(p);
+      // beforeRemove failing is also a failure, so assert the artifact survived for the right reason.
+      const r = await p.commit({ plan: reviewed, idempotencyKey: "k" });
+      expect(r).toMatchObject({ status: "partial", deleted: [], failed: [`cache/outlines/${a}`] });
+      expect(listing("outlines")).toEqual([`${a}.json`]);
+      expect((await store.read(rel, (v): v is unknown => true))).toMatchObject({ status: "ok", generation: 2 });
+    });
+
+    it("counts an artifact removed by someone else between recheck and removal as deleted", async () => {
+      const a = await seed();
+      const p = pruner({ hooks: { beforeRemove: () => { fs.rmSync(path.join(dirOf("outlines"), `${a}.json`)); } } });
+      const reviewed = await plan(p);
+      expect(await p.commit({ plan: reviewed, idempotencyKey: "k" })).toEqual({ status: "committed", replayed: false, deleted: [`cache/outlines/${a}`], failed: [] });
+    });
+  });
+
   describe("concurrency", () => {
     it("lets two concurrent commits of one key delete once", async () => {
       await seed();
