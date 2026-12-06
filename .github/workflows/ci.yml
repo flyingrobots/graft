@@ -83,9 +83,12 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install pdftotext (poppler)
+        run: brew install poppler
       - name: Converter sandbox tests
         run: >-
           pnpm exec vitest run test/unit/adapters/darwin-converter-sandbox.test.ts
+          test/unit/adapters/pdf-text-converter.test.ts
           --reporter=default --reporter=json
           --outputFile.json="$RUNNER_TEMP/converter-sandbox.json"
       - name: Require darwin enforcement tests to have run
@@ -93,8 +96,16 @@ jobs:
           node -e '
             const report = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
             const tests = report.testResults.flatMap((file) => file.assertionResults);
-            const darwin = tests.filter((t) => t.ancestorTitles.includes("adapters: darwin converter sandbox enforcement"));
-            const passed = darwin.filter((t) => t.status === "passed").length;
-            console.log(`darwin enforcement tests: ${passed} passed of ${darwin.length}`);
-            if (darwin.length === 0 || passed !== darwin.length) process.exit(1);
+            const suites = [
+              "adapters: darwin converter sandbox enforcement",
+              "adapters: pdftotext in the darwin converter sandbox",
+            ];
+            let failed = false;
+            for (const suite of suites) {
+              const darwin = tests.filter((t) => t.ancestorTitles.includes(suite));
+              const passed = darwin.filter((t) => t.status === "passed").length;
+              console.log(`${suite}: ${passed} passed of ${darwin.length}`);
+              if (darwin.length === 0 || passed !== darwin.length) failed = true;
+            }
+            if (failed) process.exit(1);
           ' "$RUNNER_TEMP/converter-sandbox.json"
