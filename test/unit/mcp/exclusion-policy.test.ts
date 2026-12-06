@@ -39,10 +39,15 @@ describe("exclusion matching and precedence", () => {
   it("blocks exactly the durable-serving operations and allows the control plane while excluded", async () => {
     await repos().exclusions.exclude(ws);
     const p = policy();
-    for (const operation of BLOCKED_WHILE_EXCLUDED) {
+    // The contract table, spelled out so the exported lists cannot drift unnoticed.
+    const blocked = ["cache-read", "historical-query", "durable-write", "background-maintenance", "automatic-prune"] as const;
+    const allowed = ["ephemeral-read", "status", "plan", "explicit-deletion"] as const;
+    expect([...BLOCKED_WHILE_EXCLUDED].sort()).toEqual([...blocked].sort());
+    expect([...ALLOWED_WHILE_EXCLUDED].sort()).toEqual([...allowed].sort());
+    for (const operation of blocked) {
       expect(await p.decide({ workspaceId: ws }, operation)).toEqual({ allowed: false, code: "WORKSPACE_EXCLUDED" });
     }
-    for (const operation of ALLOWED_WHILE_EXCLUDED) {
+    for (const operation of allowed) {
       expect(await p.decide({ workspaceId: ws }, operation)).toEqual({ allowed: true });
     }
     expect(await p.status({ workspaceId: ws })).toBe("excluded");

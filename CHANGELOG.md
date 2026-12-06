@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Exclusion matching and precedence (internal, G8.1)**:
+  `createExclusionPolicy` decides each operation for a workspace location in
+  the exclusion registry. An excluded workspace and every view or history
+  binding under it block cache reads, historical queries, durable writes,
+  background maintenance and automatic prune with `WORKSPACE_EXCLUDED`, and
+  still allow ephemeral reads, status, planning and explicit deletion. An
+  unreadable registry blocks with `EXCLUSION_UNREADABLE`, and an unknown
+  operation is blocked. `createPolicyCache` takes an optional `exclusions`
+  policy (excluded: miss or refusal, re-checked after the artifact is read),
+  and session-bound maintenance always enforces it on open and update, with a
+  re-check before history changes. Exclusion deletes nothing and `close` stays
+  allowed. No public tool; include/exclude plans are G8.2.
+
 - **Paused and unavailable history receipts (internal, G7.7)**:
   `createHistoryEvidenceBuilder` returns one `history-evidence` record per
   historical answer. An assessed record names the binding, tracking scope,
