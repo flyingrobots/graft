@@ -288,7 +288,9 @@ describe("adapters: pdftotext identity and re-resolution", () => {
         return Promise.resolve(completed("t\f"));
       },
     };
-    const converter = createPdfTextConverter({ sandbox, executable: "/x" });
+    const file = path.join(dir, "pdftotext");
+    fs.writeFileSync(file, "binary");
+    const converter = createPdfTextConverter({ sandbox, executable: file });
     expect(converted(await converter.convert(textPdf(["a"]), LIMITS)).converter.version).toBe("unknown");
     expect(converted(await converter.convert(textPdf(["a"]), LIMITS)).converter.version).toBe("26.12.0");
     // Once known, the version is cached.
@@ -301,8 +303,10 @@ describe("adapters: pdftotext identity and re-resolution", () => {
     const newPath = path.join(dir, "Cellar-2", "pdftotext");
     fs.mkdirSync(path.dirname(oldPath));
     fs.mkdirSync(path.dirname(newPath));
-    fs.writeFileSync(oldPath, "old");
-    fs.writeFileSync(newPath, "new");
+    fs.writeFileSync(oldPath, "old", { mode: 0o755 });
+    fs.writeFileSync(newPath, "new", { mode: 0o755 });
+    fs.chmodSync(oldPath, 0o755);
+    fs.chmodSync(newPath, 0o755);
     const link = path.join(dir, "pdftotext-link");
     fs.symlinkSync(oldPath, link);
     const { sandbox, requests } = fakeSandbox(completed("t\f"));

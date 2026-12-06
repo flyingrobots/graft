@@ -18,6 +18,8 @@ export interface ConverterIdentity {
   readonly name: "pdftotext";
   /** Version reported by `pdftotext -v`, or "unknown" when it cannot be read. */
   readonly version: string;
+  /** SHA-256 of the executable file, or null when it cannot be read. */
+  readonly sha256: string | null;
 }
 
 export type TextCoverage = "full" | "partial" | "none";
@@ -45,7 +47,14 @@ export interface PdfTextConverter {
 export interface PdfTextConverterOptions {
   readonly sandbox: ConverterSandbox;
   /** Absolute path of a native `pdftotext`, or null when none was found. */
-  readonly executable: string | null;
+  readonly executable?: string | null;
+  /** Re-resolves the executable at each conversion (e.g. after a Homebrew upgrade). Wins over `executable`. */
+  readonly locate?: () => Promise<string | null>;
+}
+
+interface KnownIdentity {
+  readonly version: string;
+  readonly sha256: string | null;
 }
 
 /** Homebrew locations (Apple silicon, Intel). PATH is never searched. */
@@ -54,10 +63,28 @@ export const PDFTOTEXT_CANDIDATES: readonly string[] = [
   "/usr/local/bin/pdftotext",
 ];
 
-/** First candidate that is an absolute, executable regular file, resolved to its real path. */
-export async function findPdftotext(
+export type PdftotextDiscovery =
+  | { readonly outcome: "found"; readonly executable: string }
+  | { readonly outcome: "unsafe"; readonly path: string; readonly reason: "unsafe_owner" | "unsafe_mode" }
+  | { readonly outcome: "missing" };
+
+export interface DiscoveryOptions {
+  /** The user whose ownership is trusted besides root; defaults to the current user. */
+  readonly uid?: number;
+}
+
+/**
+ * First candidate that is an absolute, executable regular file, resolved to its
+ * real path. A resolved target not owned by root or the trusted user, or that
+ * the group or others can write, is refused with a typed reason rather than skipped
+ * silently; a later safe candidate still wins.
+ */
+export async function discoverPdftotext(
   candidates: readonly string[] = PDFTOTEXT_CANDIDATES,
-): Promise<string | null> {
+  options: DiscoveryOptions = {},
+): Promise<PdftotextDiscovery> {
+  const uid = options.uid ?? process.getuid?.() ?? 0;
+  let unsafe: PdftotextDiscovery | null = null;
   for (const candidate of candidates) {
     if (!path.isAbsolute(candidate)) continue;
     try {
@@ -65,12 +92,28 @@ export async function findPdftotext(
       const stat = await fs.stat(real);
       if (!stat.isFile()) continue;
       await fs.access(real, fs.constants.X_OK);
-      return real;
+      if (stat.uid !== 0 && stat.uid !== uid) {
+        unsafe ??= { outcome: "unsafe", path: real, reason: "unsafe_owner" };
+        continue;
+      }
+      if ((stat.mode & 0o022) !== 0) {
+        unsafe ??= { outcome: "unsafe", path: real, reason: "unsafe_mode" };
+        continue;
+      }
+      return { outcome: "found", executable: real };
     } catch {
       // Missing or not executable: try the next candidate.
     }
   }
-  return null;
+  return unsafe ?? { outcome: "missing" };
+}
+
+export async function findPdftotext(
+  candidates: readonly string[] = PDFTOTEXT_CANDIDATES,
+  options: DiscoveryOptions = {},
+): Promise<string | null> {
+  const found = await discoverPdftotext(candidates, options);
+  return found.outcome === "found" ? found.executable : null;
 }
 
 const VERSION_LIMITS: ConverterLimits = {
@@ -90,12 +133,13 @@ function pageStats(text: string): { pages: number; withoutText: number } {
 }
 
 class SandboxedPdfTextConverter implements PdfTextConverter {
-  private version: Promise<string> | null = null;
+  /** Successful identities by resolved path; failures are never cached. */
+  private readonly known = new Map<string, KnownIdentity>();
 
   constructor(private readonly options: PdfTextConverterOptions) {}
 
   async convert(input: Uint8Array, limits: ConverterLimits): Promise<PdfTextResult> {
-    const executable = this.options.executable;
+    const executable = this.options.locate ? await this.options.locate() : (this.options.executable ?? null);
     if (executable === null) return { outcome: "unavailable", converter: "pdftotext" };
 
     const result = await this.options.sandbox.run({
@@ -131,21 +175,44 @@ class SandboxedPdfTextConverter implements PdfTextConverter {
       textCoverage,
       warnings,
       artifactSha256: crypto.createHash("sha256").update(text, "utf-8").digest("hex"),
-      converter: { name: "pdftotext", version: await this.probeVersion(executable) },
+      converter: { name: "pdftotext", ...(await this.identify(executable)) },
       guarantees: result.guarantees,
     };
   }
 
-  private probeVersion(executable: string): Promise<string> {
-    this.version ??= this.options.sandbox
-      .run({ executable, args: ["-v"], sourceFormat: "pdf", input: PROBE_INPUT, limits: VERSION_LIMITS })
-      .then((r) => {
-        if (r.outcome !== "completed") return "unknown";
-        const match = /pdftotext version (\S+)/.exec(r.stderr);
-        return match?.[1] ?? "unknown";
-      })
-      .catch(() => "unknown");
-    return this.version;
+  private async identify(executable: string): Promise<KnownIdentity> {
+    const cached = this.known.get(executable);
+    if (cached) return cached;
+    const sha256 = await hashFile(executable);
+    const version = await this.probeVersion(executable);
+    const identity = { version: version ?? "unknown", sha256 };
+    // A failed probe or unreadable file is retried at the next conversion.
+    if (version !== null && sha256 !== null) this.known.set(executable, identity);
+    return identity;
+  }
+
+  private async probeVersion(executable: string): Promise<string | null> {
+    try {
+      const r = await this.options.sandbox.run({
+        executable,
+        args: ["-v"],
+        sourceFormat: "pdf",
+        input: PROBE_INPUT,
+        limits: VERSION_LIMITS,
+      });
+      if (r.outcome !== "completed") return null;
+      return /pdftotext version (\S+)/.exec(r.stderr)?.[1] ?? null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+async function hashFile(file: string): Promise<string | null> {
+  try {
+    return crypto.createHash("sha256").update(await fs.readFile(file)).digest("hex");
+  } catch {
+    return null;
   }
 }
 
