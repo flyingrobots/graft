@@ -2,13 +2,13 @@ import * as crypto from "node:crypto";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { createOwnerTokenLock } from "./owner-token-lock.js";
 
 const RECORD_SCHEMA_VERSION = 1;
 const PRIVATE_DIR_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
 const DEFAULT_STALE_LOCK_MS = 30_000;
 const DEFAULT_LOCK_WAIT_MS = 10_000;
-const LOCK_RETRY_MS = 5;
 
 export type RecordReadResult<T> =
   | { readonly status: "absent" }
@@ -18,7 +18,7 @@ export type RecordReadResult<T> =
 export interface RecordStoreHooks {
   /** Test seam: runs after the temp file is durable and before it replaces the record. */
   readonly beforeRename?: (() => void | Promise<void>) | undefined;
-  /** Test seam: runs after a stale lock was observed and before it is moved aside. */
+  /** Test seam: runs after a stale lock was observed and before it is replaced. */
   readonly beforeTakeover?: (() => void | Promise<void>) | undefined;
 }
 
@@ -92,10 +92,6 @@ async function fsyncDirectory(dir: string): Promise<void> {
   } finally {
     await handle?.close();
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export function createRecordStore(options: RecordStoreOptions): RecordStore {
@@ -188,84 +184,21 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
     return { status: "ok", generation: parsed["generation"], data };
   }
 
-  async function readLockToken(target: string): Promise<string | undefined> {
-    try {
-      return await fsp.readFile(target, "utf8");
-    } catch (error: unknown) {
-      if (hasErrorCode(error, "ENOENT")) return undefined;
-      throw error;
-    }
-  }
-
-  /**
-   * Move the lock at lockPath aside atomically, then confirm it is the lock we
-   * meant (by owner token). If we moved someone else's live lock, put it back.
-   */
-  async function removeLockIfOwnedBy(lockPath: string, token: string): Promise<boolean> {
-    const grave = `${lockPath}.grave.${crypto.randomUUID()}`;
-    try {
-      await fsp.rename(lockPath, grave);
-    } catch (error: unknown) {
-      if (hasErrorCode(error, "ENOENT")) return false;
-      throw error;
-    }
-    const moved = await readLockToken(grave);
-    if (moved !== token) {
-      try {
-        await fsp.link(grave, lockPath);
-      } catch {
-        // A newer lock already exists; the moved one is superseded.
-      }
-    }
-    await fsp.rm(grave, { force: true });
-    return moved === token;
-  }
-
-  async function acquireLock(lockPath: string): Promise<string> {
-    const deadline = Date.now() + lockWaitMs;
-    const token = crypto.randomUUID();
-    for (;;) {
-      // Create the lock with its owner token already inside it (link is atomic).
-      const staging = `${lockPath}.${crypto.randomUUID()}.own`;
-      await fsp.writeFile(staging, token, { flag: "wx", mode: PRIVATE_FILE_MODE });
-      try {
-        await fsp.link(staging, lockPath);
-        return token;
-      } catch (error: unknown) {
-        if (!hasErrorCode(error, "EEXIST")) throw error;
-      } finally {
-        await fsp.rm(staging, { force: true });
-      }
-      try {
-        const stat = await fsp.lstat(lockPath);
-        if (Date.now() - stat.mtimeMs > staleLockMs) {
-          const observed = await readLockToken(lockPath);
-          if (observed !== undefined) {
-            await options.hooks?.beforeTakeover?.();
-            await removeLockIfOwnedBy(lockPath, observed);
-          }
-          continue;
-        }
-      } catch (error: unknown) {
-        if (hasErrorCode(error, "ENOENT")) continue;
-        throw error;
-      }
-      if (Date.now() > deadline) {
-        throw new Error(`Timed out waiting for record lock: ${lockPath}`);
-      }
-      await sleep(LOCK_RETRY_MS);
-    }
-  }
+  const lock = createOwnerTokenLock({
+    staleLockMs,
+    lockWaitMs,
+    beforeTakeover: () => options.hooks?.beforeTakeover?.(),
+  });
 
   async function withLock<R>(file: string, body: () => Promise<R>): Promise<R> {
     const lockPath = `${file}.lock`;
-    const token = await acquireLock(lockPath);
+    const token = await lock.acquire(lockPath);
     try {
       return await body();
     } finally {
       // Only remove the lock if it is still ours; a takeover after staleLockMs
       // must not be undone by the slow original holder.
-      await removeLockIfOwnedBy(lockPath, token);
+      await lock.release(lockPath, token);
     }
   }
 

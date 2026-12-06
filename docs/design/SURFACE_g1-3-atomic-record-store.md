@@ -36,8 +36,12 @@ silently overwritten or silently dropped record.
   directory fsync is best effort where the platform cannot open a directory
   (Windows). There is no weaker fsync mode.
   Quarantine renames are also followed by a best-effort directory fsync.
-  Locks are a file holding an owner token; takeover and release move the
-  lock aside atomically and restore it if the token is not the expected one.
+  Locks are a file holding an owner token (`src/mcp/owner-token-lock.ts`).
+  The lock is never vacated while live: acquire is `link`, stale takeover is
+  an atomic `rename` of a new token file over it (one claim per stale token),
+  and release unlinks only after reading our token. Accepted limit: release
+  reads then unlinks, which only matters for a holder already past the stale
+  bound.
   `read()` quarantines only under the record lock after re-validating.
   `write()` rejects data that does not survive a JSON round trip.
 - Reads return `absent`, `ok` or `quarantined`. Invalid JSON, a wrong

@@ -224,6 +224,55 @@ describe("record store", () => {
     expect(fs.readFileSync(lock, "utf8")).toBe("live-owner");
   });
 
+  it("never leaves the lock path empty while a live lock is under takeover", async () => {
+    const lock = path.join(storeRoot, "rec.json.lock");
+    fs.mkdirSync(storeRoot, { mode: 0o700 });
+    fs.writeFileSync(lock, "dead-owner", { mode: 0o600 });
+    fs.utimesSync(lock, new Date(0), new Date(0));
+    let swapped = false;
+    const store = createRecordStore({
+      root: storeRoot,
+      staleLockMs: 1000,
+      lockWaitMs: 150,
+      hooks: {
+        beforeTakeover: () => {
+          if (swapped) return;
+          swapped = true;
+          // A legitimate takeover by another contender lands first.
+          const next = `${lock}.live`;
+          fs.writeFileSync(next, "live-owner", { mode: 0o600 });
+          fs.renameSync(next, lock);
+        },
+      },
+    });
+    let vacant = 0;
+    const watch = { running: true };
+    const watcher = (async () => {
+      while (watch.running) {
+        if (!fs.existsSync(lock)) vacant += 1;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    })();
+    await expect(store.write("rec.json", { n: 1 }, { expectedGeneration: 0 })).rejects.toThrow(/lock/u);
+    watch.running = false;
+    await watcher;
+    expect(vacant).toBe(0);
+    expect(fs.readFileSync(lock, "utf8")).toBe("live-owner");
+  });
+
+  it("removes abandoned staging files older than the stale bound", async () => {
+    fs.mkdirSync(storeRoot, { mode: 0o700 });
+    const old = path.join(storeRoot, "rec.json.lock.abandoned.own");
+    const fresh = path.join(storeRoot, "rec.json.lock.inflight.own");
+    fs.writeFileSync(old, "x", { mode: 0o600 });
+    fs.writeFileSync(fresh, "x", { mode: 0o600 });
+    fs.utimesSync(old, new Date(0), new Date(0));
+    const store = createRecordStore({ root: storeRoot, staleLockMs: 1000 });
+    await store.write("rec.json", { n: 1 }, { expectedGeneration: 0 });
+    expect(fs.existsSync(old)).toBe(false);
+    expect(fs.existsSync(fresh)).toBe(true);
+  });
+
   it("does not release a lock that another owner took over", async () => {
     const lock = path.join(storeRoot, "rec.json.lock");
     const store = createRecordStore({
