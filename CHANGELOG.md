@@ -9,6 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Repo-local initialize and bind (internal, G9.5)**: `createRepoLocalInitService`
+  turns an approved G9.4 repo-local plan into a portable `.graft/manifest.json`
+  (store ID and provider only, no workspace ID or host path), the provider
+  directory, and a local binding record, as one journaled, idempotent
+  operation. It checks the plan's exact write targets, then a live
+  `workspace-mutate-target` grant, before writing anything. The manifest is
+  published exclusively (a rival initializer cannot overwrite it), a different
+  or malformed manifest is never adopted, symlinked or foreign-owned target
+  directories are refused, and the binding record is written last so a crash
+  leaves a retryable state that `reconcile` resolves. Binding records are
+  read by key, fail closed on quarantine, and must match their key. Internal
+  module only; no public tool.
+
+- **Current-snapshot map through a workspace view (internal, G3.7)**:
+  `mapThroughWorkspaceView` maps a directory beneath a `workspace-read` view
+  with the gates of the routed `safe_read` (view scope, grant binding,
+  incarnation checked before and after) and a receipt under rule
+  `workspace-routed-map`. Directories are enumerated through the opened root by
+  the new optional `BeneathRootOpener.listBeneath`, implemented race-safely on
+  Linux and macOS; each directory carries a watermark over its identity and
+  entries, and every directory is enumerated again after the walk so a change
+  during it is reported as `unstable` rather than as a coherent snapshot.
+  Symlinks and special entries are skipped, never read; depth, entry and file
+  bounds report `truncated`. Nothing is cached or written to the target. The
+  result is marked `current-snapshot`; the durable cache stays with G4.
+  Internal modules only; no public tool.
+
 - **Pause and resume (internal, G6.8)**: `createPauseResumeService` pauses a
   managed history binding at any time and keeps its history readable and
   frozen with the stored watermark. `resume` runs through the mutation journal
