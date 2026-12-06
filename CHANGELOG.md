@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Historical rename boundaries (internal, G7.6)**: `truncateLineage` cuts a
+  rename or copy lineage at the first path that is not provably inside both
+  the request view and the binding's tracking scope, or that the current deny
+  policy refuses. Older segments are dropped even if visible again, so a hidden
+  hop is never bridged. The result is only the visible segments and a
+  `complete` or `partial` timeline: no hidden path, reason or omitted count.
+  Inputs are snapshotted as plain data (accessor, inherited, unknown and
+  non-string fields refused). Internal module only; tool adapters are G7.8.
+
 - **Indexer role at host admission (internal, B1' T12)**: `HostSupervisor`
   now launches every native host as the indexer itself and splits the two
   origins in front of the one connection. `request` is the session path and

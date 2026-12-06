@@ -24,6 +24,10 @@ describe("truncateLineage", () => {
     expect(result.timeline).toBe("partial");
   });
 
+  it("does not treat a sibling directory sharing a name prefix as inside the view", () => {
+    expect(truncateLineage({ lineage: [seg("docsx/a.md")], view: scope("docs"), tracked: ALL }).segments).toEqual([]);
+  });
+
   it("is bounded by the tracked scope as well as the view", () => {
     const result = truncateLineage({ lineage: [seg("docs/b.md"), seg("src/a.ts")], view: ALL, tracked: scope("docs") });
     expect(result).toEqual({ segments: [{ path: "docs/b.md" }], timeline: "partial" });
@@ -65,18 +69,18 @@ describe("truncateLineage", () => {
     const accessor = { ...base };
     Object.defineProperty(accessor, "lineage", { get: () => base.lineage, enumerable: true });
     expect(() => truncateLineage(accessor)).toThrow();
-    const accessorSegment = {};
+    const accessorSegment = {} as never;
     Object.defineProperty(accessorSegment, "path", { get: () => "docs/a.md", enumerable: true });
     expect(() => truncateLineage({ ...base, lineage: [accessorSegment] })).toThrow();
   });
 
-  it("reads each caller value once and returns detached plain copies", () => {
+  it("snapshots caller values as plain data: accessors refused, copies detached", () => {
     let reads = 0;
-    const lineage = [seg("docs/a.md", { from: { commit: "abc" } })];
-    const view = { root: "", get include() { reads += 1; return reads === 1 ? ["docs/**"] : ["src/**"]; }, exclude: [] as string[] };
-    const result = truncateLineage({ lineage, view, tracked: ALL });
-    expect(result.segments).toHaveLength(1);
-    expect(reads).toBe(1);
+    const lineage: { path: string; from?: { commit: string } }[] = [seg("docs/a.md", { from: { commit: "abc" } }) as { path: string; from: { commit: string } }];
+    const view = { root: "", get include() { reads += 1; return ["docs/**"]; }, exclude: [] as string[] };
+    expect(() => truncateLineage({ lineage, view, tracked: ALL })).toThrow();
+    expect(reads).toBe(0);
+    const result = truncateLineage({ lineage, view: ALL, tracked: ALL });
     expect(result.segments[0]).not.toBe(lineage[0]);
     expect(result.segments[0]?.from).not.toBe(lineage[0]?.from);
     (result.segments[0] as { path: string }).path = "mutated";
@@ -84,7 +88,7 @@ describe("truncateLineage", () => {
   });
 
   it("bounds the lineage length", () => {
-    const long = Array.from({ length: 4097 }, (_, i) => seg(`docs/f${i}.md`));
+    const long = Array.from({ length: 4097 }, (_, i) => seg(`docs/f${String(i)}.md`));
     expect(() => truncateLineage({ lineage: long, view: ALL, tracked: ALL })).toThrow(/too long/i);
   });
 
