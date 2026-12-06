@@ -1,0 +1,497 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/flyingrobots/graft/schemas/graft-echo-host.v1.schema.json",
+  "title": "graft-echo-host/1 frame",
+  "description": "One frame of protocol graft-echo-host/1: a request (carries kind) or a response (carries stage). Each frame is one UTF-8 JSON object on one line. Source: docs/design/CORE_b1-echo-host.md, Host protocol (Tables 2 to 4).",
+  "x-limits": {
+    "frameBytes": {
+      "default": 1048576,
+      "max": 16777216
+    },
+    "requestsInFlight": {
+      "default": 16,
+      "max": 64
+    },
+    "queuedResponses": {
+      "default": 64,
+      "max": 1024
+    },
+    "responseBytes": {
+      "default": 4194304,
+      "max": 67108864
+    },
+    "note": "A host declares its own values in hello within these maxima. A larger value is a protocol version change."
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/response"
+    }
+  ],
+  "$defs": {
+    "protocol": {
+      "const": "graft-echo-host/1"
+    },
+    "uint53": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "decimalString": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "hexBytes": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{2})*$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maxFrameBytes",
+        "maxRequestsInFlight",
+        "maxQueuedResponses",
+        "maxResponseBytes"
+      ],
+      "properties": {
+        "maxFrameBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 16777216
+        },
+        "maxRequestsInFlight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "maxQueuedResponses": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "maxResponseBytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 67108864
+        }
+      }
+    },
+    "occurrenceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/name"
+        }
+      }
+    },
+    "occurrenceBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "repository",
+        "context",
+        "operation",
+        "inputDigest"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/name"
+        },
+        "repository": {
+          "$ref": "#/$defs/name"
+        },
+        "context": {
+          "$ref": "#/$defs/name"
+        },
+        "operation": {
+          "$ref": "#/$defs/name"
+        },
+        "basis": {
+          "$ref": "#/$defs/digest"
+        },
+        "inputDigest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "requestId",
+        "kind",
+        "body"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "requestId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "kind": {
+          "enum": [
+            "hello",
+            "status",
+            "submit"
+          ]
+        },
+        "occurrence": true,
+        "body": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "hello"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "body": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "client"
+                ],
+                "properties": {
+                  "client": {
+                    "$ref": "#/$defs/name"
+                  }
+                }
+              },
+              "occurrence": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "status"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "occurrence"
+            ],
+            "properties": {
+              "occurrence": {
+                "$ref": "#/$defs/occurrenceRef"
+              },
+              "body": {
+                "type": "object",
+                "additionalProperties": false,
+                "maxProperties": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "submit"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "occurrence"
+            ],
+            "properties": {
+              "occurrence": {
+                "$ref": "#/$defs/occurrenceBinding"
+              },
+              "body": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "input"
+                ],
+                "properties": {
+                  "input": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "refusalCode": {
+      "enum": [
+        "protocol-mismatch",
+        "malformed",
+        "frame-too-large",
+        "unknown-kind",
+        "duplicate-request",
+        "occurrence-conflict",
+        "unauthorized",
+        "exhausted",
+        "unsupported",
+        "rejected"
+      ]
+    },
+    "exhaustedResource": {
+      "enum": [
+        "frameBytes",
+        "requestsInFlight",
+        "queuedResponses",
+        "responseBytes",
+        "memory",
+        "disk"
+      ]
+    },
+    "helloBody": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "binary",
+        "echoPin",
+        "package",
+        "limits"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "binary": {
+          "$ref": "#/$defs/name"
+        },
+        "echoPin": {
+          "$ref": "#/$defs/name"
+        },
+        "package": {
+          "$ref": "#/$defs/name"
+        },
+        "limits": {
+          "$ref": "#/$defs/limits"
+        }
+      }
+    },
+    "response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "requestId",
+        "stage",
+        "final",
+        "body"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uint53"
+        },
+        "stage": {
+          "enum": [
+            "received",
+            "admitted",
+            "settled",
+            "committed",
+            "published",
+            "refused",
+            "deferred",
+            "indeterminate"
+          ]
+        },
+        "final": {
+          "type": "boolean"
+        },
+        "occurrence": {
+          "$ref": "#/$defs/occurrenceRef"
+        },
+        "code": {
+          "$ref": "#/$defs/refusalCode"
+        },
+        "resource": {
+          "$ref": "#/$defs/exhaustedResource"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "body": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "stage": {
+                "enum": [
+                  "received",
+                  "admitted"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "final": {
+                "const": false
+              },
+              "code": false
+            }
+          },
+          "else": {
+            "properties": {
+              "final": {
+                "const": true
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "stage": {
+                "const": "refused"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "code"
+            ],
+            "properties": {
+              "code": true
+            }
+          },
+          "else": {
+            "properties": {
+              "code": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "const": "exhausted"
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "required": [
+              "resource"
+            ],
+            "properties": {
+              "resource": true
+            }
+          },
+          "else": {
+            "properties": {
+              "resource": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "stage": {
+                "const": "deferred"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": true
+            }
+          },
+          "else": {
+            "properties": {
+              "reason": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "requestId": {
+                "const": 0
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "stage": {
+                "const": "refused"
+              },
+              "code": {
+                "enum": [
+                  "malformed",
+                  "frame-too-large"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "body": {
+                "required": [
+                  "limits"
+                ],
+                "properties": {
+                  "limits": true
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "body"
+            ]
+          },
+          "then": {
+            "properties": {
+              "body": {
+                "$ref": "#/$defs/helloBody"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

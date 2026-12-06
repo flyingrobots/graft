@@ -102,6 +102,7 @@
     "@git-stunts/alfred": "^0.10.3",
     "@types/node": "^25.5.0",
     "@types/picomatch": "^4.0.2",
+    "ajv": "8.18.0",
     "eslint": "^10.1.0",
     "globals": "^17.4.0",
     "tsx": "^4.21.0",
