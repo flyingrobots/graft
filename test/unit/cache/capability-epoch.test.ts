@@ -178,6 +178,28 @@ describe("capability-epoch invalidation", () => {
     expect(await epochCache().get(atEpoch(w.docs, 3), "outlines", env.artifactId)).toEqual({ status: "miss", reason: "stale-epoch" });
   });
 
+  it("misses a get that was past the floor check when the floor rose", async () => {
+    const w = await workspace();
+    const env = envelopeFor(atEpoch(w.docs, 2));
+    expect(await epochCache().put(atEpoch(w.docs, 2), "outlines", env, { secret: "revoked" })).toEqual({ status: "created" });
+    let reachedGet!: () => void;
+    let release!: () => void;
+    const atGet = new Promise<void>((r) => { reachedGet = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    const real = createIncarnationCache({ root: home });
+    const latched: IncarnationCache = {
+      get: async (...args) => { reachedGet(); await gate; return real.get(...args); },
+      put: real.put.bind(real),
+    };
+    const racing = epochCache(latched).get(atEpoch(w.docs, 2), "outlines", env.artifactId);
+    await atGet;
+    expect((await epochCache().raiseFloor(target(w, w.docsView), 3)).status).toBe("raised");
+    release();
+    const result = await racing;
+    expect(result).toEqual({ status: "miss", reason: "stale-epoch" });
+    expect(JSON.stringify(result)).not.toContain("revoked");
+  });
+
   it("fails closed when the floor record is quarantined or names another view", async () => {
     const w = await workspace();
     const env = envelopeFor(w.docs);
