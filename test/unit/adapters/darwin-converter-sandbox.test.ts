@@ -58,6 +58,11 @@ function scratchRoot(): string {
   return dir;
 }
 
+// stdout is a byte array, so JSON.stringify alone would hide its text.
+function visibleText(result: ConverterRunResult): string {
+  return result.outcome === "completed" ? `${DECODER.decode(result.stdout)}${result.stderr}` : JSON.stringify(result);
+}
+
 function outcomeOf(result: ConverterRunResult): string {
   return result.outcome === "limit_exceeded" ? `limit_exceeded:${result.limit}` : result.outcome;
 }
@@ -157,7 +162,7 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
     const denied = await sandbox.run(sh(script));
     expect(denied.outcome).toBe("failed");
     if (denied.outcome === "failed") expect(denied.stderr).toContain("Operation not permitted");
-    expect(JSON.stringify(denied)).not.toContain("SECRET-TOKEN-4242");
+    expect(visibleText(denied)).not.toContain("SECRET-TOKEN-4242");
 
     // Control: the same read succeeds once its directory is a declared install root.
     const allowed = await sandbox.run(sh(script, { installRoots: [secretDir] }));
@@ -173,7 +178,7 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
     const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
     const script = `for f in ${dir}/*; do printf '%s' "$f"; done`;
     const denied = await sandbox.run(sh(script));
-    expect(JSON.stringify(denied)).not.toContain("visible-name");
+    expect(visibleText(denied)).not.toContain("visible-name");
     // Control: the glob does list the directory once it is an install root.
     const allowed = await sandbox.run(sh(script, { installRoots: [dir] }));
     expect(allowed.outcome).toBe("completed");

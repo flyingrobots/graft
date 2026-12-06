@@ -42,3 +42,11 @@ read `~/.gitconfig` or any other user file and copy it into its output. The
 ## Non-goals
 
 Network, exec, write controls; Linux (flyingrobots/graft#346); metadata hiding.
+
+## Residual notes
+
+- `(literal "/")` is readable because dyld needs it; top-level names leak.
+- The converter executable file is always readable, even when `installRoots`
+  excludes its directory.
+- Homebrew install tree is the prefix (for example `/opt/homebrew`), because
+  libraries live in sibling formula directories.

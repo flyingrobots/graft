@@ -50,7 +50,7 @@ directory and never receives a workspace path.
 | Time | Supervisor kills the process at the deadline | Refused |
 | Output | Supervisor kills the process when standard output exceeds the cap; standard error is truncated | Refused |
 | Memory | Supervisor samples resident memory with `ps` and kills on breach. This is sampled, not a kernel limit: a fast spike between samples can exceed the cap. Reported as `sampled-rss` | Refused |
-| File reads | Not restricted in this slice | Refused |
+| File reads | Restricted by G11.1a: data reads only from scratch, install roots and a system allowlist; see [SURFACE_g11-1a-converter-read-restriction.md](./SURFACE_g11-1a-converter-read-restriction.md) | Refused |
 
 The profile starts from `(allow default)` and denies the operations above.
 It is not deny-by-default: operations it does not name, such as file reads,
@@ -107,7 +107,7 @@ defense in depth and a clear refusal for the common case.
 
 - PDF-to-text conversion (G11.2), page provenance (G11.3), artifact envelopes
   (G11.4) and caching (G11.5).
-- Restricting converter file reads.
+- Restricting converter file reads (landed later in G11.1a).
 - Linux or Windows sandbox implementations.
 - Parsing compressed PDF object streams.
 
