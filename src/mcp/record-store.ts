@@ -36,6 +36,8 @@ export interface RecordStore {
     data: unknown,
     options: { readonly expectedGeneration: number },
   ): Promise<{ readonly generation: number }>;
+  /** Names of the entries in a store directory; an absent directory is empty. */
+  listNames(relDir: string): Promise<readonly string[]>;
   /** Move a record aside under its lock, keeping the bytes. Absent records report absent. */
   quarantine(relPath: string, reason: string): Promise<RecordReadResult<never>>;
 }
@@ -226,6 +228,16 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
         if (again.status !== "invalid") return again;
         return quarantine(file, again.reason);
       });
+    },
+
+    async listNames(relDir: string): Promise<readonly string[]> {
+      const { file } = resolveRecord(relDir);
+      try {
+        return await fsp.readdir(file);
+      } catch (error: unknown) {
+        if (hasErrorCode(error, "ENOENT")) return [];
+        throw error;
+      }
     },
 
     async quarantine(relPath: string, reason: string): Promise<RecordReadResult<never>> {

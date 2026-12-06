@@ -1,5 +1,3 @@
-import * as fsp from "node:fs/promises";
-import * as path from "node:path";
 import {
   RecordGenerationConflictError,
   createRecordStore,
@@ -116,7 +114,6 @@ function metadataPath(workspaceId: string): string {
 
 export function createWorkspaceRecordRegistry(options: RecordStoreOptions): WorkspaceRecordRegistry {
   const store = createRecordStore(options);
-  const workspacesDir = path.join(path.resolve(options.root), "workspaces");
 
   async function get(workspaceId: string): Promise<WorkspaceGetResult> {
     assertWorkspaceId(workspaceId);
@@ -143,15 +140,7 @@ export function createWorkspaceRecordRegistry(options: RecordStoreOptions): Work
     get,
 
     async list() {
-      let names: string[];
-      try {
-        names = await fsp.readdir(workspacesDir);
-      } catch (error: unknown) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-          return { workspaces: [], quarantined: [] };
-        }
-        throw error;
-      }
+      const names = await store.listNames("workspaces");
       const workspaces: WorkspaceMetadata[] = [];
       const quarantined: { workspaceId: string; quarantinePath: string; reason: string }[] = [];
       for (const name of names.filter(isWorkspaceId).sort()) {
