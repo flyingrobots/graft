@@ -114,6 +114,8 @@ export function createAdvisoryThrottle(options: AdvisoryThrottleOptions): Adviso
       if (typeof sessionId !== "string" || sessionId === "") {
         throw new TypeError("sessionId must be a non-empty string");
       }
+      // Lone surrogates would hash to the same UTF-8 bytes as each other and share one record.
+      if (!sessionId.isWellFormed()) throw new TypeError("sessionId must be well-formed Unicode");
       const decision = ReadDecisionSchema.parse(input.decision);
       const guidance = decision.guidance;
       const reason = decision.governance?.reason;

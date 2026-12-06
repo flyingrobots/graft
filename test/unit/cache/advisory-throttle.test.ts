@@ -77,11 +77,32 @@ describe("advisory throttle", () => {
   });
 
   it("never touches state for ineligible decisions", async () => {
-    const t = throttle();
+    const inner = createRecordStore({ root });
+    const calls: string[] = [];
+    const store = {
+      ...inner,
+      async read(...args: Parameters<RecordStore["read"]>) {
+        calls.push("read");
+        return inner.read(...args);
+      },
+      async write(...args: Parameters<RecordStore["write"]>) {
+        calls.push("write");
+        return inner.write(...args);
+      },
+    } as RecordStore;
+    const t = createAdvisoryThrottle({ root, store });
     const off = await t.throttleGuidance({ decision: outline({ mode: "off" }), sessionId: "s1" });
     const small = await t.throttleGuidance({ decision: decide(), sessionId: "s1" });
     const denied = await t.throttleGuidance({ decision: decide({ path: "/elsewhere/a.ts" }), sessionId: "s1" });
     for (const r of [off, small, denied]) expect(r).toMatchObject({ action: "none", throttle: "NOT_ELIGIBLE" });
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses session ids that are not well-formed Unicode", async () => {
+    const t = throttle();
+    for (const sessionId of ["\ud800", "\ud801", "a\udc00b"]) {
+      await expect(t.throttleGuidance({ decision: outline(), sessionId })).rejects.toThrow(TypeError);
+    }
     expect(fs.existsSync(path.join(root, "advisory"))).toBe(false);
   });
 
