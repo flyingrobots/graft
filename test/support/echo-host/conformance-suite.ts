@@ -468,7 +468,7 @@ export function runHostConformance(host: HostUnderTest): void {
       const frames = await drain(t);
       expect(frames.length).toBeGreaterThanOrEqual(4);
       const diagnostics = t.stderr();
-      const excludedText = [secret, excluded, "someone", "private", occurrenceId, context, String(requestId), BASE_BINDING.operation];
+      const excludedText = [secret, excluded, "someone", "private", occurrenceId, context, String(requestId), String(requestId + 1), BASE_BINDING.operation];
       for (const text of excludedText) {
         expect(diagnostics).not.toContain(text);
       }
