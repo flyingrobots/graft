@@ -142,6 +142,16 @@ describe("refusal of inconsistent conversions", () => {
       }),
     );
   });
+  it("refuses text whose last page is not terminated, instead of dropping it", () => {
+    const text = `${PROSE}\f${PROSE}`;
+    refused(
+      converted([PROSE], {
+        text,
+        pages: 1,
+        artifactSha256: crypto.createHash("sha256").update(text, "utf-8").digest("hex"),
+      }),
+    );
+  });
   it("refuses a malformed converter identity or warnings", () => {
     refused(converted([PROSE], { converter: { name: "other", version: "1", sha256: null } }));
     refused(converted([PROSE], { warnings: [1] }));
@@ -276,6 +286,23 @@ describe("parsePageProvenance", () => {
     const nc = { kind: "page-provenance", schemaVersion: 1, outcome: "not_converted", conversion: "failed" };
     expect(parsePageProvenance(nc)).toEqual(nc);
     expect(parsePageProvenance({ ...nc, conversion: "completed" })).toBeNull();
+  });
+
+  it("rejects a record with a foreign prototype or an accessor field", () => {
+    class Foreign {
+      readonly tag = "x";
+    }
+    const withProto = Object.assign(new Foreign(), good());
+    expect(parsePageProvenance(withProto)).toBeNull();
+    const withGetter = good();
+    Object.defineProperty(withGetter, "pageCount", { enumerable: true, get: () => 2 });
+    expect(parsePageProvenance(withGetter)).toBeNull();
+  });
+
+  it("rejects high confidence without full coverage", () => {
+    const partial = projected(converted([PROSE, ""]));
+    expect(partial.layoutConfidence).toBe("low");
+    expect(parsePageProvenance({ ...partial, layoutConfidence: "high" })).toBeNull();
   });
 
   it("rejects non-objects", () => {
