@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Paused and unavailable history receipts (internal, G7.7)**:
+  `createHistoryEvidenceBuilder` returns one `history-evidence` record per
+  historical answer. An assessed record names the binding, tracking scope,
+  lifecycle and pause reason, the frozen watermark, projected coverage, gaps,
+  both completeness dimensions and the feature verdict. `freshness` is
+  `frozen` for a paused binding and `unverified` otherwise; there is no
+  "current" value. Unavailable, corrupt, quarantined, ambiguous and absent
+  bindings give refusal records with their code and no watermark, coverage or
+  binding ID. The request is copied once as plain data, the selection happens
+  once per build, and a record stored under the wrong key fails closed. No
+  public tool; adapters are G7.8.
+
 - **Capability-epoch invalidation (internal, G4.5)**: `createEpochCache` wraps
   the policy cache and serves an artifact only if it was produced, and is
   requested, under a grant epoch at or above its view's durable floor.
