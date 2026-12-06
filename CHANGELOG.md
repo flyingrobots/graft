@@ -18,6 +18,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   or mis-keyed floor record fails closed. Context and payload are copied to
   plain data before use. Internal modules only; no public tool.
 
+- **Insufficient-history handling (internal, G7.5)**: `requireFeatureCoverage`
+  turns the G7.4 feature verdict into typed errors. A claim the binding's
+  continuity cannot support, such as a dead-symbol claim from a docs-only or
+  gapped binding, returns `INSUFFICIENT_HISTORY_COVERAGE` naming the spatial
+  and temporal shortfalls; ambiguous bindings return
+  `HISTORY_BINDING_AMBIGUOUS` with candidates and are never merged; unavailable
+  or corrupt history returns `HISTORY_UNAVAILABLE` or `HISTORY_CORRUPT`; no
+  binding returns `WORKSPACE_TRACKING_REQUIRED`. A sufficient paused binding
+  stays answerable and stale. Errors are fresh plain-data projections. Internal
+  modules only; no public tool.
+
+- **Specialized-command enforcement (internal, G5.7)**:
+  `createOperationCommitEngine` is the one commit path for specialized
+  mutation commands. A call is exactly `{ planId, approvalToken }`; a missing
+  plan or token refuses `PLANLESS_MUTATION`, and an unknown, inherited,
+  non-string or accessor field refuses `MALFORMED_REQUEST`, all before any
+  executor runs. `submitPlan` stores a reviewed plan by ID from a deep plain
+  copy with its digest and ID re-derived. `commitSpecialized` maps a tool name
+  (`workspace_track`, `workspace_prune`, `workspace_purge_history`,
+  `workspace_forget`, `workspace_relink`, `workspace_include`,
+  `workspace_exclude`) to one operation kind and otherwise runs the same code
+  as `commit`; a plan of another kind refuses. The approval token is consumed
+  once per plan, recorded in a claim, and the executor runs under a key derived
+  from the plan ID, so a retry or a restart replays instead of repeating. An
+  operation kind with no registered executor refuses `NO_EXECUTOR` with no
+  fallback mutation path. A quarantined plan or claim, or one whose IDs do not
+  match its key, fails closed. The G5.6 pruner is wrapped as the `prune`
+  executor and now stamps its plans with an approval scope and audience so a
+  host token can bind to them. Internal modules only; no public tool.
+
+- **Replacement detection (internal, G8.6)**: `createReplacementDetector`
+  compares a workspace's recorded incarnation evidence with what a caller
+  observes at the location and persists a confirmed, suspect, replaced or
+  unknown posture. Only a fingerprint mismatch is strong enough to say
+  `replaced` (reported as `WORKSPACE_REPLACED`); conflicting evidence is
+  `suspect`; missing or absent evidence is `unknown`. Only `confirmed` allows
+  durable cache or history attachment. Detection never raises trust, so
+  `suspect` and `replaced` stay put until an explicit reset or relink, and
+  concurrent detectors converge on the most cautious posture. A missing or
+  quarantined record blocks attachment and writes nothing. Observed evidence is
+  copied once as plain data and refuses unknown, inherited, accessor and
+  non-string fields. Internal modules only; no public tool.
+
+- **Historical rename boundaries (internal, G7.6)**: `truncateLineage` cuts a
+  rename or copy lineage at the first path that is not provably inside both
+  the request view and the binding's tracking scope, or that the current deny
+  policy refuses. Older segments are dropped even if visible again, so a hidden
+  hop is never bridged. The result is only the visible segments and a
+  `complete` or `partial` timeline: no hidden path, reason or omitted count.
+  Inputs are snapshotted as plain data (accessor, inherited, unknown and
+  non-string fields refused). Internal module only; tool adapters are G7.8.
+
 - **Session-bound maintenance (internal, G6.6)**: a history binding
   registered `session-bound` is updated only while one authorized session
   holds it. `createSessionMaintenance` opens a session (one live session per
