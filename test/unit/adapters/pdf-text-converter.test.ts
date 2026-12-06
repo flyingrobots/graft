@@ -251,7 +251,19 @@ describe("adapters: pdftotext discovery trust", () => {
       reason: "unsafe_mode",
     });
     fs.chmodSync(shared, 0o775);
-    expect(await discoverPdftotext([file], { uid: me })).toMatchObject({ outcome: "unsafe", reason: "unsafe_mode" });
+    expect(await discoverPdftotext([file], { uid: me, trustedGids: [] })).toMatchObject({
+      outcome: "unsafe",
+      reason: "unsafe_mode",
+    });
+    // A group-writable ancestor is tolerated only for an explicitly trusted group (Homebrew's Cellar is user:admin 775).
+    expect(await discoverPdftotext([file], { uid: me, trustedGids: [fs.statSync(shared).gid] })).toEqual({
+      outcome: "found",
+      executable: file,
+    });
+    fs.chmodSync(shared, 0o777);
+    expect(await discoverPdftotext([file], { uid: me, trustedGids: [fs.statSync(shared).gid] })).toMatchObject({
+      outcome: "unsafe",
+    });
     fs.chmodSync(shared, 0o755);
     expect(await discoverPdftotext([file], { uid: me })).toEqual({ outcome: "found", executable: file });
   });
@@ -439,7 +451,7 @@ describe("adapters: pdftotext identity and re-resolution", () => {
     expect(probes).toBe(1);
     expect(burst.map((r) => converted(r).converter.version)).toEqual(["unknown", "unknown", "unknown"]);
     // The hash is kept even though the probe failed.
-    expect(converted(burst[0] as PdfTextResult).converter.sha256).toBe(
+    expect(converted(burst[0]!).converter.sha256).toBe(
       crypto.createHash("sha256").update("bin").digest("hex"),
     );
 
