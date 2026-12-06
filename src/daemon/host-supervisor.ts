@@ -61,7 +61,7 @@ export interface HostSupervisorOptions {
   readonly binary: string;
   /** The identity the host must report in `hello`, fixed or per registration. A mismatch refuses the host. */
   readonly expectedIdentity: ExpectedHostIdentity | ((entry: RegistryEntry) => ExpectedHostIdentity);
-  /** Extra launch arguments for one registration's host. */
+  /** Extra launch arguments for one registration's host. The supervisor always adds `--indexer` itself (T12). */
   readonly hostArgs?: (entry: RegistryEntry) => readonly string[];
   /** How long a host may take to exit after its stdin closes before it is killed; default 5 s. */
   readonly stopGraceMs?: number;
@@ -171,6 +171,11 @@ class RunningHost {
     }
   }
 
+  /** A refusal built here for a request that must not reach the host; `unauthorized` is the only one. */
+  refusal(): HostFrame {
+    return { protocol: "graft-echo-host/1", requestId: this.nextId++, stage: "refused", final: true, code: "unauthorized", body: {} };
+  }
+
   send(request: HostRequest): Promise<HostFrame> {
     if (this.gone) return Promise.reject(new HostNotRunningError("The host exited"));
     const requestId = this.nextId++;
@@ -213,11 +218,32 @@ export class HostSupervisor {
     return attempt;
   }
 
+  /**
+   * The session path (B1' T12). A role belongs to the connection origin, never
+   * to a request: only `hello` and `status` are forwarded, and every other
+   * kind, `submit` included, is refused `unauthorized` here without reaching
+   * the host. An allowlist, so a new kind stays refused until added on purpose.
+   */
   async request(target: string, request: HostRequest): Promise<HostFrame> {
+    const host = this.runningHost(target);
+    if (!isSessionKind(request)) return host.refusal();
+    return host.send(request);
+  }
+
+  /**
+   * The daemon's committed-history indexer path: the only way a `submit`
+   * reaches the host, which this supervisor launches as the indexer. Hand
+   * client-reachable code `request`, never this method.
+   */
+  async indexerRequest(target: string, request: HostRequest): Promise<HostFrame> {
+    return this.runningHost(target).send(request);
+  }
+
+  private runningHost(target: string): RunningHost {
     const entry = this.options.registry.lookup(target);
     const host = entry === null ? undefined : this.hosts.get(entry.repositoryId);
     if (host === undefined || host.gone) throw new HostNotRunningError("No host is running for this repository");
-    return host.send(request);
+    return host;
   }
 
   async stop(): Promise<void> {
@@ -270,7 +296,7 @@ export class HostSupervisor {
   }
 
   private async spawnHost(entry: RegistryEntry): Promise<RunningHost> {
-    const child = spawn(this.options.binary, [...(this.options.hostArgs?.(entry) ?? [])], { stdio: ["pipe", "pipe", "inherit"] });
+    const child = spawn(this.options.binary, [...(this.options.hostArgs?.(entry) ?? []), "--indexer"], { stdio: ["pipe", "pipe", "inherit"] });
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", resolve);
       child.once("error", reject);
@@ -315,6 +341,15 @@ export class HostSupervisor {
       // absent or not ours: nothing of ours to remove
     }
   }
+}
+
+const SESSION_KINDS: readonly unknown[] = ["hello", "status"];
+
+/** True only for a request object whose own `kind` is a session kind; inherited and non-string kinds are not. */
+function isSessionKind(request: unknown): boolean {
+  if (request === null || typeof request !== "object" || Array.isArray(request)) return false;
+  if (!Object.hasOwn(request, "kind")) return false;
+  return SESSION_KINDS.includes((request as Record<string, unknown>)["kind"]);
 }
 
 function info(host: RunningHost): HostInfo {
