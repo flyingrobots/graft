@@ -101,7 +101,8 @@ describe("artifact envelope shape", () => {
       ], transform: TRANSFORM,
     })));
     expect(parseArtifactEnvelope(base)).toMatchObject({ ok: true });
-    type Raw = Record<string, unknown> & { inputs: { workspaceRelativePath: string; snapshot: Record<string, unknown> }[]; artifactId: string };
+    interface RawInput { workspaceRelativePath: string; snapshot: { size: number; mtimeNs: string } }
+    interface Raw { schemaVersion: number; artifactId: string; incarnationId: string; workspaceViewId: string; visibilityContextDigest: string; inputs: [RawInput, RawInput] }
     const mutations: ((e: Raw) => void)[] = [
       (e) => { e.incarnationId = "wi_nope"; },
       (e) => { e.workspaceViewId = INC_A; },
