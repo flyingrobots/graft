@@ -47,6 +47,11 @@ describe("policy decision: authorization layer", () => {
     expect(r.outcome).toBe("deny");
   });
 
+  it("denies the root directory itself (a read target must be inside it)", () => {
+    expect(authorizeRead({ path: CWD, authorizedRoots: [CWD] }).outcome).toBe("deny");
+    expect(authorizeRead({ path: CWD + "/", authorizedRoots: [CWD] }).outcome).toBe("deny");
+  });
+
   it("allows a path outside cwd under another authorized root", () => {
     const r = authorizeRead({
       path: "/work/sibling/lib/b.ts",
