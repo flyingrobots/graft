@@ -108,6 +108,25 @@ describe.skipIf(cargoMissing)("HostSupervisor indexer role (B1' T12)", () => {
     expect(effectCount()).toBe(0);
   }, 60_000);
 
+  it("a stateful kind getter or proxy cannot turn an admitted status into a submit", async () => {
+    const d = daemon();
+    await d.start(repo);
+    const base = asRequest(submit(1, occ(1)));
+    let reads = 0;
+    const getter = { ...base };
+    Object.defineProperty(getter, "kind", { enumerable: true, get: () => (reads++ < 1 ? "status" : "submit") });
+    let proxyReads = 0;
+    const proxy = new Proxy({ ...base }, {
+      get: (t, k, r) => (k === "kind" ? (proxyReads++ < 1 ? "status" : "submit") : Reflect.get(t, k, r)),
+    });
+    const accessorBody = { ...asRequest(status(1, "occ-1")) };
+    Object.defineProperty(accessorBody, "body", { enumerable: true, get: () => ({}) });
+    for (const request of [getter, proxy, accessorBody]) {
+      expectUnauthorized(await d.request(repo, request as HostRequest));
+    }
+    expect(effectCount()).toBe(0);
+  }, 60_000);
+
   it("a session may still ask hello and status", async () => {
     const d = daemon();
     await d.start(repo);

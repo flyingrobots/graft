@@ -226,8 +226,9 @@ export class HostSupervisor {
    */
   async request(target: string, request: HostRequest): Promise<HostFrame> {
     const host = this.runningHost(target);
-    if (!isSessionKind(request)) return host.refusal();
-    return host.send(request);
+    const snapshot = snapshotSessionRequest(request);
+    if (snapshot === null) return host.refusal();
+    return host.send(snapshot);
   }
 
   /**
@@ -345,11 +346,23 @@ export class HostSupervisor {
 
 const SESSION_KINDS: readonly unknown[] = ["hello", "status"];
 
-/** True only for a request object whose own `kind` is a session kind; inherited and non-string kinds are not. */
-function isSessionKind(request: unknown): boolean {
-  if (request === null || typeof request !== "object" || Array.isArray(request)) return false;
-  if (!Object.hasOwn(request, "kind")) return false;
-  return SESSION_KINDS.includes((request as Record<string, unknown>)["kind"]);
+/**
+ * One read of the caller's object: a frozen copy of its own data properties,
+ * or null when it is not a plain request, has an accessor property, or its own
+ * `kind` is not a session kind. Admission and forwarding use this copy only,
+ * so a stateful getter or proxy cannot change what was admitted.
+ */
+function snapshotSessionRequest(request: unknown): HostRequest | null {
+  if (request === null || typeof request !== "object" || Array.isArray(request)) return null;
+  const copy: Record<string, unknown> = {};
+  const descriptors = Object.getOwnPropertyDescriptors(request);
+  for (const key of Object.keys(descriptors)) {
+    const d = descriptors[key];
+    if (d === undefined || d.get !== undefined || d.set !== undefined) return null;
+    if (d.enumerable === true) copy[key] = d.value;
+  }
+  if (!Object.hasOwn(copy, "kind") || !SESSION_KINDS.includes(copy["kind"])) return null;
+  return Object.freeze(copy) as unknown as HostRequest;
 }
 
 function info(host: RunningHost): HostInfo {
