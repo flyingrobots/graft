@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Indexer role at host admission (internal, B1' T12)**: `HostSupervisor`
+  now launches every native host as the indexer itself and splits the two
+  origins in front of the one connection. `request` is the session path and
+  forwards only `hello` and `status`; any other kind, `submit` included, and
+  any inherited or non-string kind is refused `unauthorized` without reaching
+  the host. `indexerRequest` is the daemon's committed-history indexer path and
+  the only way a base-worldline `submit` is admitted. The role comes from the
+  connection origin, never from a request field. Internal modules only; no
+  public tool.
+
 - **History availability and corruption posture (internal, G6.9)**: a history
   binding record that breaks the binding model is now moved aside to a
   quarantine copy on read, and binding reads and creates fail closed on a

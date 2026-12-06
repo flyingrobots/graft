@@ -99,6 +99,7 @@ describe.skipIf(cargoMissing)("HostSupervisor indexer role (B1' T12)", () => {
       { ...base, kind: ["submit"] },
       { ...base, kind: 7 },
       Object.create({ kind: "submit", protocol: PROTOCOL, occurrence: occ(1), body: { input: {} } }) as unknown,
+      Object.create({ kind: "status", protocol: PROTOCOL, occurrence: { id: "occ-1" }, body: {} }) as unknown,
       { ...base, kind: "indexer-submit" },
     ];
     for (const request of forged) {
