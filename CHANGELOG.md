@@ -22,6 +22,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   occupied targets instead of merging workspaces. Internal modules only; no
   public tool or CLI and no command applies a rebind yet.
 
+- **Transactional activation (G6.5, internal)**: one idempotent call
+  initializes the managed provider store, grants the consent authority,
+  registers maintenance and creates the history binding, run inside the
+  mutation journal with the binding record as the fence. The binding is
+  written last, so it never exists without an initialized store, a granted
+  authority and a maintenance registration. Retries replay, concurrent callers
+  produce one binding, and a restart reconciles a prepared activation by
+  whether the binding exists (quarantining an unreadable one). Quarantined
+  binding or maintenance records fail closed. Maintenance registrations are a
+  new strict record; they are inert unless the binding is active, so pause,
+  expiry and revocation stop maintenance. The maintenance runner is G6.6/G6.7;
+  there is no public tool yet.
+
+- **Workspace-routed `safe_read` (internal, G3.3)**: a holder of a
+  `workspace-read` capability on a view can read a workspace-relative path
+  through `safeReadThroughWorkspaceView`. The workspace comes from the view,
+  never the caller; the read goes through the opened root bound to that
+  workspace for the grant, and the path must be provably inside the view scope.
+  The result carries a view receipt that also names the incarnation. A replaced,
+  quarantined, corrupt or unregistered workspace or incarnation refuses before
+  any byte is read, and an incarnation that changes during the read discards the
+  result. Suspect and unknown incarnations serve the read (it attaches nothing
+  durable) and say so in the receipt. `ReceiptIssuer.forView` accepts a
+  `grantRoot` so a multi-root grant can name the root a view sits under.
+  Neither target gains a `.graft` directory. See
+  `docs/design/SURFACE_g3-3-workspace-routed-safe-read.md`.
+
+- **Temporal coverage for history answers (G7.3)**: the selection assessor now
+  reports `temporalCompleteness` (`complete`, `partial`, `insufficient`,
+  `unknown`) and the selected binding's `coverage` (basis, from, through,
+  continuity), independently of `scopeCompleteness`. Only continuous coverage
+  can be complete; a gap gives at most `partial`, unknown continuity gives
+  `unknown`, and points that cannot be ordered are never reported complete.
+  A `temporal` request (`windowed` or `full-history`, default `full-history`)
+  selects the claim. Internal module only; the
+  `INSUFFICIENT_HISTORY_COVERAGE` error is G7.5.
+
+- **Full-worktree scope enforcement for repo-local bindings (internal, G9.3)**:
+  `checkRepoLocalBindingScope` accepts a repo-local history binding only when
+  its scope is proven equivalent to the whole worktree. A sub-root, any exclude
+  rule, a non-prefix glob and any scope the G2.4 algebra cannot prove are
+  refused (`PARTIAL_SCOPE`); a malformed scope is refused `INVALID_SCOPE` with
+  the G2.3 reason; an unknown field or non-string binding ID is
+  `INVALID_BINDING`. Graft-managed bindings are unaffected. Nothing creates
+  repo-local bindings yet; G9.4 must call this guard.
+
 - **Durable occurrence for each host operation (internal, B1' T6)**: the
   native host records every submit as the generated `recordOccurrence`
   mutation. The occurrence binding (registration, context, operation, basis,

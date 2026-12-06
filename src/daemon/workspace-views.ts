@@ -125,6 +125,16 @@ export class WorkspaceViewRegistry {
     };
   }
 
+  /** The view scope, behind the same gate as `describe`. */
+  scopeOf(credential: string, viewId: string):
+    | { readonly ok: true; readonly scope: ScopeDescriptor }
+    | { readonly ok: false; readonly reason: "unknown" | "expired" | "revoked" | "not-granted" } {
+    const opened = this.open(credential, viewId);
+    if (!opened.ok) return opened;
+    const definition = this.definitions.get(viewId);
+    return definition === undefined ? { ok: false, reason: "not-granted" } : { ok: true, scope: definition.scope };
+  }
+
   /** Rechecks the live grant, capability, epoch, scope and policy. Never throws. */
   isCurrent(credential: string, viewId: string, context: unknown): boolean {
     if (!isContext(context)) return false;
