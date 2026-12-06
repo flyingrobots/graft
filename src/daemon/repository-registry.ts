@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { createOwnerTokenLock, type OwnerTokenLock, type OwnerTokenLockOptions } from "../mcp/owner-token-lock.js";
 
 /**
  * Durable repository registry (B1' T8, ADR 0001 sections 4.1 and 4.2).
@@ -31,6 +32,10 @@ export interface RepositoryRegistryOptions {
   readonly onReplace?: (replaced: RegistryEntry, by: RegistryEntry) => void;
   /** How long to wait for the writer lock; default 30 s. */
   readonly lockWaitMs?: number;
+  /** How old a lock must be before it may be taken over; default 60 s. */
+  readonly staleLockMs?: number;
+  /** Test seams of the shared owner-token lock. */
+  readonly lockHooks?: Pick<OwnerTokenLockOptions, "beforeTakeover" | "beforeClaim" | "afterClaim">;
 }
 
 const REGISTRY_FILE = "repository-registry.json";
@@ -40,26 +45,6 @@ const FORMAT = "graft.repository-registry/1";
 const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LOCK_WAIT_MS = 30_000;
 const STALE_LOCK_MS = 60_000;
-
-function holderIsDead(lock: string): boolean {
-  let pid: number;
-  try {
-    pid = Number.parseInt(fs.readFileSync(lock, "utf-8").trim(), 10);
-  } catch {
-    return false;
-  }
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ESRCH";
-  }
-}
-
-function sleep(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
 
 function resolveCommonDir(target: string): string {
   let out: string;
@@ -134,12 +119,16 @@ function parseEntries(raw: string): RegistryEntry[] {
 export class RepositoryRegistry {
   private readonly stateDir: string;
   private readonly onReplace: RepositoryRegistryOptions["onReplace"];
-  private readonly lockWaitMs: number;
+  private readonly lock: OwnerTokenLock;
 
   constructor(options: RepositoryRegistryOptions) {
     this.stateDir = options.stateDir;
     this.onReplace = options.onReplace;
-    this.lockWaitMs = options.lockWaitMs ?? LOCK_WAIT_MS;
+    this.lock = createOwnerTokenLock({
+      staleLockMs: options.staleLockMs ?? STALE_LOCK_MS,
+      lockWaitMs: options.lockWaitMs ?? LOCK_WAIT_MS,
+      ...options.lockHooks,
+    });
   }
 
   list(): readonly RegistryEntry[] {
@@ -161,7 +150,7 @@ export class RepositoryRegistry {
     return known;
   }
 
-  register(target: string): RegistryEntry {
+  async register(target: string): Promise<RegistryEntry> {
     const commonDir = resolveCommonDir(target);
     return this.withLock(() => {
       let entries = this.read();
@@ -235,61 +224,16 @@ export class RepositoryRegistry {
     }
   }
 
-  /**
-   * Atomically move a stale lock out of the way. The rename moves exactly one
-   * inode; if it turns out not to be the one judged stale (another waiter
-   * already replaced it), it is a live lock and is put back.
-   */
-  private breakStaleLock(lock: string): void {
-    let judged: fs.Stats;
-    try {
-      judged = fs.statSync(lock);
-      if (!(Date.now() - judged.mtimeMs > STALE_LOCK_MS || holderIsDead(lock))) return;
-    } catch {
-      return;
-    }
-    const grave = `${lock}.stale.${String(process.pid)}.${randomUUID()}`;
-    try {
-      fs.renameSync(lock, grave);
-    } catch {
-      return;
-    }
-    try {
-      if (fs.statSync(grave).ino !== judged.ino) {
-        try {
-          fs.linkSync(grave, lock);
-        } catch {
-          // someone else already took the lock; nothing safe to restore
-        }
-      }
-    } finally {
-      fs.rmSync(grave, { force: true });
-    }
-  }
-
-  private withLock<T>(body: () => T): T {
+  private async withLock<T>(body: () => T): Promise<T> {
     fs.mkdirSync(this.stateDir, { recursive: true });
-    const lock = path.join(this.stateDir, LOCK_FILE);
-    const deadline = Date.now() + this.lockWaitMs;
-    for (;;) {
-      try {
-        fs.writeFileSync(lock, String(process.pid), { flag: "wx" });
-        break;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        this.breakStaleLock(lock);
-        if (Date.now() > deadline) throw new Error("Timed out waiting for the repository registry lock", { cause: error });
-        sleep(10);
-      }
-    }
+    const lockPath = path.join(this.stateDir, LOCK_FILE);
+    const token = await this.lock.acquire(lockPath);
     try {
       return body();
     } finally {
-      try {
-        if (fs.readFileSync(lock, "utf-8").trim() === String(process.pid)) fs.rmSync(lock, { force: true });
-      } catch {
-        // already gone
-      }
+      // Releases only if the lock is still ours; a takeover after the stale
+      // bound is never undone by a slow original holder.
+      await this.lock.release(lockPath, token);
     }
   }
 }

@@ -91,6 +91,22 @@ function checkPath(text: string): ScopeRejection | null {
   return null;
 }
 
+/**
+ * Validates one root-relative file path: the shared floor for scope
+ * normalization and the opened-root pre-check (G2.5). Returns the rejection or
+ * null. Glob characters are legal in a file name, so they are not checked.
+ */
+export function checkRootRelativePath(path: string): ScopeRejection | null {
+  if (path === "") return "EMPTY_RULE";
+  const pathReason = checkPath(path);
+  if (pathReason !== null) return pathReason;
+  for (const segment of path.split("/")) {
+    if (segment === "") return "EMPTY_SEGMENT";
+    if (segment === "." || segment === "..") return "DOT_SEGMENT";
+  }
+  return null;
+}
+
 function checkSegments(segments: readonly string[], glob: boolean): ScopeRejection | null {
   for (const segment of segments) {
     if (segment === "") return "EMPTY_SEGMENT";
