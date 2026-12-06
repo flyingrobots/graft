@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // © James Ross Ω FLYING•ROBOTS <https://github.com/flyingrobots>
 
+import { checkRootRelativePath } from "../contracts/workspace-scope.js";
 import type { WorkspaceReadView } from "./workspace-read-view.js";
 
 /**
@@ -71,20 +72,17 @@ export function refusingBeneathRootOpener(): BeneathRootOpener {
 }
 
 /**
- * Lexical containment for a root-relative path. This is a floor, not the
- * guarantee: it rejects spellings that name something outside or ambiguous,
- * so the opener never sees them. Canonical scope encoding is G2.3.
+ * Lexical pre-check for a root-relative path, using the same validator as
+ * scope normalization (G2.3). This is a floor, not the containment guarantee:
+ * it refuses ambiguous or outside-naming spellings so the opener never sees
+ * them. Race-safe containment is G2.6.
  */
 function assertRootRelative(path: string): void {
-  const invalid = path.length === 0
-    || path.startsWith("/")
-    || path.includes("\\")
-    || path.includes("\0")
-    || path.split("/").some((segment) => segment === "" || segment === "." || segment === "..");
-  if (invalid) {
+  const rejection = checkRootRelativePath(path);
+  if (rejection !== null) {
     throw new OpenedResourceRefusal(
       "PATH_OUTSIDE_ROOT",
-      "path must be a non-empty root-relative path without '.', '..', empty segments, backslashes or NUL",
+      `path is not a valid root-relative path (${rejection})`,
     );
   }
 }
