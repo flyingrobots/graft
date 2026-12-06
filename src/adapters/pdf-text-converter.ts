@@ -222,6 +222,11 @@ class SandboxedPdfTextConverter implements PdfTextConverter {
       text = new TextDecoder("utf-8").decode(result.stdout);
       warnings.push("invalid-utf8-replaced");
     }
+    // Replacement characters are 3 bytes each, so decoding can grow the text
+    // past the cap the sandbox enforced on the raw bytes.
+    if (Buffer.byteLength(text, "utf8") > limits.maxOutputBytes) {
+      return { outcome: "limit_exceeded", limit: "output", stderr: result.stderr, guarantees: result.guarantees };
+    }
     const { pages, withoutText } = pageStats(text);
     let textCoverage: TextCoverage = "full";
     if (pages === 0 || withoutText === pages) textCoverage = "none";

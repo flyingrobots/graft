@@ -60,6 +60,9 @@ export interface McpToolReceipt {
   readonly workspace?: WorkspaceRouteEvidence | undefined;
 }
 
+/** Most trailing whitespace bytes the size stabilizer may add to make returnedBytes exact. */
+export const MAX_RECEIPT_PAD_BYTES = 8;
+
 export interface ReceiptDeps {
   readonly sessionId: string;
   readonly traceId: string;
@@ -180,14 +183,11 @@ export function buildReceiptResult(
     fullData.tripwire = deps.tripwires;
   }
 
-  // Stabilize self-referential size fields (use UTF-8 byte length, not char count)
-  let prev = 0;
-  let text = "";
-  for (let i = 0; i < 5; i++) {
-    text = deps.codec.encode(fullData);
-    const byteLen = Buffer.byteLength(text, "utf8");
-    if (byteLen === prev) break;
-    prev = byteLen;
+  // Stabilize self-referential size fields (use UTF-8 byte length, not char count).
+  // The size fields feed back into the serialized length (digit counts, the
+  // rounded compressionRatio), so the iteration can oscillate between two
+  // values. Seek a true fixed point: n such that encoding with n yields n bytes.
+  const applySize = (byteLen: number): string => {
     draft.returnedBytes = byteLen;
     const burdenByKind = projectBurdenByKind(deps.metrics.burdenByKind, tool, byteLen);
     draft.compressionRatio = draft.fileBytes !== null && draft.fileBytes > 0
@@ -196,6 +196,34 @@ export function buildReceiptResult(
     draft.cumulative.bytesReturned = deps.metrics.bytesReturned + byteLen;
     draft.cumulative.nonReadBytesReturned = totalNonReadBytesReturned(burdenByKind);
     draft.cumulative.burdenByKind = burdenByKind;
+    return deps.codec.encode(fullData);
+  };
+  let text = applySize(0);
+  let size = Buffer.byteLength(text, "utf8");
+  let settled = false;
+  for (let i = 0; i < 5 && !settled; i++) {
+    text = applySize(size);
+    const next = Buffer.byteLength(text, "utf8");
+    settled = next === size;
+    size = next;
+  }
+  if (!settled) {
+    // No fixed point exists (a digit-count change in compressionRatio shrinks
+    // the output exactly when returnedBytes reaches the length). Take the
+    // smallest n whose encoding fits in n bytes, within the pad bound, and
+    // pad with trailing JSON whitespace so the response is exactly n bytes.
+    for (let n = Math.max(0, size - 8); n <= size + 64; n++) {
+      const candidate = applySize(n);
+      const pad = n - Buffer.byteLength(candidate, "utf8");
+      if (pad >= 0 && pad <= MAX_RECEIPT_PAD_BYTES) {
+        text = candidate + " ".repeat(pad);
+        settled = true;
+        break;
+      }
+    }
+  }
+  if (!settled) {
+    throw new Error("receipt returnedBytes did not stabilize: no self-consistent response size");
   }
 
   const receipt = freezeReceipt(draft);

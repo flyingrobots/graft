@@ -56,7 +56,11 @@ export interface HardenedGitResult {
 export interface HardenedGitRunOptions {
   /** Environment to take PATH from; defaults to the process environment. */
   readonly env?: Readonly<Record<string, string | undefined>>;
-  /** Text written to stdin, which is then closed. */
+  /**
+   * Text written to stdin, which is then closed. A caller that sends input
+   * must check `stdinFailed` on the result: a command that exits without
+   * reading it makes the write fail, and its output is then not a full answer.
+   */
   readonly input?: string;
   /** Leave stdin open (for streaming commands); the timeout still bounds the run. */
   readonly keepStdinOpen?: boolean;
@@ -66,6 +70,20 @@ export interface HardenedGitRunOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000;
+
+/**
+ * Classify how `execFile` ended. Node may mark a run killed for exceeding its
+ * output buffer as well as for a timeout, so an overflow is decided from the
+ * error code first and never counts as a timeout.
+ */
+export function classifyExit(
+  error: { readonly code?: unknown; readonly killed?: boolean } | null,
+): { readonly status: number; readonly timedOut: boolean; readonly outputExceeded: boolean } {
+  const outputExceeded = error !== null && error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+  const timedOut = error !== null && !outputExceeded && error.killed === true;
+  const status = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
+  return { status, timedOut, outputExceeded };
+}
 
 function runHardenedGit(
   invocation: HardenedGitInvocation,
@@ -81,9 +99,7 @@ function runHardenedGit(
       killSignal: "SIGKILL",
       windowsHide: true,
     }, (error, stdout, stderr) => {
-      const outputExceeded = error !== null && error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
-      const timedOut = error !== null && !outputExceeded && error.killed === true;
-      const status = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
+      const { status, timedOut, outputExceeded } = classifyExit(error);
       resolve({ status, stdout, stderr, timedOut, outputExceeded, stdinFailed });
     });
     // A command may exit without reading its input; the write then fails with
@@ -108,7 +124,7 @@ export async function runInRepoLocalStore(
   options: HardenedGitRunOptions = {},
 ): Promise<HardenedGitResult> {
   const env = options.env ?? process.env;
-  await assertNeutralRepoLocalStore(gitDir, env);
+  await assertNeutralRepoLocalStore(gitDir, env, {}, options.timeoutMs);
   return runHardenedGit(hardenedGitInvocation(gitDir, args, env), options);
 }
 
@@ -166,8 +182,9 @@ export async function assertNeutralRepoLocalStore(
   gitDir: string,
   inheritedEnv: Readonly<Record<string, string | undefined>> = process.env,
   bounds: StoreWalkBounds = {},
+  timeoutMs?: number,
 ): Promise<void> {
-  await preflightRepoLocalStore(gitDir, inheritedEnv, bounds);
+  await preflightRepoLocalStore(gitDir, inheritedEnv, bounds, timeoutMs);
 }
 
 /** The preflight; returns the store fingerprint it saw. */
@@ -175,6 +192,7 @@ async function preflightRepoLocalStore(
   gitDir: string,
   inheritedEnv: Readonly<Record<string, string | undefined>>,
   bounds: StoreWalkBounds,
+  timeoutMs?: number,
 ): Promise<StoreWalk> {
   // A gitfile (a regular file holding `gitdir: <path>`) would make every path
   // below ENOTDIR, so each later check would pass while Git follows the file.
@@ -202,7 +220,7 @@ async function preflightRepoLocalStore(
       gitDir,
       ["config", "--file", configPath, "--no-includes", "--list", "--name-only", "-z"],
       inheritedEnv,
-    ));
+    ), timeoutMs === undefined ? {} : { timeoutMs });
     if (listed.status !== 0) {
       reasons.push("store config is unreadable");
     } else {
@@ -337,6 +355,8 @@ export interface StableReadOptions {
   /** Environment to take PATH from; defaults to the process environment. */
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly bounds?: StoreWalkBounds;
+  /** Bounds the preflight's config listing; each run's own `timeoutMs` bounds its Git command. Defaults to 60 seconds. */
+  readonly timeoutMs?: number;
   /**
    * The trusted directory the store lives under. Pass the Graft-managed
    * directory (for example `<repo>/.graft`), not the repository root: the
@@ -369,7 +389,7 @@ export async function withStableRepoLocalStore<T>(
   const clock = options.clock ?? SYSTEM_CLOCK;
   const pathBefore = await walkStorePath(gitDir, options.trustedRoot);
   if (pathBefore.reasons.length > 0) throw new RepoLocalStoreRefusedError(gitDir, pathBefore.reasons);
-  const before = await preflightRepoLocalStore(gitDir, env, bounds);
+  const before = await preflightRepoLocalStore(gitDir, env, bounds, options.timeoutMs);
   const waitReason = await waitPastGranularity(
     clock,
     before.newestStampNs > pathBefore.newestStampNs ? before.newestStampNs : pathBefore.newestStampNs,
