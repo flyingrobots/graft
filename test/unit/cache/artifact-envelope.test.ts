@@ -93,7 +93,7 @@ describe("artifact envelope shape", () => {
 
   it("rejects malformed IDs, tampered artifact IDs, bad paths and unordered or duplicate inputs", () => {
     const c = contexts();
-    const base = JSON.parse(JSON.stringify(buildArtifactEnvelope({
+    const base: unknown = JSON.parse(JSON.stringify(buildArtifactEnvelope({
       workspaceId: WS, incarnationId: INC_A, workspaceViewId: c.docsView, visibilityContext: c.docsContext,
       inputs: [
         { workspaceRelativePath: "docs/a.md", snapshot: snapshot() },
@@ -101,7 +101,8 @@ describe("artifact envelope shape", () => {
       ], transform: TRANSFORM,
     })));
     expect(parseArtifactEnvelope(base)).toMatchObject({ ok: true });
-    const mutations: ((e: any) => void)[] = [
+    type Raw = Record<string, unknown> & { inputs: { workspaceRelativePath: string; snapshot: Record<string, unknown> }[]; artifactId: string };
+    const mutations: ((e: Raw) => void)[] = [
       (e) => { e.incarnationId = "wi_nope"; },
       (e) => { e.workspaceViewId = INC_A; },
       (e) => { e.artifactId = e.artifactId.replace(/.$/, e.artifactId.endsWith("a") ? "b" : "a"); },
@@ -115,7 +116,7 @@ describe("artifact envelope shape", () => {
       (e) => { e.visibilityContextDigest = "nothex"; },
     ];
     for (const m of mutations) {
-      const copy = structuredClone(base);
+      const copy = structuredClone(base) as Raw;
       m(copy);
       expect(parseArtifactEnvelope(copy)).toMatchObject({ ok: false });
     }
@@ -192,7 +193,8 @@ describe("restart and concurrency", () => {
 
   it("concurrent builds and parses agree and never cross-contaminate views", async () => {
     const c = contexts();
-    const results = await Promise.all(Array.from({ length: 50 }, async (_, i) => {
+    const results = await Promise.all(Array.from({ length: 50 }, async async (_, i) => {
+      await Promise.resolve();
       const docs = i % 2 === 0;
       const env = docs ? build(c.docsView, c.docsContext) : build(c.srcView, c.srcContext, INC_A, "src/x.ts");
       const parsed = parseArtifactEnvelope(JSON.parse(JSON.stringify(env)));
