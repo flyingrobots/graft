@@ -1,0 +1,159 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { BASE_BINDING, status, submit } from "../../support/echo-host/frames.js";
+import { buildHost, NATIVE_IDENTITY } from "../../support/echo-host/process-host.js";
+import { RepositoryRegistry } from "../../../src/daemon/repository-registry.js";
+import { HostNotRunningError, HostSupervisor, type HostRequest } from "../../../src/daemon/host-supervisor.js";
+
+const cargoMissing = spawnSync("cargo", ["--version"], { encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" }).status !== 0;
+const PROTOCOL = "graft-echo-host/1";
+
+function git(cwd: string, ...args: string[]): void {
+  execFileSync("git", args, {
+    cwd,
+    stdio: "ignore",
+    env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+  });
+}
+
+const asRequest = (frame: Record<string, unknown>): HostRequest => {
+  const { requestId: _ignored, ...rest } = frame;
+  return rest as unknown as HostRequest;
+};
+const occ = (n: number) => ({ ...BASE_BINDING, id: `occ-${String(n)}` });
+
+describe.skipIf(cargoMissing)("HostSupervisor indexer role (B1' T12)", () => {
+  let binary: string;
+  let root: string;
+  let repo: string;
+  let effects: string;
+  const supervisors: HostSupervisor[] = [];
+
+  beforeAll(() => {
+    binary = buildHost(true);
+  }, 900_000);
+
+  beforeEach(() => {
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "graft-host-role-")));
+    repo = path.join(root, "repo");
+    fs.mkdirSync(repo);
+    git(repo, "init", "-q");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "init");
+    effects = path.join(root, "effects");
+  });
+
+  afterEach(async () => {
+    for (const s of supervisors.splice(0)) await s.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  function daemon(hostArgs: readonly string[] = ["--effects-file", "EFFECTS"]): HostSupervisor {
+    const stateDir = path.join(root, "state");
+    const s = new HostSupervisor({
+      registry: new RepositoryRegistry({ stateDir }),
+      stateDir,
+      binary,
+      expectedIdentity: { protocol: PROTOCOL, ...NATIVE_IDENTITY },
+      hostArgs: () => hostArgs.map((a) => (a === "EFFECTS" ? effects : a)),
+    });
+    supervisors.push(s);
+    return s;
+  }
+
+  const effectCount = (): number => (fs.existsSync(effects) ? Number(fs.readFileSync(effects, "utf8")) : 0);
+
+  function expectUnauthorized(frame: Record<string, unknown>): void {
+    expect(Object.keys(frame).sort()).toEqual(["body", "final", "protocol", "requestId", "stage", "code"].sort());
+    expect(frame).toMatchObject({ protocol: PROTOCOL, stage: "refused", final: true, code: "unauthorized", body: {} });
+    expect(typeof frame["requestId"]).toBe("number");
+  }
+
+  it("golden: the daemon indexer path mutates the base worldline", async () => {
+    const d = daemon();
+    await d.start(repo);
+    const frame = await d.indexerRequest(repo, asRequest(submit(1, occ(1))));
+    expect(frame["stage"]).toBe("committed");
+    expect(effectCount()).toBe(1);
+  }, 60_000);
+
+  it("a session submit to the base worldline is refused unauthorized and never reaches the host", async () => {
+    const d = daemon();
+    await d.start(repo);
+    expectUnauthorized(await d.request(repo, asRequest(submit(1, occ(1)))));
+    expect(effectCount()).toBe(0);
+    const known = await d.indexerRequest(repo, asRequest(status(1, "occ-1")));
+    expect(known["body"]).toEqual({ known: false });
+  }, 60_000);
+
+  it("a forged role in the envelope, the body or an inherited kind does not open the indexer path", async () => {
+    const d = daemon();
+    await d.start(repo);
+    const base = asRequest(submit(1, occ(1)));
+    const forged: unknown[] = [
+      { ...base, role: "indexer" },
+      { ...base, indexer: true },
+      { ...base, body: { input: {}, role: "indexer" } },
+      { ...base, kind: ["submit"] },
+      { ...base, kind: 7 },
+      Object.create({ kind: "submit", protocol: PROTOCOL, occurrence: occ(1), body: { input: {} } }) as unknown,
+      { ...base, kind: "indexer-submit" },
+    ];
+    for (const request of forged) {
+      expectUnauthorized(await d.request(repo, request as HostRequest));
+    }
+    expect(effectCount()).toBe(0);
+  }, 60_000);
+
+  it("a session may still ask hello and status", async () => {
+    const d = daemon();
+    await d.start(repo);
+    await d.indexerRequest(repo, asRequest(submit(1, occ(1))));
+    expect((await d.request(repo, asRequest({ protocol: PROTOCOL, kind: "hello", body: { client: "graft" } })))["stage"]).toBe("settled");
+    expect((await d.request(repo, asRequest(status(1, "occ-1"))))["stage"]).toBe("committed");
+  }, 60_000);
+
+  it("caller-supplied host arguments cannot remove the indexer role from the daemon path", async () => {
+    const d = daemon([]);
+    await d.start(repo);
+    expect((await d.indexerRequest(repo, asRequest(submit(1, occ(1)))))["stage"]).toBe("committed");
+  }, 60_000);
+
+  it("both paths refuse when no host is running", async () => {
+    const d = daemon();
+    await expect(d.indexerRequest(repo, asRequest(submit(1, occ(1))))).rejects.toBeInstanceOf(HostNotRunningError);
+    await expect(d.request(repo, asRequest(submit(1, occ(1))))).rejects.toBeInstanceOf(HostNotRunningError);
+  }, 60_000);
+
+  it("concurrent session and indexer submissions: only the indexer's reach the base worldline", async () => {
+    const d = daemon();
+    await d.start(repo);
+    const jobs: Promise<{ kind: "session" | "indexer"; frame: Record<string, unknown> }>[] = [];
+    for (let n = 1; n <= 24; n += 1) {
+      const indexer = n % 4 === 0;
+      const send = indexer ? d.indexerRequest.bind(d) : d.request.bind(d);
+      jobs.push(send(repo, asRequest(submit(n, occ(n)))).then((frame) => ({ kind: indexer ? "indexer" : "session", frame })));
+    }
+    const results = await Promise.all(jobs);
+    for (const r of results) {
+      if (r.kind === "session") expectUnauthorized(r.frame);
+      else expect(r.frame["stage"]).toBe("committed");
+    }
+    expect(effectCount()).toBe(6);
+  }, 60_000);
+
+  it("after a host restart the roles are unchanged and nothing the session sent was recorded", async () => {
+    const d = daemon();
+    const first = await d.start(repo);
+    expectUnauthorized(await d.request(repo, asRequest(submit(1, occ(1)))));
+    process.kill(first.hostPid, "SIGKILL");
+    await expect(d.indexerRequest(repo, asRequest(submit(1, occ(2))))).rejects.toBeInstanceOf(HostNotRunningError);
+    const second = await d.start(repo);
+    expect(second.hostPid).not.toBe(first.hostPid);
+    expectUnauthorized(await d.request(repo, asRequest(submit(2, occ(1)))));
+    expect((await d.indexerRequest(repo, asRequest(status(1, "occ-1"))))["body"]).toEqual({ known: false });
+    expect((await d.indexerRequest(repo, asRequest(submit(3, occ(3)))))["stage"]).toBe("committed");
+  }, 60_000);
+});
