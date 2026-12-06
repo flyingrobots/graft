@@ -29,6 +29,9 @@ const ALLOWED_NODE_PATH_IMPORTS = new Set([
   // Host boundary: spawns git against a repo-local store and lstat-checks the
   // store's own paths (symlinks, redirect files) before any Git call.
   "src/git/hardened-git.ts",
+  // Host boundary: the daemon registry resolves real paths and git common
+  // directories on the local file system to derive repository identity.
+  "src/daemon/repository-registry.ts",
   "src/hooks/read-governor.ts",
   "src/hooks/shared.ts",
   "src/mcp/control-plane/authz-storage.ts",
