@@ -106,6 +106,25 @@ export class WorkspaceViewRegistry {
     };
   }
 
+  /**
+   * What a granted view reveals: its workspace ID and root. Same gate as
+   * `open`; unknown and not-granted are indistinguishable.
+   */
+  describe(credential: string, viewId: string):
+    | { readonly ok: true; readonly workspaceId: string; readonly root: string; readonly visibilityContext: VisibilityContext }
+    | { readonly ok: false; readonly reason: "unknown" | "expired" | "revoked" | "not-granted" } {
+    const opened = this.open(credential, viewId);
+    if (!opened.ok) return opened;
+    const definition = this.definitions.get(viewId);
+    if (definition === undefined) return { ok: false, reason: "not-granted" };
+    return {
+      ok: true,
+      workspaceId: definition.workspaceId,
+      root: definition.scope.root,
+      visibilityContext: opened.visibilityContext,
+    };
+  }
+
   /** Rechecks the live grant, capability, epoch, scope and policy. Never throws. */
   isCurrent(credential: string, viewId: string, context: unknown): boolean {
     if (!isContext(context)) return false;

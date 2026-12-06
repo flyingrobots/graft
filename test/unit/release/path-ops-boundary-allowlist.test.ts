@@ -48,6 +48,8 @@ const ALLOWED_NODE_PATH_IMPORTS = new Set([
   "src/mcp/persisted-local-history.ts",
   // Host boundary: the record store resolves and confines record paths under Graft home.
   "src/mcp/record-store.ts",
+  // Host boundary: the provider store creates and confines private provider directories on the local file system.
+  "src/mcp/provider-store.ts",
   "src/mcp/persistent-monitor-runtime.ts",
   "src/mcp/runtime-observability.ts",
   "src/mcp/runtime-workspace-overlay.ts",
