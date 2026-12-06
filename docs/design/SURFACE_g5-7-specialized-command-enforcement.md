@@ -44,8 +44,8 @@ mutates. No alias owns a mutation path of its own.
   `op/<planId>`, derived from the plan so a caller cannot pick a second key for
   one plan.
 - Executors are injected per operation kind. An operation with no executor
-  refuses `NO_EXECUTOR` after the claim is never created (checked first); there
-  is no fallback mutation path. The G5.6 pruner is wrapped as the `prune`
+  refuses `NO_EXECUTOR` before any approval is consumed or claim is written;
+  there is no fallback mutation path. The G5.6 pruner is wrapped as the `prune`
   executor.
 - Retry replays the journal result; a concurrent second commit sees the
   journal's in-progress refusal. Because the key is plan-derived, one plan can

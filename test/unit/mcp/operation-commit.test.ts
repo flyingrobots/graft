@@ -124,8 +124,7 @@ describe("operation commit engine", () => {
         accessor,
         { planId: p.planId, approvalToken: token, [Symbol("s")]: 1 },
       ];
-      for (const req of bad) expect(await engine.commit(req)).toMatchObject({ status: "refused", reason: "MALFORMED_REQUEST" });
-      expect(await engine.commit(inherited)).toMatchObject({ status: "refused", reason: "PLANLESS_MUTATION" });
+      for (const req of [...bad, inherited]) expect(await engine.commit(req)).toMatchObject({ status: "refused", reason: "MALFORMED_REQUEST" });
       expect(exec.calls).toHaveLength(0);
     });
 

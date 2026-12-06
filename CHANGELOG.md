@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Specialized-command enforcement (internal, G5.7)**:
+  `createOperationCommitEngine` is the one commit path for specialized
+  mutation commands. A call is exactly `{ planId, approvalToken }`; a missing
+  plan or token refuses `PLANLESS_MUTATION`, and an unknown, inherited,
+  non-string or accessor field refuses `MALFORMED_REQUEST`, all before any
+  executor runs. `submitPlan` stores a reviewed plan by ID from a deep plain
+  copy with its digest and ID re-derived. `commitSpecialized` maps a tool name
+  (`workspace_track`, `workspace_prune`, `workspace_purge_history`,
+  `workspace_forget`, `workspace_relink`, `workspace_include`,
+  `workspace_exclude`) to one operation kind and otherwise runs the same code
+  as `commit`; a plan of another kind refuses. The approval token is consumed
+  once per plan, recorded in a claim, and the executor runs under a key derived
+  from the plan ID, so a retry or a restart replays instead of repeating. An
+  operation kind with no registered executor refuses `NO_EXECUTOR` with no
+  fallback mutation path. A quarantined plan or claim, or one whose IDs do not
+  match its key, fails closed. The G5.6 pruner is wrapped as the `prune`
+  executor and now stamps its plans with an approval scope and audience so a
+  host token can bind to them. Internal modules only; no public tool.
+
 - **Indexer role at host admission (internal, B1' T12)**: `HostSupervisor`
   now launches every native host as the indexer itself and splits the two
   origins in front of the one connection. `request` is the session path and
