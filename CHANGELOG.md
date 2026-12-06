@@ -22,6 +22,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `HISTORY_UNAVAILABLE` for unavailable ones, and rejects inherited request
   fields. Internal modules only; no public tool.
 
+- **Repo-local track plan (internal, G9.4)**: `buildRepoLocalTrackPlan` plans
+  repo-local portable history. It accepts only a scope the G9.3 guard proves is
+  the full worktree, requires a closed explicit consent object, and lists the
+  exact paths it would write (`.graft/manifest.json`,
+  `.graft/history/<binding>/provider`, and the managed binding record) with
+  `targetRepoMutation` true. Its approval scope is `enable_repo_local_history`,
+  so a managed tracking approval does not match. `authorizeRepoLocalTrackPlan`
+  requires a live grant holding `workspace-mutate-target` for the plan's
+  workspace. `buildTrackPlan` still refuses repo-local storage. Internal
+  modules only; nothing creates the manifest or binding yet (G9.5).
+
+- **Cache policy backend (internal, G4.3)**: a workspace's
+  `retention.cachePolicy` now decides durable derived caching through
+  `createPolicyCache`. `derived-content` stores outlines, documents and maps;
+  `metadata-only` and `no-store` write and serve nothing, including artifacts
+  stored earlier under a wider policy. An unregistered workspace or an unknown
+  policy resolves to `no-store`, a quarantined metadata record is reported
+  rather than defaulted, and an artifact with a sensitive input (`.env`,
+  `.pem`, `.key`, `credentials.*`) is never stored or served under any policy.
+  Raw reads have no cache kind and are never cached.
+- **Feature coverage requirements (internal, G7.4)**: every history feature
+  (`dead-symbol`, `never-referenced`, `structural-churn`, `symbol-history`,
+  `file-history`) declares the spatial and temporal coverage it needs.
+  `assessFeature` derives the claims from the feature, runs the G7.2/G7.3
+  assessment and reports `requirement`, `satisfied` and `shortfalls`. A
+  docs-only binding never satisfies a repository-wide dead-symbol claim;
+  gapped, unknown or late-starting coverage fails a complete temporal need; a
+  paused binding is judged from its frozen coverage and stays `stale`;
+  ambiguous bindings are never merged. Unknown features and fields are
+  refused. Internal module only; the `INSUFFICIENT_HISTORY_COVERAGE` error is
+  G7.5.
+
 - **Migration completion (internal, G8.9)**: the managed store format is now
   major 2. The real v1 to v2 step stamps `store/identity.json` with the
   identity version workspace IDs were derived with; fresh stores are stamped
@@ -483,6 +515,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   lane instead of a `(repoId, writerId)` key and worktree root.
 
 ### Fixed
+
+- **Rollback restore fence (internal, #473)**: `rollbackManagedStore` now
+  journals `rolling-back` before restoring records, and opens refuse while it
+  is in that state, so a crash mid-restore can no longer leave the store
+  reporting the newer major over older-shaped records; a retry finishes the
+  rollback. An opener stalled inside `apply` that loses its marker
+  compare-and-set to a rollback restores the journaled backups instead of
+  leaving migrated records behind.
 
 - **Docker test image git pin**: the `Dockerfile` installs `git~2.54` instead of
   `git=2.54.0-r0`. Alpine stopped serving `2.54.0-r0` after `2.54.1-r0` landed,
