@@ -88,6 +88,19 @@ function isClaim(v: unknown): v is StoreClaim {
     && isTyped(v["workspaceId"], "workspace") && (v["state"] === "claimed" || v["state"] === "released");
 }
 
+/** A readable verdict racing a corruption mark loses: corruption is final, not an error. */
+function corruptIsFinal(error: unknown): void {
+  if (!(error instanceof HistoryCorruptError)) throw error;
+}
+
+/** The binding is corrupt, so the requested recovery is refused. */
+export class HistoryCorruptError extends Error {
+  public constructor(message: string) {
+    super(message);
+    this.name = "HistoryCorruptError";
+  }
+}
+
 export interface HistoryUpdate {
   readonly watermark: HistoryWatermark;
   readonly coverage: HistoryCoverage;
@@ -189,7 +202,16 @@ export interface HistoryBindingService {
   resume(key: HistoryBindingKey, options?: { readonly authorityExpiresAt?: string }): Promise<void>;
   markUnavailable(key: HistoryBindingKey): Promise<void>;
   markCorrupt(key: HistoryBindingKey): Promise<void>;
+  /** Recover `unavailable` to `readable`; lifecycle is untouched and corruption is refused. */
+  markReadable(key: HistoryBindingKey): Promise<void>;
+  /**
+   * Apply a store health probe. A probe that throws or returns an unknown verdict counts as
+   * `unavailable`; a corrupt binding is never recovered by a probe.
+   */
+  assess(key: HistoryBindingKey, probe: AvailabilityProbe): Promise<HistoryQueryResult>;
 }
+
+export type AvailabilityProbe = () => Promise<HistoryAvailability>;
 
 /** The incarnation and tracking scope a binding covers; consent is valid only for these. */
 export interface ConsentScope {
@@ -256,9 +278,11 @@ export function createHistoryBindingService(
     const result = await repo.get(key);
     if (result.status !== "ok") return result;
     if (!isBinding(result.data)) {
+      // Move it aside so no later reader or writer trusts it; the sibling keeps reads closed.
+      const moved = await repos.quarantineHistoryBinding(key, "record violates the history binding model");
       return {
         status: "quarantined",
-        quarantinePath: `history-bindings/${key.historyBindingId}.json`,
+        quarantinePath: moved.status === "quarantined" ? moved.quarantinePath : `history-bindings/${key.historyBindingId}.json`,
         reason: "record violates the history binding model",
       };
     }
@@ -444,6 +468,27 @@ export function createHistoryBindingService(
     markCorrupt: (key) => mutate(key, (b) =>
       b.availability === "corrupt" ? undefined
         : { ...b, lifecycle: "paused", availability: "corrupt", pauseReason: "corruption" }),
+
+    markReadable: (key) => mutate(key, (b) => {
+      if (b.availability === "corrupt") throw new HistoryCorruptError("History binding is corrupt; refusing to mark it readable");
+      return b.availability === "readable" ? undefined : { ...b, availability: "readable" };
+    }),
+
+    async assess(key, probe) {
+      let verdict: unknown;
+      try {
+        verdict = await probe();
+      } catch {
+        verdict = "unavailable";
+      }
+      const current = await read(key);
+      if (current.status === "ok") {
+        if (verdict === "corrupt") await this.markCorrupt(key);
+        else if (verdict === "readable") await this.markReadable(key).catch(corruptIsFinal);
+        else await this.markUnavailable(key);
+      }
+      return this.query(key);
+    },
   };
 }
 

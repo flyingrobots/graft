@@ -37,6 +37,8 @@ interface Spec<K> {
   readonly identity: (key: K) => Readonly<Record<string, string>>;
   /** Refuse to create over an ID whose record was quarantined (it may hold a revocation). */
   readonly failClosedCreate?: boolean;
+  /** A missing record with a quarantine sibling reads as quarantined, never absent. */
+  readonly failClosedRead?: boolean;
 }
 
 function build<K, D extends JsonObject>(store: RecordStore, spec: Spec<K>): MutableRepository<K, D> {
@@ -48,7 +50,7 @@ function build<K, D extends JsonObject>(store: RecordStore, spec: Spec<K>): Muta
     if (!guardFor(key)(data)) throw new Error("Record identity does not match its key");
   };
   return {
-    get: async (key) => store.read(spec.path(key), guardFor(key)),
+    get: async (key) => store.read(spec.path(key), guardFor(key), { failClosedOnQuarantine: spec.failClosedRead === true }),
     async create(key, data) {
       const rel = spec.path(key);
       assertIdentity(key, data);
@@ -78,6 +80,8 @@ export interface ExclusionRegistry extends JsonObject {
 export interface RecordRepositories {
   readonly views: MutableRepository<ViewKey, JsonObject>;
   readonly historyBindings: MutableRepository<HistoryBindingKey, JsonObject>;
+  /** Move a binding record that parses but breaks the binding model aside (no-op when absent). */
+  quarantineHistoryBinding(key: HistoryBindingKey, reason: string): Promise<RecordReadResult<never>>;
   /**
    * History binding IDs recorded for a workspace, from the directory listing (sorted).
    * `quarantined` lists IDs whose record was moved aside as untrusted.
@@ -176,7 +180,12 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
       path: (k) =>
         `workspaces/${typedId("workspace", k.workspaceId)}/history-bindings/${typedId("historyBinding", k.historyBindingId)}.json`,
       identity: (k) => ({ workspaceId: k.workspaceId, historyBindingId: k.historyBindingId }),
+      failClosedCreate: true,
+      failClosedRead: true,
     }),
+    quarantineHistoryBinding: (k, reason) => store.quarantine(
+      `workspaces/${typedId("workspace", k.workspaceId)}/history-bindings/${typedId("historyBinding", k.historyBindingId)}.json`,
+      reason),
     historyBindingIds: async (workspaceId) => {
       const names = await store.listNames(`workspaces/${typedId("workspace", workspaceId)}/history-bindings`);
       const valid = (id: string): boolean => {
