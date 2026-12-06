@@ -155,9 +155,9 @@ describe("selection assessor", () => {
   it("returns only the protected output fields", async () => {
     await make(DOCS);
     const r = await run(GUIDES);
-    expect(Object.keys(r).sort()).toEqual(["rule", "scopeCompleteness", "stale", "status"].sort());
+    expect(Object.keys(r).sort()).toEqual(["coverage", "rule", "scopeCompleteness", "stale", "status", "temporalCompleteness"].sort());
     const denied = await run(DOCS, "whole-workspace");
-    expect(Object.keys(denied).sort()).toEqual(["code", "rule", "scopeCompleteness", "stale", "status"].sort());
+    expect(Object.keys(denied).sort()).toEqual(["code", "coverage", "rule", "scopeCompleteness", "stale", "status", "temporalCompleteness"].sort());
   });
 
   it("refuses unknown assess fields", async () => {

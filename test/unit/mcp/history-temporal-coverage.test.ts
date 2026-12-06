@@ -93,7 +93,6 @@ describe("selection assessor temporal coverage", () => {
   const ws = generateTypedId("workspace");
   const nowMs = Date.parse("2026-06-19T00:00:00.000Z");
   const tree = (r: string, ...include: string[]) => ({ root: r, include: include.length > 0 ? include : ["**/*"], exclude: [] as string[] });
-  const REPO = tree("");
   const DOCS = tree("docs/");
 
   beforeEach(() => {
@@ -170,7 +169,7 @@ describe("selection assessor temporal coverage", () => {
     await make(DOCS, cov({ from: { commit: "base123", observedAt: T(5) } }));
     const r = await run(DOCS);
     expect(Object.keys(r).sort()).toEqual(["coverage", "rule", "scopeCompleteness", "stale", "status", "temporalCompleteness"]);
-    const coverage = (r as { coverage: Record<string, unknown> }).coverage;
+    const coverage = (r as unknown as { coverage: Record<string, unknown> }).coverage;
     expect(Object.keys(coverage).sort()).toEqual(["basis", "continuity", "from", "through"]);
     for (const point of [coverage["from"], coverage["through"]] as Record<string, unknown>[]) {
       for (const v of Object.values(point)) expect(typeof v).toBe("string");
@@ -206,7 +205,7 @@ describe("selection assessor temporal coverage", () => {
     await writers;
     for (const r of readers) {
       expect(r).toMatchObject({ status: "assessed", temporalCompleteness: "complete" });
-      expect((r as { coverage: { through: { observedAt: string } } }).coverage.through.observedAt).toMatch(/^2026-06-(20|25)T/);
+      expect((r as unknown as { coverage: { through: { observedAt: string } } }).coverage.through.observedAt).toMatch(/^2026-06-(20|25)T/);
     }
     expect(before).toMatchObject({ stale: false });
     expect(await run(DOCS)).toMatchObject({ temporalCompleteness: "complete", stale: true });
