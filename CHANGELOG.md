@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Repo-local track plan (internal, G9.4)**: `buildRepoLocalTrackPlan` plans
+  repo-local portable history. It accepts only a scope the G9.3 guard proves is
+  the full worktree, requires a closed explicit consent object, and lists the
+  exact paths it would write (`.graft/manifest.json`,
+  `.graft/history/<binding>/provider`, and the managed binding record) with
+  `targetRepoMutation` true. Its approval scope is `enable_repo_local_history`,
+  so a managed tracking approval does not match. `authorizeRepoLocalTrackPlan`
+  requires a live grant holding `workspace-mutate-target` for the plan's
+  workspace. `buildTrackPlan` still refuses repo-local storage. Internal
+  modules only; nothing creates the manifest or binding yet (G9.5).
+
 - **Cache policy backend (internal, G4.3)**: a workspace's
   `retention.cachePolicy` now decides durable derived caching through
   `createPolicyCache`. `derived-content` stores outlines, documents and maps;

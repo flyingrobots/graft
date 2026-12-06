@@ -8,6 +8,8 @@ import {
   type OperationPlan,
   type PlanRejection,
 } from "../contracts/operation-plan.js";
+import { checkRepoLocalBindingScope } from "../contracts/repo-local-scope.js";
+import type { CapabilityDecision, ResourceCapabilityStore } from "../daemon/resource-capabilities.js";
 import type { CborValue } from "../echo/canonical-cbor.js";
 import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
 
@@ -46,6 +48,9 @@ export type TrackPlanRejection =
   | "MALFORMED_INPUT"
   | "INVALID_ID"
   | "REPO_LOCAL_UNSUPPORTED"
+  | "STORAGE_MISMATCH"
+  | "INVALID_CONSENT"
+  | "PARTIAL_SCOPE"
   | "INVALID_SCOPE"
   | "INVALID_MAINTENANCE"
   | "INVALID_RETENTION"
@@ -90,15 +95,61 @@ function normalizeRoot(root: string): string {
 
 interface Tally { files: number; bytes: number }
 
+/** The explicit acknowledgement a repo-local plan needs; stronger than managed tracking. */
+export interface RepoLocalConsent {
+  readonly scope: "repo-local-history";
+  readonly targetWriteAcknowledged: true;
+}
+
+export type RepoLocalTrackPlanInput = Omit<TrackPlanInput, "storage"> & {
+  readonly storage: "repo-local";
+  readonly consent: RepoLocalConsent;
+};
+
+const REPO_LOCAL_CONSENT_KEYS = ["scope", "targetWriteAcknowledged"];
+
+/** Own properties only: inherited, unknown or mistyped fields are refused. */
+function isRepoLocalConsent(v: unknown): v is RepoLocalConsent {
+  if (!isObject(v)) return false;
+  const keys = Object.keys(v).sort();
+  if (keys.length !== REPO_LOCAL_CONSENT_KEYS.length || keys.some((k, i) => k !== REPO_LOCAL_CONSENT_KEYS[i])) return false;
+  return v["scope"] === "repo-local-history" && v["targetWriteAcknowledged"] === true;
+}
+
 export function buildTrackPlan(input: TrackPlanInput): TrackPlanResult {
   if (typeof (input as unknown) !== "object" || (input as unknown) === null) return fail("MALFORMED_INPUT");
   if ((input.storage as string) !== "graft-managed") return fail("REPO_LOCAL_UNSUPPORTED");
+  return buildCore(input, false);
+}
+
+/**
+ * Repo-local plan (G9.4): full-worktree scope only, closed consent, exact
+ * target writes, and `workspace-mutate-target` required at commit.
+ */
+export function buildRepoLocalTrackPlan(input: RepoLocalTrackPlanInput): TrackPlanResult {
+  if (typeof (input as unknown) !== "object" || (input as unknown) === null) return fail("MALFORMED_INPUT");
+  if ((input.storage as string) !== "repo-local") return fail("STORAGE_MISMATCH");
+  if (!isRepoLocalConsent(input.consent)) return fail("INVALID_CONSENT");
+  return buildCore({ ...input, storage: "graft-managed" }, true);
+}
+
+function buildCore(input: TrackPlanInput, repoLocal: boolean): TrackPlanResult {
   const ids: readonly (readonly [unknown, IdKind])[] = [
     [input.workspaceId, "workspace"], [input.incarnationId, "incarnation"],
     [input.trackingScopeId, "trackingScope"], [input.historyBindingId, "historyBinding"],
   ];
   if (ids.some(([v, kind]) => !isTyped(v, kind))) return fail("INVALID_ID");
 
+  if (repoLocal) {
+    // The guard spells the whole worktree root as ""; the builder spells it ".".
+    const guarded = isObject(input.scope) && input.scope.root === "." ? { ...input.scope, root: "" } : input.scope;
+    const verdict = checkRepoLocalBindingScope({
+      historyBindingId: input.historyBindingId, storage: "repo-local", scope: guarded,
+    });
+    if (!verdict.ok) {
+      return verdict.code === "PARTIAL_SCOPE" ? fail("PARTIAL_SCOPE") : fail("INVALID_SCOPE", verdict.code);
+    }
+  }
   const scope = input.scope;
   if (!isObject(scope) || (!isRelative(scope.root) && scope.root !== ".") || !isGlobs(scope.include) || !isGlobs(scope.exclude)) {
     return fail("INVALID_SCOPE");
@@ -156,14 +207,16 @@ export function buildTrackPlan(input: TrackPlanInput): TrackPlanResult {
     ignoredOut[name] = { files: tally.files, bytes: tally.bytes };
   }
 
-  const provider = `workspaces/${input.workspaceId}/history/${input.historyBindingId}/provider`;
+  const provider = repoLocal
+    ? `.graft/history/${input.historyBindingId}/provider`
+    : `workspaces/${input.workspaceId}/history/${input.historyBindingId}/provider`;
   const preconditions: Record<string, CborValue> = {
     workspaceId: input.workspaceId,
     incarnationId: input.incarnationId,
     trackingScopeId: input.trackingScopeId,
     historyBindingId: input.historyBindingId,
     grantEpoch: input.grantEpoch,
-    historyStorage: "graft-managed",
+    historyStorage: repoLocal ? "repo-local" : "graft-managed",
     maintenanceMode: mode,
     scope: { root, include: [...scope.include], exclude: [...scope.exclude] },
     maxFileBytes: input.maxFileBytes,
@@ -173,6 +226,13 @@ export function buildTrackPlan(input: TrackPlanInput): TrackPlanResult {
     estimate: { files: estimate.files, bytes: estimate.bytes },
   };
   if (input.grantId !== undefined) preconditions["grantId"] = input.grantId;
+  if (repoLocal) {
+    preconditions["scopeAuthority"] = "full-worktree";
+    preconditions["requiredCapability"] = "workspace-mutate-target";
+    preconditions["consentScope"] = "repo-local-history";
+  }
+  const bindingRecord = `workspaces/${input.workspaceId}/history/${input.historyBindingId}/binding`;
+  const writeTargets = repoLocal ? [provider, ".graft/manifest.json", bindingRecord] : [provider];
 
   const built = buildOperationPlan({
     operation: "track",
@@ -181,11 +241,35 @@ export function buildTrackPlan(input: TrackPlanInput): TrackPlanResult {
     createdAt: input.createdAt,
     expiresAt: input.expiresAt,
     preconditions,
-    effects: { targets: [provider, input.historyBindingId], writeTargets: [provider], targetRepoMutation: false, retainedArtifacts: [] },
+    effects: { targets: [...writeTargets, input.historyBindingId], writeTargets, targetRepoMutation: repoLocal, retainedArtifacts: [] },
     residualRecords: [],
-    approval: { scope: "enable_structural_history", audience: "graft-daemon" },
+    approval: { scope: repoLocal ? "enable_repo_local_history" : "enable_structural_history", audience: "graft-daemon" },
   });
   return built.ok ? built : fail(built.reason, built.detail);
+}
+
+export type RepoLocalAuthDecision = CapabilityDecision | { readonly ok: false; readonly reason: "not-repo-local" };
+
+/**
+ * Commit-time gate for a repo-local track plan: a live grant must hold
+ * `workspace-mutate-target` for the plan's workspace. Anything that is not a
+ * repo-local track plan is refused before the store is consulted.
+ */
+export function authorizeRepoLocalTrackPlan(
+  capabilities: ResourceCapabilityStore,
+  credential: string,
+  plan: OperationPlan,
+): RepoLocalAuthDecision {
+  const repoLocal = isObject(plan) && plan.operation === "track"
+    && isObject(plan.preconditions) && plan.preconditions["historyStorage"] === "repo-local"
+    && plan.preconditions["requiredCapability"] === "workspace-mutate-target"
+    && plan.effects.targetRepoMutation && typeof plan.workspaceId === "string";
+  if (!repoLocal) return { ok: false, reason: "not-repo-local" };
+  return capabilities.authorize(credential, {
+    capability: "workspace-mutate-target",
+    action: "mutate",
+    resources: [{ kind: "workspace", id: plan.workspaceId }],
+  });
 }
 
 export interface ScanLimits {
