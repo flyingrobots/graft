@@ -7,7 +7,6 @@
 // See docs/design/SURFACE_g2-10-base-receipt-envelope.md.
 
 import * as crypto from "node:crypto";
-import * as path from "node:path";
 import { objectOnlyReceiptFields, OpenedResourceTable, FileObjectHandle, OpenedRoot } from "../operations/opened-resource.js";
 import type { OpenedRootScope, FileObjectScope } from "../operations/opened-resource.js";
 import type { WorkspaceResolution } from "./repository-discovery.js";
@@ -101,6 +100,14 @@ function checkRequest(request: ReceiptRequest): void {
   if (request.rule.length === 0) throw new RangeError("Receipt rule must not be empty");
 }
 
+/** Joins an absolute grant root and a normalized, root-relative view root without node:path. */
+function joinAuthorizedRoot(grantRoot: string, viewRoot: string): string {
+  const base = grantRoot.replace(/\/+$/, "");
+  const rel = viewRoot.replace(/^\/+|\/+$/g, "");
+  const joined = rel === "" ? base : `${base}/${rel}`;
+  return joined === "" ? "/" : joined;
+}
+
 export class ReceiptIssuer {
   constructor(private readonly options: ReceiptIssuerOptions) {}
 
@@ -141,7 +148,7 @@ export class ReceiptIssuer {
       receipt: this.build(request, auth.grant.grantId, {
         resourceScope: { kind: "workspace-view", workspaceId: described.workspaceId, workspaceViewId: viewId },
         workspace: { id: described.workspaceId, root: null, rootDisclosure: "redacted" },
-        workspaceView: { id: viewId, root: path.join(grantRoot, described.root).replace(/\/+$/, "") },
+        workspaceView: { id: viewId, root: joinAuthorizedRoot(grantRoot, described.root) },
         visibilityContext: described.visibilityContext,
         resolution: { kind: "workspace-view" },
       }),
