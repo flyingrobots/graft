@@ -177,7 +177,7 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
     exclusions: {
       get: async () => {
         await refuseIfQuarantined();
-        const result = await store.read(EXCLUSION_PATH, isExclusionRegistry);
+        const result = await store.read(EXCLUSION_PATH, isExclusionRegistry, { failClosedOnQuarantine: true });
         return result;
       },
       exclude: (id) => changeExclusions(id, true),
