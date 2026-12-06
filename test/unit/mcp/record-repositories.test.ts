@@ -160,6 +160,20 @@ describe("record repositories", () => {
     expect((await repos.exclusions.get()).status).toBe("ok");
   });
 
+  it("refuses every concurrent exclude from separate instances over a corrupt registry", async () => {
+    const dir = path.join(storeRoot, "exclusions");
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(dir, "workspaces.json"), "{not json", { mode: 0o600 });
+    const ids = Array.from({ length: 6 }, () => generateTypedId("workspace"));
+    const results = await Promise.allSettled(ids.map((id) => open().exclusions.exclude(id)));
+    for (const r of results) {
+      expect(r.status).toBe("rejected");
+      expect((r as PromiseRejectedResult).reason).toBeInstanceOf(ExclusionRegistryQuarantinedError);
+    }
+    expect(fs.existsSync(path.join(dir, "workspaces.json"))).toBe(false);
+    expect(listAll(storeRoot).every((n) => n.includes(".quarantine."))).toBe(true);
+  });
+
   it("propagates a non-conflict write failure from an exclusion change", async () => {
     const real = createRecordStore({ root: storeRoot });
     const boom = new Error("disk on fire");

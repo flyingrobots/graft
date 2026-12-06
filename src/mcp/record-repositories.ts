@@ -1,6 +1,6 @@
 import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
 import type { RecordReadResult, RecordStore } from "./record-store.js";
-import { RecordGenerationConflictError } from "./record-store.js";
+import { RecordGenerationConflictError, RecordQuarantinedError } from "./record-store.js";
 
 const FREE_ID = /^[a-z][a-z0-9_]{2,127}$/;
 
@@ -124,7 +124,7 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
     typedId("workspace", workspaceId);
     await refuseIfQuarantined();
     for (let attempt = 0; attempt < EXCLUSION_RETRIES; attempt += 1) {
-      const current = await store.read(EXCLUSION_PATH, isExclusionRegistry);
+      const current = await store.read(EXCLUSION_PATH, isExclusionRegistry, { failClosedOnQuarantine: true });
       if (current.status === "quarantined") {
         throw new ExclusionRegistryQuarantinedError(current.quarantinePath, current.reason);
       }
@@ -138,10 +138,13 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
         await store.write(
           EXCLUSION_PATH,
           { excludedWorkspaceIds: [...ids].sort() },
-          { expectedGeneration: generation },
+          { expectedGeneration: generation, failClosedOnQuarantine: true },
         );
         return;
       } catch (error: unknown) {
+        if (error instanceof RecordQuarantinedError) {
+          throw new ExclusionRegistryQuarantinedError(error.quarantinePath);
+        }
         if (!(error instanceof RecordGenerationConflictError)) throw error;
       }
     }
