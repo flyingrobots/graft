@@ -22,6 +22,8 @@ export interface JournalRecord {
   readonly planId: string;
   readonly planDigest: string;
   readonly fence: FenceRef;
+  /** What the operation intends to apply, so a probe can tell its own effect from a rival's. */
+  readonly subject?: unknown;
   readonly state: JournalState;
   readonly attempts: number;
   readonly result?: unknown;
@@ -37,6 +39,8 @@ export interface ExecuteInput {
   readonly idempotencyKey: string;
   readonly plan: OperationPlan;
   readonly fence: FenceRef;
+  /** JSON-safe description of the intended effect; stored in the prepared record for reconcile. */
+  readonly subject?: unknown;
   /**
    * Performs the mutation. It must advance the fenced resource by
    * compare-and-set against `ctx.fence.generation`; that CAS is the fence.
@@ -170,6 +174,7 @@ export function createMutationJournal(options: MutationJournalOptions): Mutation
       planId: input.plan.planId,
       planDigest: input.plan.planDigest,
       fence: input.fence,
+      ...(input.subject === undefined ? {} : { subject: input.subject }),
       state: "prepared",
       attempts: attempts + 1,
     };

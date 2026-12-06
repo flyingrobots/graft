@@ -67,6 +67,7 @@ export interface HistoryBindingKey { readonly workspaceId: string; readonly hist
 export interface HistoryStoreKey { readonly historyStoreId: string }
 export interface ObservationKey { readonly workspaceId: string; readonly observationId: string }
 export interface ConsentAuthorityKey { readonly workspaceId: string; readonly consentAuthorityRecordId: string }
+export interface MaintenanceKey { readonly workspaceId: string; readonly historyBindingId: string }
 export interface OperationKey { readonly operationId: string }
 export interface ReceiptKey { readonly receiptId: string }
 
@@ -84,6 +85,8 @@ export interface RecordRepositories {
   historyBindingIds(workspaceId: string): Promise<{ readonly ids: readonly string[]; readonly quarantined: readonly string[] }>;
   /** Global one-owner claims on physical history stores, keyed by store ID alone. */
   readonly historyStoreClaims: MutableRepository<HistoryStoreKey, JsonObject>;
+  /** Maintenance registrations (G6.5), one per history binding; inert unless the binding is active. */
+  readonly maintenanceRegistrations: MutableRepository<MaintenanceKey, JsonObject>;
   readonly observations: MutableRepository<ObservationKey, JsonObject>;
   readonly operations: MutableRepository<OperationKey, JsonObject>;
   /** Binding-authoritative consent, separate from the append-only audit receipts. */
@@ -189,6 +192,12 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
     historyStoreClaims: build<HistoryStoreKey, JsonObject>(store, {
       path: (k) => `history-stores/${typedId("historyStore", k.historyStoreId)}.json`,
       identity: (k) => ({ historyStoreId: k.historyStoreId }),
+    }),
+    maintenanceRegistrations: build<MaintenanceKey, JsonObject>(store, {
+      path: (k) =>
+        `workspaces/${typedId("workspace", k.workspaceId)}/maintenance/${typedId("historyBinding", k.historyBindingId)}.json`,
+      identity: (k) => ({ workspaceId: k.workspaceId, historyBindingId: k.historyBindingId }),
+      failClosedCreate: true,
     }),
     observations: build<ObservationKey, JsonObject>(store, {
       path: (k) =>

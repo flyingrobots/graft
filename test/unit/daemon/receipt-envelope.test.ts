@@ -319,3 +319,29 @@ describe("receipt identity under concurrency and restart", () => {
     expect(a.receipt.visibilityContext?.scopeDigest).toBe(b.receipt.visibilityContext?.scopeDigest);
   });
 });
+
+describe("view receipts under a multi-root grant", () => {
+  const multi = () => {
+    const s = setup();
+    const issued = s.sessions.issue({ roots: ["/repo", "/other"], ttlMs: 1000 });
+    s.capabilities.attach(issued.grantId, {
+      capability: "workspace-read",
+      resource: { kind: "view", ids: [s.viewId] },
+      actions: ["status"],
+    });
+    return { ...s, issued };
+  };
+
+  it("fails closed without a named grant root", () => {
+    const { issuer, viewId, issued } = multi();
+    expect(issuer.forView(issued.credential, viewId, { operationId: "op", rule: "r" })).toEqual({ ok: false, reason: "not-granted" });
+  });
+
+  it("uses the named grant root when the grant holds it and refuses one it does not", () => {
+    const { issuer, viewId, issued } = multi();
+    const named = issuer.forView(issued.credential, viewId, { operationId: "op", rule: "r", grantRoot: "/other" });
+    expect(named.ok && named.receipt.workspaceView).toEqual({ id: viewId, root: "/other/docs" });
+    expect(issuer.forView(issued.credential, viewId, { operationId: "op", rule: "r", grantRoot: "/elsewhere" }))
+      .toEqual({ ok: false, reason: "not-granted" });
+  });
+});
