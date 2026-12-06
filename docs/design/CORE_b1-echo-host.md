@@ -60,7 +60,7 @@ P0-C measured Echo `d1701c13` on an Apple M5 Pro shared machine and approved the
 
 _Table 1a. The P0-C operating envelope, approved on 2026-12-05. The measurements use synthetic 64-byte facts, at most three repetitions, and no power-loss, concurrent-writer or multi-root tests._
 
-Two P0-C findings shape the host directly. A crash after WAL acknowledgement leaves the operation `AcceptedPending`, which Echo does not finish by itself, so the host re-admits or reports it (T7). Each retained fork clones the runtime and provenance, about 14 KB per source node, and the pin refuses the 65th fork recorded in a WAL root with an unrelated message; the host therefore allocates strands lazily and maps that refusal to a typed `exhausted` outcome rather than a count limit.
+Two P0-C findings shape the host directly. A crash after WAL acknowledgement leaves the operation `AcceptedPending`, which Echo does not finish by itself, so the host re-admits or reports it (T7). Each retained fork clones the runtime and provenance, about 14 KB per source node, and the pin refuses the 65th fork recorded in a WAL root with an unrelated message. On this pin the host never reaches that refusal: it refuses every divergent-context allocation `unsupported` (T13a). Mapping a fork-capacity refusal to `exhausted` belongs to T13b, and only if such a refusal still exists after echo#1404 and the related issues land.
 
 The packet therefore designs the whole host. Only the protocol specification and its fake-backed conformance suite could land before P0-C settled; production host work waits for this packet's approval, and graph reads also wait for echo#1440.
 
@@ -81,7 +81,7 @@ Every frame is one UTF-8 JSON object on one line. Table 2 lists the envelope fie
 | Field | Direction | Rule |
 | --- | --- | --- |
 | `protocol` | both | Exact protocol identifier and version, for example `graft-echo-host/1`. A mismatch is refused, never negotiated down |
-| `requestId` | both | Transport correlation only; unique per connection; not durable and never an occurrence identity |
+| `requestId` | both | Transport correlation only; unique per connection; not durable and never an occurrence identity. The value 0 is reserved for refusals of frames whose `requestId` cannot be read, and a client never sends it |
 | `kind` | request | Closed set of operation kinds; an unknown kind is a typed refusal |
 | `occurrence` | request, for mutations | The durable occurrence identity (see below) |
 | `stage` | response | One of the outcome stages in Table 4 |
@@ -91,7 +91,7 @@ _Table 2. Protocol envelope. Correlation and occurrence identity are separate fi
 
 ### Response model
 
-Each request receives one or more response frames carrying its `requestId`. Intermediate frames report progress through the stages `received` and `admitted`; exactly one frame is terminal, and it carries `"final": true` with one of `settled`, `committed`, `published`, `refused`, `deferred` or `indeterminate`. No frame for that `requestId` follows the terminal one. A request whose `requestId` is already in flight on the connection is refused with `duplicate-request` and does not disturb the original; a `requestId` may be reused only after its terminal frame. A frame whose `requestId` cannot be read is refused with `requestId` 0, as in Jim's host.
+Each request receives one or more response frames carrying its `requestId`. Intermediate frames report progress through the stages `received` and `admitted`; exactly one frame is terminal, and it carries `"final": true` with one of `settled`, `committed`, `published`, `refused`, `deferred` or `indeterminate`. No frame for that `requestId` follows the terminal one. A request whose `requestId` is already in flight on the connection is refused with `duplicate-request` and does not disturb the original; a `requestId` may be reused only after its terminal frame. A frame whose `requestId` cannot be read is refused with the reserved `requestId` 0, as in Jim's host; T1's schema reserves 0 and rejects it in client requests.
 
 Every `refused` frame carries a `code` from one closed set, listed in Table 3.
 
@@ -145,7 +145,7 @@ A lost response therefore costs a status query, never a duplicate effect.
 
 ### Outcome stages
 
-Responses report the stage the operation has reached, using the pinned runtime's actual contract. Table 3 maps the ADR's stages to protocol values.
+Responses report the stage the operation has reached, using the pinned runtime's actual contract. Table 4 maps the ADR's stages to protocol values.
 
 | ADR stage ([Table 8.1](../adr/0001-structural-history-on-echo.md#82-transport-and-occurrences)) | `stage` value | Meaning to the client |
 | --- | --- | --- |
@@ -263,7 +263,7 @@ These questions check the design with a maintainer and with an agent before it i
 4. A read-only agent session connects. Does it cost a strand?
 5. Strand allocation hits real memory exhaustion. What does the agent receive, and what happens to existing strands?
 6. A release ships a host built against a different Echo pin. At what point does Graft refuse, and is there any fallback?
-7. P0-C found that each fork clones the runtime and that the pin refuses the 65th fork in a WAL root. What does the 65th divergent context receive?
+7. P0-C found that each fork clones the runtime and that the pin refuses the 65th fork in a WAL root. What does the 65th divergent context receive? On `d1701c13`, the same as the first: `unsupported`, because the host allocates no divergent strand on this pin, so the 65th fork never happens. After the upstream strand work, T13b decides whether any remaining capacity refusal maps to `exhausted`.
 8. A client sends a second request with an in-flight `requestId`. What happens to each request?
 
 _Answers are recorded in this section when the packet is approved._
@@ -288,8 +288,8 @@ The tasks below each have one outcome, so Taskalisk can schedule and verify them
 | --- | --- | --- | --- |
 | T1 | Specify the Graft Echo host protocol v1 | A JSON Schema and test vectors define the envelope, `hello`, limits, response model, refusal codes, occurrence and stage fields. | Packet |
 | T2 | Build the shared host conformance suite on a fake host | The Table 5 cases that a fake can model pass against a TypeScript fake host behind a transport interface. | T1 |
-| T3 | Create the native host skeleton | A pinned Rust host binary passes the framing, envelope, limits, compatibility and diagnostics groups of the suite through a process transport. | T2; Final; P0-A reproducible registration on the chosen pin |
-| T4 | Register the generated package under the M03 scope | The host installs the Wesley-generated package through `register_contract_package` and reports its identity in `hello`. | T3 |
+| T3 | Create the native host skeleton | A pinned Rust host binary passes the framing, envelope, limits, compatibility and diagnostics groups of the suite through a process transport. | T2; Final |
+| T4 | Register the generated package under the M03 scope | The host installs the Wesley-generated package through `register_contract_package`, reproducibly on the chosen pin (the evidence P0-A still lacks), and reports its identity in `hello`. | T3 |
 | T5 | Forbid hand-written rules with a build check | The authorship check fails on seeded rule, observer, forbidden-method and regeneration violations and passes on the clean tree. | T4 |
 | T6 | Give each operation a durable occurrence | Occurrence binding, `occurrence-conflict` refusal and a status operation pass the occurrence and stages groups, proved with a generated mutation. | T4 |
 | T7 | Recover occurrences after a host crash | Crash-injection and corruption cases recover each outcome, report `indeterminate`, or fail closed, with no duplicate effect and no empty history. | T6 |
@@ -312,6 +312,7 @@ flowchart LR
     F --> T8
     F --> T11a
     T3 --> T4
+    T4 --> R[P0-A reproducible registration shown]
     T4 --> T5
     T4 --> T6 --> T7
     T8 --> T9
@@ -328,7 +329,7 @@ flowchart LR
     U3[echo#1440 and P0-B re-run] --> T14
 ```
 
-_Figure 2. Dependencies among the proposed tasks. T1 and T2 run now as preparation; the approved packet gates every production task, and the upstream blockers enter only at T13b and T14._
+_Figure 2. Dependencies among the proposed tasks. T1 and T2 run now as preparation; the approved packet gates every production task, T4 produces the reproducible-registration evidence P0-A still lacks, and the upstream blockers enter only at T13b and T14._
 
 Filing these needs separate approval, and their Taskalisk edges are added once the upstream issues are linked.
 
@@ -340,11 +341,11 @@ Writing the packet raised six questions that the inputs answer. Table 9 records 
 | --- | --- | --- |
 | What does "M03 scope" mean? | The RFC's item M03: a narrow `native_rule_bootstrap` exception, limited to installing the generated package | RFC 0001 M03; ADR section 8.1; #306 |
 | One runtime per repository, or per namespace? | Both: each registration maps to exactly one namespace and one host | ADR sections 4.1 and 4.2, D7 |
-| Is there a strand count limit, as the previous edition reported at 64? | No. Graft imposes none; only typed exhaustion refuses. The 64-fork ceiling P0-C measured is a property of the pin, reported as `exhausted` | ADR section 5 and D12; #325; #308 |
+| Is there a strand count limit, as the previous edition reported at 64? | No. Graft imposes none; only typed exhaustion refuses. The 64-fork ceiling P0-C measured is a property of the pin and is never reached, because divergent allocation is refused `unsupported` there; T13b maps any capacity refusal that survives the upstream work to `exhausted` | ADR section 5 and D12; #325; #308 |
 | What limits does the host enforce on this pin? | The P0-C envelope in Table 1a, as defaults for Echo `d1701c13` | #308 |
 | Does the existing fake kernel transport serve as the conformance fake? | No. It models the earlier byte-level seam; a new fake implements this protocol | `src/adapters/fake-echo-kernel-transport.ts` |
 | Can B1' land before echo#1440? | Only partly. T1 and T2 start now; the production tasks start once this packet is approved; the gate stays open until T14 | P0-B findings on #307; ADR sections 8.3, 11 and 15 |
 
 _Table 9. Resolved questions. Each answer cites the decision it rests on rather than a new choice._
 
-One decision remains open: maintainer approval of this packet, which finalizes it and unblocks T3 through T13a. T13b still waits on the upstream strand work and T14 on echo#1440.
+One decision remains open: maintainer approval of this packet, which finalizes it and unblocks T3 through T13a. T4 then supplies the reproducible-registration evidence that P0-A still lacks. T13b still waits on the upstream strand work and T14 on echo#1440.
