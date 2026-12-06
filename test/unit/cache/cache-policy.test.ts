@@ -19,6 +19,8 @@ import {
   type CachePolicySource,
 } from "../../../src/cache/cache-policy.js";
 import { createIncarnationRecords } from "../../../src/mcp/incarnation-records.js";
+import { createExclusionPolicy } from "../../../src/mcp/exclusion-policy.js";
+import { createRecordRepositories } from "../../../src/mcp/record-repositories.js";
 import { createRecordStore } from "../../../src/mcp/record-store.js";
 import { createWorkspaceRecordRegistry, type WorkspaceMetadata } from "../../../src/mcp/workspace-record-registry.js";
 
@@ -291,5 +293,64 @@ describe("cache policy backend", () => {
     const cache = createPolicyCache({ cache: createIncarnationCache({ root: home }), policies: seam });
     expect(await cache.get(w.docs, "outlines", env.artifactId)).toMatchObject({ status: "hit" });
     expect(await cache.get(w.docs, "outlines", env.artifactId)).toEqual({ status: "miss", reason: "policy-no-store" });
+  });
+
+  describe("exclusion precedence (G8.1)", () => {
+    const excludable = () => {
+      const repos = createRecordRepositories(createRecordStore({ root: home }));
+      const cache = createPolicyCache({
+        cache: createIncarnationCache({ root: home }),
+        policies: createWorkspaceCachePolicySource({ root: home }),
+        exclusions: createExclusionPolicy(repos),
+      });
+      return { repos, cache };
+    };
+
+    it("stops serving and writing while excluded, preserves the artifact, and serves again after include", async () => {
+      const w = await workspace("derived-content");
+      const { repos, cache } = excludable();
+      const env = envelopeFor(w.docs);
+      expect(await cache.put(w.docs, "outlines", env, { v: 1 })).toEqual({ status: "created" });
+      await repos.exclusions.exclude(w.workspaceId);
+      expect(await cache.get(w.docs, "outlines", env.artifactId)).toEqual({ status: "miss", reason: "workspace-excluded" });
+      expect(await cache.put(w.docs, "maps", envelopeFor(w.docs, "docs/b.md"), { v: 2 })).toEqual({ status: "refused", reason: "workspace-excluded" });
+      expect(fs.readdirSync(path.join(cacheDir(w), "outlines"))).toEqual([`${env.artifactId}.json`]);
+      expect(fs.existsSync(path.join(cacheDir(w), "maps"))).toBe(false);
+      await repos.exclusions.include(w.workspaceId);
+      expect(await cache.get(w.docs, "outlines", env.artifactId)).toMatchObject({ status: "hit" });
+    });
+
+    it("does not serve an artifact when the exclude lands while it is being read", async () => {
+      const w = await workspace("derived-content");
+      const { repos } = excludable();
+      const env = envelopeFor(w.docs);
+      const inner = createIncarnationCache({ root: home });
+      await inner.put(w.docs, "outlines", env, { v: 1 });
+      const racing: IncarnationCache = {
+        put: inner.put.bind(inner),
+        get: async (...args) => {
+          const got = await inner.get(...args);
+          await repos.exclusions.exclude(w.workspaceId);
+          return got;
+        },
+      };
+      const cache = createPolicyCache({
+        cache: racing,
+        policies: createWorkspaceCachePolicySource({ root: home }),
+        exclusions: createExclusionPolicy(repos),
+      });
+      expect(await cache.get(w.docs, "outlines", env.artifactId)).toEqual({ status: "miss", reason: "workspace-excluded" });
+    });
+
+    it("does not read the cache when excluded, and an unreadable registry reports quarantine", async () => {
+      const w = await workspace("derived-content");
+      const { repos, cache } = excludable();
+      const env = envelopeFor(w.docs);
+      await cache.put(w.docs, "outlines", env, { v: 1 });
+      await repos.exclusions.exclude(w.workspaceId);
+      fs.writeFileSync(path.join(home, "exclusions", "workspaces.json"), "{broken");
+      expect(await cache.get(w.docs, "outlines", env.artifactId)).toMatchObject({ status: "quarantined" });
+      expect(await cache.put(w.docs, "maps", envelopeFor(w.docs, "docs/c.md"), { v: 3 })).toMatchObject({ status: "quarantined" });
+    });
   });
 });
