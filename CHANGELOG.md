@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Paused and unavailable history receipts (internal, G7.7)**:
+  `createHistoryEvidenceBuilder` returns one `history-evidence` record per
+  historical answer. An assessed record names the binding, tracking scope,
+  lifecycle and pause reason, the frozen watermark, projected coverage, gaps,
+  both completeness dimensions and the feature verdict. `freshness` is
+  `frozen` for a paused binding and `unverified` otherwise; there is no
+  "current" value. Unavailable, corrupt, quarantined, ambiguous and absent
+  bindings give refusal records with their code and no watermark, coverage or
+  binding ID. The request is copied once as plain data, the selection happens
+  once per build, and a record stored under the wrong key fails closed. No
+  public tool; adapters are G7.8.
+
 - **Indexer role at host admission (internal, B1' T12)**: `HostSupervisor`
   now launches every native host as the indexer itself and splits the two
   origins in front of the one connection. `request` is the session path and
