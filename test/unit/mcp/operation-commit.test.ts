@@ -315,7 +315,9 @@ describe("operation commit engine", () => {
       await engine.submitPlan(q);
       expect(await engine.commit({ planId: q.planId, approvalToken: tokenFor(q) })).toMatchObject({ status: "committed" });
       await store.quarantine(`commit-claims/${q.planId}.json`, "test");
+      const consumed = (await store.listNames("approvals")).length;
       expect(await engine.commit({ planId: q.planId, approvalToken: tokenFor(q) })).toMatchObject({ reason: "CLAIM_UNREADABLE" });
+      expect((await store.listNames("approvals")).length).toBe(consumed);
     });
 
     it("quarantines a claim whose plan ID or digest does not match its key", async () => {
