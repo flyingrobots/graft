@@ -2,9 +2,11 @@
 name = "graft-echo-host"
 version = "0.1.0"
 edition = "2021"
-description = "Native host for the graft-echo-host/1 protocol (B1' T3 skeleton)"
+description = "Native host for the graft-echo-host/1 protocol (B1' T3, T4)"
 license = "Apache-2.0"
 publish = false
+
+[workspace]
 
 [features]
 # Test-only: identity overrides, a fault plan, an effects file and a control
@@ -12,7 +14,13 @@ publish = false
 test-hooks = []
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# M03 scope (ADR 0001 section 8.1): native_rule_bootstrap exists here only so
+# package.rs can call register_contract_package for the generated package.
+echo-registry-api = { git = "https://github.com/flyingrobots/echo", rev = "d1701c135ee8eec577303408483317de3867d9c0" }
+echo-wasm-abi = { git = "https://github.com/flyingrobots/echo", rev = "d1701c135ee8eec577303408483317de3867d9c0" }
+warp-core = { git = "https://github.com/flyingrobots/echo", rev = "d1701c135ee8eec577303408483317de3867d9c0", features = ["native_rule_bootstrap", "trusted_runtime"] }
 
 [profile.release]
 panic = "abort"
