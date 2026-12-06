@@ -136,6 +136,10 @@ export function createPolicyCache(options: PolicyCacheOptions): PolicyCache {
       const parsed = parseArtifactEnvelope(envelope);
       if (!parsed.ok) throw new RangeError(`Invalid artifact envelope: ${parsed.reason}`);
       if (hasSensitiveInput(parsed.envelope)) return { status: "refused", reason: "sensitive-input" };
+      // An exclude can land while the policy resolves: re-check immediately before the durable write.
+      const after = await excludedFor(context.workspaceId, "durable-write");
+      if (after === "excluded") return { status: "refused", reason: "workspace-excluded" };
+      if (after !== undefined) return after;
       return cache.put(context, kind, parsed.envelope, payload);
     },
 
