@@ -96,6 +96,8 @@ export interface DiscoveryOptions {
    * and admin members can already become root. It never applies to the target file.
    */
   readonly trustedGids?: readonly number[];
+  /** Stat for ancestor directories; injectable so tests can simulate other platforms. */
+  readonly statDirectory?: (dir: string) => Promise<{ uid: number; gid: number; mode: number }>;
 }
 
 const DEFAULT_TRUSTED_GIDS: readonly number[] = process.platform === "darwin" ? [80] : [];
@@ -105,7 +107,8 @@ const DEFAULT_TRUSTED_GIDS: readonly number[] = process.platform === "darwin" ? 
  * real path. A resolved target not owned by root or the trusted user, or that
  * the group or others can write, is refused with a typed reason rather than skipped
  * silently; a later safe candidate still wins. The same rules apply to every ancestor
- * directory of the target.
+ * directory of the target, except that a root-owned sticky directory (such as `/tmp`)
+ * is a safe ancestor even when world-writable.
  *
  * Trust model: the current user, root and the processes they run are trusted. This
  * does not defend against a same-user attacker, who can replace the binary or edit
@@ -133,7 +136,7 @@ export async function discoverPdftotext(
         unsafe ??= { outcome: "unsafe", path: real, reason: "unsafe_mode" };
         continue;
       }
-      const ancestor = await unsafeAncestor(real, uid, trustedGids);
+      const ancestor = await unsafeAncestor(real, uid, trustedGids, options.statDirectory ?? fs.stat);
       if (ancestor !== null) {
         unsafe ??= { outcome: "unsafe", path: real, reason: ancestor };
         continue;
@@ -146,12 +149,19 @@ export async function discoverPdftotext(
   return unsafe ?? { outcome: "missing" };
 }
 
-async function unsafeAncestor(real: string, uid: number, trustedGids: readonly number[]): Promise<"unsafe_owner" | "unsafe_mode" | null> {
+async function unsafeAncestor(real: string, uid: number, trustedGids: readonly number[],
+  statDirectory: (dir: string) => Promise<{ uid: number; gid: number; mode: number }>,
+): Promise<"unsafe_owner" | "unsafe_mode" | null> {
   for (let dir = path.dirname(real); ; dir = path.dirname(dir)) {
-    const stat = await fs.stat(dir);
+    const stat = await statDirectory(dir);
     if (stat.uid !== 0 && stat.uid !== uid) return "unsafe_owner";
+    // A root-owned sticky directory (like /tmp) stops other users from renaming or
+    // replacing entries they do not own, so its write bits do not make it unsafe.
+    const rootSticky = stat.uid === 0 && (stat.mode & 0o1000) !== 0;
+    if (!rootSticky) {
     const groupOnly = (stat.mode & 0o022) === 0o020 && trustedGids.includes(stat.gid);
     if ((stat.mode & 0o022) !== 0 && !groupOnly) return "unsafe_mode";
+    }
     if (path.dirname(dir) === dir) return null;
   }
 }

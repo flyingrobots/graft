@@ -298,6 +298,33 @@ describe("adapters: pdftotext discovery trust", () => {
     });
   });
 
+  it("accepts a root-owned sticky world-writable ancestor like /tmp, and refuses a non-sticky one", async () => {
+    const shared = path.join(dir, "tmp-like");
+    fs.mkdirSync(shared);
+    const file = path.join(shared, "pdftotext");
+    fs.writeFileSync(file, "x", { mode: 0o755 });
+    fs.chmodSync(file, 0o755);
+    const real = fs.statSync(shared);
+    const simulate = (uid: number, mode: number) => async (d: string) =>
+      d === shared ? { uid, gid: real.gid, mode } : fs.promises.stat(d);
+    const opts = { uid: me, trustedGids: [] as number[] };
+
+    expect(await discoverPdftotext([file], { ...opts, statDirectory: simulate(0, 0o41777) })).toEqual({
+      outcome: "found",
+      executable: file,
+    });
+    expect(await discoverPdftotext([file], { ...opts, statDirectory: simulate(0, 0o40777) })).toEqual({
+      outcome: "unsafe",
+      path: file,
+      reason: "unsafe_mode",
+    });
+    // Sticky does not excuse a directory owned by an untrusted user.
+    expect(await discoverPdftotext([file], { ...opts, statDirectory: simulate(me + 12345, 0o41777) })).toMatchObject({
+      outcome: "unsafe",
+      reason: "unsafe_owner",
+    });
+  });
+
   it("skips an unsafe candidate only when a later safe one exists, and reports unsafe over missing", async () => {
     const bad = executable("bad", 0o777);
     const good = executable("good", 0o755);
