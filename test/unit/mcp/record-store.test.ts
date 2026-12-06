@@ -89,7 +89,7 @@ describe("record store", () => {
       await store.write("rec.json", { n: 2 }, { expectedGeneration: 1 });
     `);
     const signal = await new Promise<string | null>((resolve) => {
-      const child = spawn(path.resolve("node_modules/.bin/tsx"), [script, storeRoot], { stdio: "ignore" });
+      const child = spawn(process.execPath, ["--import", "tsx", script, storeRoot], { cwd: path.resolve("."), stdio: "ignore" });
       child.on("exit", (_code, sig) => { resolve(sig); });
     });
     expect(signal).toBe("SIGKILL");
