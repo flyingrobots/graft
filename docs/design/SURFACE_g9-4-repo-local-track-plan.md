@@ -30,7 +30,8 @@ scope than managed tracking, and committing it needs a live grant holding
 - Input adds a closed `consent` object `{scope: "repo-local-history",
   targetWriteAcknowledged: true}`. Only own properties count; unknown,
   inherited or wrongly typed fields are refused (`INVALID_CONSENT`).
-- Scope must satisfy the G9.3 guard (`checkRepoLocalBindingScope`); a partial
+- Scope must satisfy the G9.3 guard (the builder's whole-tree root `.` is
+  passed to it as `""`) (`checkRepoLocalBindingScope`); a partial
   or unprovable scope is `PARTIAL_SCOPE`, a malformed one `INVALID_SCOPE`.
 - Exact target writes: `writeTargets` lists the exact paths, never a glob or
   directory: `.graft/manifest.json`, `.graft/history/<hb>/provider` (inside the

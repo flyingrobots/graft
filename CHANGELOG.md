@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Repo-local track plan (internal, G9.4)**: `buildRepoLocalTrackPlan` plans
+  repo-local portable history. It accepts only a scope the G9.3 guard proves is
+  the full worktree, requires a closed explicit consent object, and lists the
+  exact paths it would write (`.graft/manifest.json`,
+  `.graft/history/<binding>/provider`, and the managed binding record) with
+  `targetRepoMutation` true. Its approval scope is `enable_repo_local_history`,
+  so a managed tracking approval does not match. `authorizeRepoLocalTrackPlan`
+  requires a live grant holding `workspace-mutate-target` for the plan's
+  workspace. `buildTrackPlan` still refuses repo-local storage. Internal
+  modules only; nothing creates the manifest or binding yet (G9.5).
+
 - **Migration completion (internal, G8.9)**: the managed store format is now
   major 2. The real v1 to v2 step stamps `store/identity.json` with the
   identity version workspace IDs were derived with; fresh stores are stamped
