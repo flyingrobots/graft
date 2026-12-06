@@ -18,6 +18,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   or mis-keyed floor record fails closed. Context and payload are copied to
   plain data before use. Internal modules only; no public tool.
 
+- **Session-bound maintenance (internal, G6.6)**: a history binding
+  registered `session-bound` is updated only while one authorized session
+  holds it. `createSessionMaintenance` opens a session (one live session per
+  binding; a different live session is refused, the same one renews), closes
+  it, and applies history updates only for the open, unexpired session, with
+  the authorization decided by compare-and-set on the session record so a
+  concurrent close wins. No session, a closed, expired or different session,
+  or a `durable-grant` registration refuses the update and leaves history
+  frozen but readable. Session, registration and binding records fail closed
+  on quarantine and must match their key. Internal modules only; no public
+  tool.
+
+- **Advisory reminder throttle (internal, G10.2)**: `createAdvisoryThrottle`
+  rate-limits G10.1 advisory guidance. An eligible outline or refusal reminds
+  once per session and governance reason, up to a per-session cap (default 5),
+  and the limit survives a restart because it lives in a managed record.
+  Concurrent callers get exactly one reminder. A quarantined state record
+  suppresses reminders (`STATE_QUARANTINED`) and is never recreated; other
+  state failures suppress them too (`STATE_UNAVAILABLE`). Nothing in advisory
+  mode blocks a read. The hooks are not wired to it yet. Internal module only.
+
 - **Indexer role at host admission (internal, B1' T12)**: `HostSupervisor`
   now launches every native host as the indexer itself and splits the two
   origins in front of the one connection. `request` is the session path and
