@@ -195,7 +195,11 @@ export function createActivationService(options: { readonly root: string; readon
     const { workspaceId, historyBindingId } = parseResource(record.fence.resource);
     const read = await readBinding(workspaceId, historyBindingId);
     if (read.status === "quarantined") return { outcome: "indeterminate" };
-    if (read.status === "absent") return { outcome: "not-applied" };
+    if (read.status === "absent") {
+      // A resume presupposes an existing binding; its absence proves nothing.
+      return isObject(record.subject) && record.subject["operation"] === "resume"
+        ? { outcome: "indeterminate" } : { outcome: "not-applied" };
+    }
     const storeId = read.data["historyStoreId"];
     if (typeof storeId !== "string") return { outcome: "indeterminate" };
     // Without the operation's own binding there is nothing to match: never guess.
@@ -203,7 +207,8 @@ export function createActivationService(options: { readonly root: string; readon
     if (record.subject["operation"] === "resume") {
       // A resume's own effect is the binding turning active; still paused means it never landed.
       if (record.subject["historyBindingId"] !== historyBindingId || !isBinding(read.data)) return { outcome: "indeterminate" };
-      return read.data.lifecycle === "active" && read.data.availability === "readable"
+      if (read.data.availability !== "readable") return { outcome: "indeterminate" };
+      return read.data.lifecycle === "active"
         ? { outcome: "applied", result: { workspaceId, historyBindingId } }
         : { outcome: "not-applied" };
     }

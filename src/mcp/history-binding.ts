@@ -443,7 +443,10 @@ export function createHistoryBindingService(
       if (b.lifecycle !== "paused") return { ...b, lifecycle: "paused", pauseReason: reason };
       const upgrade = reason === "consent-revoked"
         && (b.pauseReason === "operator" || b.pauseReason === "authority-expired" || b.pauseReason === "consent-unverified");
-      return upgrade ? { ...b, pauseReason: reason } : undefined;
+      if (upgrade) return { ...b, pauseReason: reason };
+      // An operator pause on an already-paused binding rewrites it unchanged: the generation still
+      // advances, so a resume planned before this pause can no longer apply.
+      return reason === "operator" ? { ...b } : undefined;
     }),
 
     async resume(key, options) {

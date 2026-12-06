@@ -91,6 +91,9 @@ function checkPlan(input: ResumeInput): number {
   return generation;
 }
 
+const ownsRegistration = (m: { readonly workspaceId: string; readonly historyBindingId: string }, k: BindingKey): boolean =>
+  m.workspaceId === k.workspaceId && m.historyBindingId === k.historyBindingId;
+
 export function createPauseResumeService(options: {
   readonly root: string;
   readonly now: () => Date;
@@ -159,6 +162,7 @@ export function createPauseResumeService(options: {
         const m = await store.read(maintenancePath(key), isMaintenanceRegistration, { failClosedOnQuarantine: true });
         if (m.status === "quarantined") throw new Error(`Maintenance registration is quarantined: ${m.reason}`);
         if (m.status === "absent") throw new Error("Maintenance registration is absent; refusing to resume");
+        if (!ownsRegistration(m.data, key)) throw new Error("Maintenance registration belongs to another binding; refusing to resume");
         // Consent is rechecked inside resume, then fenced again after the write.
         await bindings.resume(key, {
           expectedGeneration: ctx.fence.generation,
@@ -170,14 +174,15 @@ export function createPauseResumeService(options: {
   }
 
   async function status(key: BindingKey): Promise<PauseResumeStatus> {
+    // Query first: it may persist an expiry pause, and the generation must reflect that write.
+    const queried = await bindings.query(key);
     const read = await readBinding(key);
     const bindingGeneration = read.status === "ok" ? read.generation : 0;
-    const queried = await bindings.query(key);
     const binding: HistoryQueryResult = queried.status === "absent" && read.status === "quarantined"
       ? { status: "quarantined", quarantinePath: bindingPath(key), reason: read.reason }
       : queried;
     const m = await store.read(maintenancePath(key), isMaintenanceRegistration, { failClosedOnQuarantine: true });
-    const maintenance = m.status === "ok" ? "registered" : m.status;
+    const maintenance = m.status === "ok" ? (ownsRegistration(m.data, key) ? "registered" : "quarantined") : m.status;
     const maintaining = maintenance === "registered" && binding.status === "readable" && !binding.frozen
       && binding.binding.lifecycle === "active";
     return { binding, bindingGeneration, maintenance, maintaining };
