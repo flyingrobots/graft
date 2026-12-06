@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **PDF page provenance (internal, G11.3)**: `projectPageProvenance` turns a
+  G11.2 conversion into a page map (1-based pages with UTF-16 offsets into the
+  converter text), `[graft:page N]` markers in a reading-aid text, coverage
+  (`full`, `partial`, `none`), layout confidence (`none`, `low`, `high`) and
+  warnings. The map comes from the converter's page separators and is refused
+  as `INCONSISTENT_CONVERSION` when the page count, text hash or coverage
+  disagrees with the text; marker-shaped page text only adds a warning.
+  Non-converted outcomes carry just the outcome name. `high` means no known
+  problem was detected, not that reading order was verified. `parsePageProvenance`
+  validates a stored record strictly. No public tool; the envelope is G11.4.
+
 - **Converter file-read restriction (internal, G11.1a)**: the macOS converter
   sandbox now denies file-content reads and directory listings outside the
   scratch directory, the converter's install roots (`installRoots`, default the
