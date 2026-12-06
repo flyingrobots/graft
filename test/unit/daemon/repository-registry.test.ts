@@ -35,7 +35,7 @@ describe("RepositoryRegistry", () => {
     fs.writeFileSync(scriptFile, `
       import { RepositoryRegistry } from ${JSON.stringify(path.resolve("src/daemon/repository-registry.ts"))};
       const r = new RepositoryRegistry({ stateDir: process.argv[2] });
-      console.log(r.register(process.argv[3]).namespace);
+      console.log((await r.register(process.argv[3])).namespace);
     `);
     const tsx = path.resolve("node_modules/.bin/tsx");
     return new Promise((resolve, reject) => {
@@ -57,13 +57,13 @@ describe("RepositoryRegistry", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it("registers a repository and looks it up", () => {
+  it("registers a repository and looks it up", async () => {
     const repo = makeRepo("a");
     const registry = new RepositoryRegistry({ stateDir });
     expect(registry.lookup(repo)).toBeNull();
-    const entry = registry.register(repo);
+    const entry = (await registry.register(repo));
     expect(registry.lookup(repo)?.namespace).toBe(entry.namespace);
-    expect(registry.register(repo).namespace).toBe(entry.namespace);
+    expect((await registry.register(repo)).namespace).toBe(entry.namespace);
     expect(registry.list()).toHaveLength(1);
   });
 
@@ -73,14 +73,14 @@ describe("RepositoryRegistry", () => {
     expect(new RepositoryRegistry({ stateDir }).lookup(repo)?.namespace).toBe(first.namespace);
   });
 
-  it("resolves a symlink alias and a subdirectory to the same namespace", () => {
+  it("resolves a symlink alias and a subdirectory to the same namespace", async () => {
     const repo = makeRepo("a");
     const alias = path.join(root, "alias");
     fs.symlinkSync(repo, alias);
     fs.mkdirSync(path.join(repo, "sub"));
     const registry = new RepositoryRegistry({ stateDir });
-    const entry = registry.register(repo);
-    expect(registry.register(alias).namespace).toBe(entry.namespace);
+    const entry = (await registry.register(repo));
+    expect((await registry.register(alias)).namespace).toBe(entry.namespace);
     expect(registry.lookup(path.join(alias, "sub"))?.namespace).toBe(entry.namespace);
     expect(registry.list()).toHaveLength(1);
   });
@@ -94,80 +94,80 @@ describe("RepositoryRegistry", () => {
     }
   })();
 
-  it.skipIf(!caseInsensitive)("resolves a differently cased path on a case-insensitive file system", () => {
+  it.skipIf(!caseInsensitive)("resolves a differently cased path on a case-insensitive file system", async () => {
     const repo = makeRepo("CaseRepo");
     const swapped = path.join(root, "caserepo");
     const registry = new RepositoryRegistry({ stateDir });
-    expect(registry.register(swapped).namespace).toBe(registry.register(repo).namespace);
+    expect((await registry.register(swapped)).namespace).toBe((await registry.register(repo)).namespace);
     expect(registry.list()).toHaveLength(1);
   });
 
-  it("maps a linked worktree to its repository's namespace", () => {
+  it("maps a linked worktree to its repository's namespace", async () => {
     const repo = makeRepo("a");
     const wt = path.join(root, "wt");
     git(repo, "worktree", "add", "-q", wt, "-b", "side");
     const registry = new RepositoryRegistry({ stateDir });
-    const entry = registry.register(repo);
-    expect(registry.register(wt).namespace).toBe(entry.namespace);
+    const entry = (await registry.register(repo));
+    expect((await registry.register(wt)).namespace).toBe(entry.namespace);
     expect(registry.lookup(wt)?.namespace).toBe(entry.namespace);
     expect(registry.list()).toHaveLength(1);
   });
 
-  it("keeps the namespace when the repository is relocated", () => {
+  it("keeps the namespace when the repository is relocated", async () => {
     const repo = makeRepo("a");
     const registry = new RepositoryRegistry({ stateDir });
-    const entry = registry.register(repo);
+    const entry = (await registry.register(repo));
     const moved = path.join(root, "moved");
     fs.renameSync(repo, moved);
-    const after = registry.register(moved);
+    const after = (await registry.register(moved));
     expect(after.namespace).toBe(entry.namespace);
     expect(registry.lookup(moved)?.namespace).toBe(entry.namespace);
     expect(registry.list()).toHaveLength(1);
     expect(registry.list()[0]?.commonDir).toBe(path.join(moved, ".git"));
   });
 
-  it("gives independent clones separate namespaces", () => {
+  it("gives independent clones separate namespaces", async () => {
     const repo = makeRepo("a");
     const clone = path.join(root, "clone");
     git(root, "clone", "-q", repo, clone);
     const registry = new RepositoryRegistry({ stateDir });
-    const a = registry.register(repo);
-    const b = registry.register(clone);
+    const a = (await registry.register(repo));
+    const b = (await registry.register(clone));
     expect(b.namespace).not.toBe(a.namespace);
     expect(registry.list()).toHaveLength(2);
   });
 
-  it("refuses a copied repository instead of sharing its namespace", () => {
+  it("refuses a copied repository instead of sharing its namespace", async () => {
     const repo = makeRepo("a");
     const registry = new RepositoryRegistry({ stateDir });
-    registry.register(repo);
+    (await registry.register(repo));
     const copy = path.join(root, "copy");
     fs.cpSync(repo, copy, { recursive: true });
-    expect(() => registry.register(copy)).toThrow(RegistryNamespaceCollisionError);
+    await expect(registry.register(copy)).rejects.toThrow(RegistryNamespaceCollisionError);
     expect(registry.list()).toHaveLength(1);
   });
 
-  it("lookup refuses a copied repository the same way register does", () => {
+  it("lookup refuses a copied repository the same way register does", async () => {
     const repo = makeRepo("a");
     const registry = new RepositoryRegistry({ stateDir });
-    registry.register(repo);
+    (await registry.register(repo));
     const copy = path.join(root, "copy");
     fs.cpSync(repo, copy, { recursive: true });
     expect(() => registry.lookup(copy)).toThrow(RegistryNamespaceCollisionError);
     expect(registry.lookup(repo)).not.toBeNull();
   });
 
-  it("replaces the entry and reports it when a repository is re-created at the same path with a new id", () => {
+  it("replaces the entry and reports it when a repository is re-created at the same path with a new id", async () => {
     const repo = makeRepo("a");
     const replaced: string[] = [];
     const registry = new RepositoryRegistry({
       stateDir,
       onReplace: (oldEntry, newEntry) => replaced.push(`${oldEntry.namespace}>${newEntry.namespace}`),
     });
-    const first = registry.register(repo);
+    const first = (await registry.register(repo));
     fs.rmSync(repo, { recursive: true, force: true });
     makeRepo("a");
-    const second = registry.register(repo);
+    const second = (await registry.register(repo));
     expect(second.namespace).not.toBe(first.namespace);
     expect(registry.list()).toEqual([second]);
     expect(registry.lookup(repo)?.namespace).toBe(second.namespace);
@@ -178,10 +178,10 @@ describe("RepositoryRegistry", () => {
     ["a namespace that is not derived from the id", (e: Record<string, unknown>) => ({ ...e, namespace: "../x" })],
     ["a relative commonDir", (e: Record<string, unknown>) => ({ ...e, commonDir: "rel/.git" })],
     ["an unknown format", () => null],
-  ])("fails closed on %s", (_name, mutate) => {
+  ])("fails closed on %s", async (_name, mutate) => {
     const repo = makeRepo("a");
     const registry = new RepositoryRegistry({ stateDir });
-    const entry = registry.register(repo);
+    const entry = (await registry.register(repo));
     const file = path.join(stateDir, "repository-registry.json");
     const doc = mutate(entry as unknown as Record<string, unknown>) === null
       ? { format: "other/1", entries: [] }
@@ -190,10 +190,10 @@ describe("RepositoryRegistry", () => {
     expect(() => registry.list()).toThrow(RegistryCorruptError);
   });
 
-  it("fails closed on duplicate ids and a malformed id file", () => {
+  it("fails closed on duplicate ids and a malformed id file", async () => {
     const repo = makeRepo("a");
     const registry = new RepositoryRegistry({ stateDir });
-    const entry = registry.register(repo);
+    const entry = (await registry.register(repo));
     const file = path.join(stateDir, "repository-registry.json");
     fs.writeFileSync(file, JSON.stringify({ format: "graft.repository-registry/1", entries: [entry, entry] }));
     expect(() => registry.list()).toThrow(RegistryCorruptError);
@@ -201,54 +201,43 @@ describe("RepositoryRegistry", () => {
     expect(() => registry.lookup(repo)).toThrow(RegistryCorruptError);
   });
 
-  it("leaves no temp file behind when a write fails", () => {
+  it("leaves no temp file behind when a write fails", async () => {
     const repo = makeRepo("a");
     const registry = new RepositoryRegistry({ stateDir });
-    registry.register(repo);
+    (await registry.register(repo));
     const file = path.join(stateDir, "repository-registry.json");
     fs.rmSync(file);
     fs.mkdirSync(file); // rename onto a directory fails
-    expect(() => registry.register(repo)).toThrow();
+    await expect(registry.register(repo)).rejects.toThrow();
     expect(fs.readdirSync(stateDir).filter((n) => n.endsWith(".tmp"))).toEqual([]);
   });
 
-  it("takes over a stale lock whose holder is dead", async () => {
-    const repo = makeRepo("a");
-    fs.mkdirSync(stateDir, { recursive: true });
-    const { spawnSync } = await import("node:child_process");
-    const dead = spawnSync(process.execPath, ["-e", ""]);
-    fs.writeFileSync(path.join(stateDir, "repository-registry.lock"), String(dead.pid));
-    const started = Date.now();
-    const entry = new RepositoryRegistry({ stateDir }).register(repo);
-    expect(entry.namespace).toMatch(/^ns-/);
-    expect(Date.now() - started).toBeLessThan(5_000);
-  });
-
-  it("does not take over a fresh lock held by a live process", () => {
-    const repo = makeRepo("a");
-    fs.mkdirSync(stateDir, { recursive: true });
-    fs.writeFileSync(path.join(stateDir, "repository-registry.lock"), String(process.pid));
-    const registry = new RepositoryRegistry({ stateDir, lockWaitMs: 300 });
-    expect(() => registry.register(repo)).toThrow(/Timed out/);
-    expect(fs.existsSync(path.join(stateDir, "repository-registry.lock"))).toBe(true);
-  });
-
-  it("takes over an old lock from a live process once it exceeds the bound", () => {
+  it("does not take over a fresh lock held by a live owner", async () => {
     const repo = makeRepo("a");
     fs.mkdirSync(stateDir, { recursive: true });
     const lock = path.join(stateDir, "repository-registry.lock");
-    fs.writeFileSync(lock, String(process.pid));
+    fs.writeFileSync(lock, "live-owner", { mode: 0o600 });
+    const registry = new RepositoryRegistry({ stateDir, lockWaitMs: 300 });
+    await expect(registry.register(repo)).rejects.toThrow(/lock/iu);
+    expect(fs.readFileSync(lock, "utf-8")).toBe("live-owner");
+  });
+
+  it("takes over an old lock once it exceeds the bound", async () => {
+    const repo = makeRepo("a");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const lock = path.join(stateDir, "repository-registry.lock");
+    fs.writeFileSync(lock, "dead-owner", { mode: 0o600 });
     const old = new Date(Date.now() - 10 * 60_000);
     fs.utimesSync(lock, old, old);
-    expect(new RepositoryRegistry({ stateDir }).register(repo).namespace).toMatch(/^ns-/);
+    expect((await new RepositoryRegistry({ stateDir }).register(repo)).namespace).toMatch(/^ns-/);
   });
 
   it("serializes concurrent takeover of one stale lock", async () => {
     const repos = ["a", "b", "c", "d", "e", "f"].map(makeRepo);
     fs.mkdirSync(stateDir, { recursive: true });
-    const { spawnSync } = await import("node:child_process");
-    const dead = spawnSync(process.execPath, ["-e", ""]);
-    fs.writeFileSync(path.join(stateDir, "repository-registry.lock"), String(dead.pid));
+    const lock = path.join(stateDir, "repository-registry.lock");
+    fs.writeFileSync(lock, "dead-owner", { mode: 0o600 });
+    fs.utimesSync(lock, new Date(0), new Date(0));
     const results = await Promise.all(repos.map((r) => runWorker(r)));
     expect(new Set(results).size).toBe(repos.length);
     expect(new RepositoryRegistry({ stateDir }).list()).toHaveLength(repos.length);
@@ -289,21 +278,21 @@ describe("RepositoryRegistry", () => {
     expect(fs.existsSync(lock)).toBe(false);
   });
 
-  it("fails closed on a corrupt registry and leaves it untouched", () => {
+  it("fails closed on a corrupt registry and leaves it untouched", async () => {
     const repo = makeRepo("a");
     fs.mkdirSync(stateDir, { recursive: true });
     const file = path.join(stateDir, "repository-registry.json");
     fs.writeFileSync(file, "{not json");
     const registry = new RepositoryRegistry({ stateDir });
-    expect(() => registry.register(repo)).toThrow(RegistryCorruptError);
+    await expect(registry.register(repo)).rejects.toThrow(RegistryCorruptError);
     expect(() => registry.lookup(repo)).toThrow(RegistryCorruptError);
     expect(fs.readFileSync(file, "utf-8")).toBe("{not json");
   });
 
-  it("refuses a path that is not inside a repository", () => {
+  it("refuses a path that is not inside a repository", async () => {
     const plain = path.join(root, "plain");
     fs.mkdirSync(plain);
-    expect(() => new RepositoryRegistry({ stateDir }).register(plain)).toThrow();
+    await expect(new RepositoryRegistry({ stateDir }).register(plain)).rejects.toThrow();
   });
 
   it("never yields two namespaces for one repository or loses a registration under concurrency", async () => {
