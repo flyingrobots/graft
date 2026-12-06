@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Indexer role at host admission (internal, B1' T12)**: `HostSupervisor`
+  now launches every native host as the indexer itself and splits the two
+  origins in front of the one connection. `request` is the session path and
+  forwards only `hello` and `status`; any other kind, `submit` included, and
+  any inherited or non-string kind is refused `unauthorized` without reaching
+  the host. `indexerRequest` is the daemon's committed-history indexer path and
+  the only way a base-worldline `submit` is admitted. The role comes from the
+  connection origin, never from a request field. The session path validates and
+  forwards one frozen snapshot of the request's own data properties and refuses
+  accessor properties, so a stateful getter cannot change an admitted kind.
+  Internal modules only; no public tool.
+
 - **Exact cache prune (internal, G5.6)**: `createCachePruner` plans a prune of
   incarnation cache artifacts without deleting anything, then commits the
   reviewed plan through the mutation journal so the commit deletes exactly the
