@@ -166,9 +166,9 @@ describe.skipIf(!supported)("workspace-routed safe_read", () => {
     const server = await register(d, "server");
     const foreign = await holdDir(d, other.grantId, siblingDir);
     const mine = await holdDir(d, grant.grantId, serverDir);
-    expect(() => d.bindings.bind(grant.grantId, server.ws, foreign.rootId, serverDir)).toThrow();
-    expect(() => d.bindings.bind(grant.grantId, server.ws, mine.rootId, siblingDir)).toThrow();
-    expect(() => d.bindings.bind(grant.grantId, "not-a-workspace-id", mine.rootId, serverDir)).toThrow();
+    expect(() => { d.bindings.bind(grant.grantId, server.ws, foreign.rootId, serverDir); }).toThrow();
+    expect(() => { d.bindings.bind(grant.grantId, server.ws, mine.rootId, siblingDir); }).toThrow();
+    expect(() => { d.bindings.bind(grant.grantId, "not-a-workspace-id", mine.rootId, serverDir); }).toThrow();
   });
 
   it("refuses unknown and revoked credentials", async () => {
