@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   RecordGenerationConflictError,
   createRecordStore,
@@ -153,5 +153,111 @@ describe("record store", () => {
     await expect(store.write(rel, { n: 1 }, { expectedGeneration: 0 })).rejects.toThrow(/outside|unsafe/u);
     await expect(store.read(rel, isCounter)).rejects.toThrow(/outside|unsafe/u);
     expect(fs.existsSync(path.join(root, "escape.json"))).toBe(false);
+  });
+
+  it("refuses a record owned by another user without quarantining it", async () => {
+    const store = createRecordStore({ root: storeRoot });
+    await store.write("rec.json", { n: 1 }, { expectedGeneration: 0 });
+    const uid = process.getuid?.() ?? 0;
+    const spy = vi.spyOn(process, "getuid").mockReturnValue(uid + 1);
+    try {
+      await expect(store.read("rec.json", isCounter)).rejects.toThrow(/not owned/u);
+      await expect(store.write("rec.json", { n: 2 }, { expectedGeneration: 1 })).rejects.toThrow(/not owned/u);
+      await expect(store.write("a/rec.json", { n: 2 }, { expectedGeneration: 0 })).rejects.toThrow(/not owned/u);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(files(storeRoot)).toEqual(["rec.json"]);
+  });
+
+  it("quarantines a directory at the record path and lets a write recreate it", async () => {
+    const store = createRecordStore({ root: storeRoot });
+    await store.write("seed.json", { n: 1 }, { expectedGeneration: 0 });
+    fs.mkdirSync(path.join(storeRoot, "rec.json"), { mode: 0o700 });
+    const result = await store.read("rec.json", isCounter);
+    expect(result.status).toBe("quarantined");
+    if (result.status !== "quarantined") return;
+    expect(fs.statSync(result.quarantinePath).isDirectory()).toBe(true);
+    await store.write("rec.json", { n: 4 }, { expectedGeneration: 0 });
+    expect(await store.read("rec.json", isCounter)).toEqual({ status: "ok", generation: 1, data: { n: 4 } });
+  });
+
+  it("lets exactly one of many contenders win over a stale lock", async () => {
+    const seed = createRecordStore({ root: storeRoot });
+    await seed.write("rec.json", { n: 0 }, { expectedGeneration: 0 });
+    const lock = path.join(storeRoot, "rec.json.lock");
+    fs.writeFileSync(lock, "dead-owner", { mode: 0o600 });
+    fs.utimesSync(lock, new Date(0), new Date(0));
+    const stores = Array.from({ length: 32 }, () => createRecordStore({ root: storeRoot, staleLockMs: 50 }));
+    const outcomes = await Promise.allSettled(
+      stores.map((store, i) => store.write("rec.json", { n: i + 1 }, { expectedGeneration: 1 })),
+    );
+    expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
+    for (const o of outcomes) {
+      if (o.status === "rejected") expect(o.reason).toBeInstanceOf(RecordGenerationConflictError);
+    }
+    expect(files(storeRoot)).toEqual(["rec.json"]);
+    const final = await seed.read("rec.json", isCounter);
+    expect(final.status === "ok" && final.generation).toBe(2);
+  });
+
+  it("restores a live lock that replaced the stale one during takeover", async () => {
+    const lock = path.join(storeRoot, "rec.json.lock");
+    fs.mkdirSync(storeRoot, { mode: 0o700 });
+    fs.writeFileSync(lock, "dead-owner", { mode: 0o600 });
+    fs.utimesSync(lock, new Date(0), new Date(0));
+    let swapped = false;
+    const store = createRecordStore({
+      root: storeRoot,
+      staleLockMs: 1000,
+      lockWaitMs: 80,
+      hooks: {
+        beforeTakeover: () => {
+          if (swapped) return;
+          swapped = true;
+          fs.rmSync(lock, { force: true });
+          fs.writeFileSync(lock, "live-owner", { mode: 0o600 });
+        },
+      },
+    });
+    await expect(store.write("rec.json", { n: 1 }, { expectedGeneration: 0 })).rejects.toThrow(/lock/u);
+    expect(fs.readFileSync(lock, "utf8")).toBe("live-owner");
+  });
+
+  it("does not release a lock that another owner took over", async () => {
+    const lock = path.join(storeRoot, "rec.json.lock");
+    const store = createRecordStore({
+      root: storeRoot,
+      hooks: {
+        beforeRename: () => {
+          fs.rmSync(lock, { force: true });
+          fs.writeFileSync(lock, "someone-else", { mode: 0o600 });
+        },
+      },
+    });
+    await store.write("rec.json", { n: 1 }, { expectedGeneration: 0 });
+    expect(fs.readFileSync(lock, "utf8")).toBe("someone-else");
+  });
+
+  it("does not quarantine on read while a writer holds the record lock", async () => {
+    const store = createRecordStore({ root: storeRoot, lockWaitMs: 60 });
+    await store.write("rec.json", { n: 1 }, { expectedGeneration: 0 });
+    fs.writeFileSync(path.join(storeRoot, "rec.json"), "{torn", { mode: 0o600 });
+    fs.writeFileSync(path.join(storeRoot, "rec.json.lock"), "writer", { mode: 0o600 });
+    await expect(store.read("rec.json", isCounter)).rejects.toThrow(/lock/u);
+    expect(fs.readFileSync(path.join(storeRoot, "rec.json"), "utf8")).toBe("{torn");
+  });
+
+  it.each([
+    ["undefined", undefined],
+    ["a dropped undefined key", { n: 1, extra: undefined }],
+    ["NaN", { n: Number.NaN }],
+    ["a Date", { n: 1, at: new Date(0) }],
+  ])("rejects data that does not survive a JSON round trip: %s", async (_label, data) => {
+    const store = createRecordStore({ root: storeRoot });
+    await store.write("rec.json", { n: 1 }, { expectedGeneration: 0 });
+    await expect(store.write("rec.json", data, { expectedGeneration: 1 })).rejects.toThrow(/JSON/u);
+    expect(await store.read("rec.json", isCounter)).toEqual({ status: "ok", generation: 1, data: { n: 1 } });
+    expect(files(storeRoot)).toEqual(["rec.json"]);
   });
 });

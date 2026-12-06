@@ -35,6 +35,11 @@ silently overwritten or silently dropped record.
   directory, fsync it, rename over the record, fsync the directory. The
   directory fsync is best effort where the platform cannot open a directory
   (Windows). There is no weaker fsync mode.
+  Quarantine renames are also followed by a best-effort directory fsync.
+  Locks are a file holding an owner token; takeover and release move the
+  lock aside atomically and restore it if the token is not the expected one.
+  `read()` quarantines only under the record lock after re-validating.
+  `write()` rejects data that does not survive a JSON round trip.
 - Reads return `absent`, `ok` or `quarantined`. Invalid JSON, a wrong
   envelope, a data guard failure, a symlink or a non-file are moved aside to
   `<name>.quarantine.<ts>.<uuid>` and reported. A record not owned by the
