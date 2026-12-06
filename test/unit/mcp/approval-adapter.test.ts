@@ -214,8 +214,8 @@ describe("approval adapter", () => {
       const dir = path.join(root, "home", "approvals");
       const files = fs.readdirSync(dir).filter((n) => n.endsWith(".json"));
       expect(files).toHaveLength(1);
-      const text = fs.readFileSync(path.join(dir, files[0] as string), "utf8");
-      const tokenId = JSON.parse(Buffer.from(token.split(".")[1] as string, "base64url").toString("utf8")).tokenId as string;
+      const text = fs.readFileSync(path.join(dir, files[0]!), "utf8");
+      const tokenId = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")).tokenId as string;
       expect(text).not.toContain(token);
       expect(text).not.toContain(tokenId);
       expect(text).not.toContain(KEY.toString("hex"));
