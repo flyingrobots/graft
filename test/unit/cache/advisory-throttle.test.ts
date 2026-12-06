@@ -197,7 +197,7 @@ describe("ThrottledGuidanceSchema", () => {
     expect(ThrottledGuidanceSchema.safeParse(good).success).toBe(true);
   });
 
-  it("rejects unknown fields, inherited fields and a block action", () => {
+  it("rejects unknown fields, inherited fields and an unthrottled block", () => {
     expect(ThrottledGuidanceSchema.safeParse({ ...good, extra: 1 }).success).toBe(false);
     expect(ThrottledGuidanceSchema.safeParse({ ...good, action: "block" }).success).toBe(false);
     const inherited = Object.create({ throttle: "FIRST_FOR_REASON" }) as Record<string, unknown>;
