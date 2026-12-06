@@ -27,12 +27,14 @@ facts and a same-path replacement never reuses old artifacts.
 - `mtimeNs` is a decimal string (nanosecond epochs exceed 2^53). `stability`
   must be `"stable"`: an unstable snapshot is never cached, so the builder and
   parser reject it.
-- `artifactId` is `art_` plus base32 of the first 128 bits of SHA-256 over the
+- `artifactId` is `art_` plus 32 lowercase hex characters (the first 128 bits) of SHA-256 over the
   canonical CBOR of every other field. It is deterministic across restarts and
   differs when any field (including `incarnationId`) differs. It is not a G0
   frozen kind, so it is not in the ID codec (as for receipt IDs).
 - `visibilityContextDigest` is the SHA-256 of the canonical CBOR of the
-  `VisibilityContext`. `policyDigest` is copied from that context, so the two
+  context's `scopeDigest` and `policyDigest`. Grant ID and epoch are per
+  session and are excluded so a cache outlives a session; grant-epoch
+  revalidation is G4.5. `policyDigest` is copied from that context, so the two
   cannot disagree. The envelope stores digests only, never grant IDs, so it
   carries no credential.
 - Inputs are sorted by UTF-8 byte order and unique. Paths pass
@@ -48,7 +50,7 @@ facts and a same-path replacement never reuses old artifacts.
   even when the facts exist.
 - An envelope for incarnation A cannot attach under incarnation B with the same
   workspace, view, path, size and mtime.
-- A narrowed or changed visibility context or policy is a miss.
+- A changed view scope digest or policy is a miss; a new grant over the same view and policy still attaches.
 - The envelope round-trips through JSON; unknown fields, bad IDs, unsorted or
   duplicate inputs and unstable snapshots are refused.
 - `artifactId` is identical after a fresh build (restart) and under concurrent

@@ -53,9 +53,9 @@ describe("artifact envelope shape", () => {
     const c = contexts();
     const env = build(c.docsView, c.docsContext);
     const contract = JSON.parse(fs.readFileSync("schemas/graft-workspace-store-slice0.contract.json", "utf8")) as {
-      records: { kind: string; requiredFields: string[] }[];
+      persistedObjects: { kind: string; requiredFields: string[] }[];
     };
-    const required = contract.records.find((r) => r.kind === "artifact-envelope")?.requiredFields ?? [];
+    const required = contract.persistedObjects.find((r) => r.kind === "artifact-envelope")?.requiredFields ?? [];
     expect(required.length).toBeGreaterThan(0);
     for (const field of required) expect(Object.keys(env)).toContain(field);
     expect(env.incarnationId).toBe(INC_A);
@@ -165,8 +165,8 @@ describe("artifact attach", () => {
     const env = build(c.docsView, c.docsContext);
     const other = deriveTypedId("workspace", ["other"]);
     expect(checkArtifactAttach(env, { ...expectedFor(c.docsView, c.docsContext), workspaceId: other })).toEqual({ ok: false, reason: "workspace-mismatch" });
-    expect(checkArtifactAttach(env, expectedFor(c.docsView, { ...c.docsContext, grantEpoch: c.docsContext.grantEpoch + 1 })))
-      .toEqual({ ok: false, reason: "visibility-mismatch" });
+    // A new grant over the same view and policy still attaches: the cache outlives a session.
+    expect(checkArtifactAttach(env, expectedFor(c.docsView, c.open(c.docsView)))).toEqual({ ok: true });
     expect(checkArtifactAttach(env, expectedFor(c.docsView, { ...c.docsContext, scopeDigest: "sha256:narrower" })))
       .toEqual({ ok: false, reason: "visibility-mismatch" });
     c.views.setPolicy({ tightened: true });
