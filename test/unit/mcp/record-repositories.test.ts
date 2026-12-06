@@ -120,9 +120,9 @@ describe("record repositories", () => {
     expect(read.status === "ok" ? [...read.data.excludedWorkspaceIds] : []).toEqual([...ids].sort());
 
     const repos = open();
-    await repos.exclusions.exclude(ids[0] as string);
-    await repos.exclusions.include(ids[0] as string);
-    await repos.exclusions.include(ids[0] as string);
+    await repos.exclusions.exclude(ids[0]!);
+    await repos.exclusions.include(ids[0]!);
+    await repos.exclusions.include(ids[0]!);
     const after = await repos.exclusions.get();
     expect(after.status === "ok" ? after.data.excludedWorkspaceIds : []).not.toContain(ids[0]);
     expect(after.status === "ok" ? after.data.excludedWorkspaceIds.length : 0).toBe(7);
