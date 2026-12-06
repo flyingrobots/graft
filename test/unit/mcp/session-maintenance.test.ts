@@ -262,9 +262,10 @@ describe("session-bound maintenance", () => {
     await open().sessions.openSession({ ...key, sessionId: sid, expiresAt: iso(30) });
     const update = later(5);
     const racing = open({
-      afterSessionRead: async () => {
+      afterSessionRead: () => {
         (update.watermark as { observedAt: string }).observedAt = "not-a-time";
         (update.coverage as { continuity: string }).continuity = "bogus";
+        return Promise.resolve();
       },
     });
     // The mutation lands after validation; the validated copy is what is applied.
@@ -279,7 +280,7 @@ describe("session-bound maintenance", () => {
     const { key } = await activate();
     const before = await watermarkOf(key);
     await open().sessions.openSession({ ...key, sessionId: sid, expiresAt: iso(30) });
-    const racing = open({ afterAuthorizingWrite: async () => { clock = new Date(clock.getTime() + 31 * 60_000); } });
+    const racing = open({ afterAuthorizingWrite: () => { clock = new Date(clock.getTime() + 31 * 60_000); return Promise.resolve(); } });
     expect(await codeOf(racing.sessions.update({ ...key, sessionId: sid, update: later(5) }))).toBe("SESSION_EXPIRED");
     expect(await watermarkOf(key)).toBe(before);
   });
