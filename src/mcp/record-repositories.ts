@@ -74,6 +74,11 @@ export interface ExclusionRegistry extends JsonObject {
 export interface RecordRepositories {
   readonly views: MutableRepository<ViewKey, JsonObject>;
   readonly historyBindings: MutableRepository<HistoryBindingKey, JsonObject>;
+  /**
+   * History binding IDs recorded for a workspace, from the directory listing (sorted).
+   * `quarantined` lists IDs whose record was moved aside as untrusted.
+   */
+  historyBindingIds(workspaceId: string): Promise<{ readonly ids: readonly string[]; readonly quarantined: readonly string[] }>;
   /** Global one-owner claims on physical history stores, keyed by store ID alone. */
   readonly historyStoreClaims: MutableRepository<HistoryStoreKey, JsonObject>;
   readonly observations: MutableRepository<ObservationKey, JsonObject>;
@@ -164,6 +169,18 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
         `workspaces/${typedId("workspace", k.workspaceId)}/history-bindings/${typedId("historyBinding", k.historyBindingId)}.json`,
       identity: (k) => ({ workspaceId: k.workspaceId, historyBindingId: k.historyBindingId }),
     }),
+    historyBindingIds: async (workspaceId) => {
+      const names = await store.listNames(`workspaces/${typedId("workspace", workspaceId)}/history-bindings`);
+      const valid = (id: string): boolean => {
+        try { decodeTypedId(id, "historyBinding"); return true; } catch { return false; }
+      };
+      const ids = names.filter((n) => n.endsWith(".json")).map((n) => n.slice(0, -5)).filter(valid);
+      const quarantined = names.flatMap((n) => {
+        const at = n.indexOf(".json.quarantine.");
+        return at > 0 ? [n.slice(0, at)] : [];
+      }).filter((id) => valid(id) && !ids.includes(id));
+      return { ids: ids.sort(), quarantined: [...new Set(quarantined)].sort() };
+    },
     historyStoreClaims: build<HistoryStoreKey, JsonObject>(store, {
       path: (k) => `history-stores/${typedId("historyStore", k.historyStoreId)}.json`,
       identity: (k) => ({ historyStoreId: k.historyStoreId }),
