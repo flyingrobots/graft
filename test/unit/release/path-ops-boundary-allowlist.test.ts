@@ -45,6 +45,8 @@ const ALLOWED_NODE_PATH_IMPORTS = new Set([
   "src/mcp/daemon-stdio-bridge.ts",
   "src/mcp/monitor-persistence.ts",
   "src/mcp/persisted-local-history.ts",
+  // Host boundary: the record store resolves and confines record paths under Graft home.
+  "src/mcp/record-store.ts",
   "src/mcp/persistent-monitor-runtime.ts",
   "src/mcp/runtime-observability.ts",
   "src/mcp/runtime-workspace-overlay.ts",
