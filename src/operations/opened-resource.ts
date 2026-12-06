@@ -62,6 +62,27 @@ export class OpenedResourceRefusal extends Error {
  */
 export interface BeneathRootOpener {
   openBeneath(relativePath: string): Promise<Uint8Array>;
+  /**
+   * Enumerates one directory beneath the root with the same containment
+   * guarantee as `openBeneath` (G3.7). Optional: an opener without it cannot
+   * serve a map, and the caller refuses with `TRAVERSAL_UNSUPPORTED`. The empty
+   * string names the root itself.
+   */
+  listBeneath?(relativeDirectory: string): Promise<DirectoryListing>;
+}
+
+/** `other` is a symlink or any non-regular, non-directory entry: never followed or read. */
+export type DirectoryEntryKind = "file" | "directory" | "other";
+
+export interface DirectoryEntry {
+  readonly name: string;
+  readonly kind: DirectoryEntryKind;
+}
+
+/** One enumeration: entries sorted by name, and a digest of the directory's identity and entries. */
+export interface DirectoryListing {
+  readonly entries: readonly DirectoryEntry[];
+  readonly watermark: string;
 }
 
 /** Reads an object that was opened when the handle was granted. It has no path. */
@@ -113,6 +134,15 @@ export class OpenedRoot implements WorkspaceReadView {
   async readBytes(path: string): Promise<Uint8Array> {
     assertRootRelative(path);
     return this.opener.openBeneath(path);
+  }
+
+  /** Lists a directory beneath this root; "" is the root. Refuses if the opener cannot enumerate. */
+  async listDirectory(directory: string): Promise<DirectoryListing> {
+    if (directory !== "") assertRootRelative(directory);
+    if (this.opener.listBeneath === undefined) {
+      throw new OpenedResourceRefusal("TRAVERSAL_UNSUPPORTED", "this opener cannot enumerate directories");
+    }
+    return this.opener.listBeneath(directory);
   }
 }
 
