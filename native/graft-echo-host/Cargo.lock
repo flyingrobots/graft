@@ -309,6 +309,7 @@ dependencies = [
 name = "graft-echo-host"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "echo-registry-api",
  "echo-wasm-abi",
  "serde",

@@ -83,7 +83,7 @@ export function runHostConformance(host: HostUnderTest): void {
     it.skipIf(!injected)("honours a claimed fault plan: a held operation stays unsettled until released, with no effect", async () => {
       const t = await start({ indexer: true, faults: { held: ["slow"] } });
       t.write(encodeLine(submit(1, { ...BASE_BINDING, operation: "slow" })));
-      const before = await drain(t);
+      const before = await drain(t, 200);
       expect(before.some((f) => f["final"] === true)).toBe(false);
       expect(t.effectCount()).toBe(0);
       t.release();
@@ -338,6 +338,54 @@ export function runHostConformance(host: HostUnderTest): void {
       }
       t.write(encodeLine(status(99, BASE_BINDING.id)));
       expect((await untilFinal(t)).at(-1)).toMatchObject({ stage: "committed", occurrence: { id: BASE_BINDING.id } });
+    });
+
+    it("refuses every seeded permutation of a binding that differs in any field, and accepts the identical one, adding one effect", async () => {
+      const t = await start({ indexer: true });
+      t.write(encodeLine(submit(1, BASE_BINDING)));
+      expect((await untilFinal(t)).at(-1)).toMatchObject({ stage: "committed" });
+      const next = lcg(0x6c0ffee);
+      const pool = {
+        repository: ["repo-1", "repo-2", "repo-3"],
+        context: ["main", "other", "third"],
+        operation: [BASE_BINDING.operation, "reindex", "prune"],
+        basis: [BASE_BINDING.basis, undefined, "b".repeat(64)],
+        inputDigest: [BASE_BINDING.inputDigest, "d".repeat(64), "e".repeat(64)],
+      } as const;
+      const pick = <T,>(values: readonly T[]): T => values[Math.floor(next() * values.length)] as T;
+      let id = 1;
+      // Every single-field change, then seeded draws that change several fields at once.
+      const single: OccurrenceBinding[] = [
+        { ...BASE_BINDING, repository: "repo-2" },
+        { ...BASE_BINDING, context: "other" },
+        { ...BASE_BINDING, operation: "reindex" },
+        { ...BASE_BINDING, basis: "b".repeat(64) },
+        { ...BASE_BINDING, inputDigest: "d".repeat(64) },
+      ];
+      for (const candidate of single) {
+        id += 1;
+        t.write(encodeLine(submit(id, candidate)));
+        expectRefusal((await untilFinal(t)).at(-1) ?? {}, "occurrence-conflict", id);
+      }
+      for (let n = 0; n < 60; n += 1) {
+        const drawn: OccurrenceBinding = {
+          id: BASE_BINDING.id,
+          repository: pick(pool.repository),
+          context: pick(pool.context),
+          operation: pick(pool.operation),
+          inputDigest: pick(pool.inputDigest),
+          ...(() => { const basis = pick(pool.basis); return basis === undefined ? {} : { basis }; })(),
+        };
+        // Every seventh draw is the identical binding, so acceptance is exercised as often as refusal.
+        const candidate = n % 7 === 0 ? { ...BASE_BINDING } : drawn;
+        const same = (Object.keys(BASE_BINDING) as (keyof OccurrenceBinding)[]).every((key) => candidate[key] === BASE_BINDING[key]) && candidate.basis !== undefined;
+        id += 1;
+        t.write(encodeLine(submit(id, candidate)));
+        const last = (await untilFinal(t)).at(-1) ?? {};
+        if (same) expect(last).toMatchObject({ stage: "committed", requestId: id });
+        else expectRefusal(last, "occurrence-conflict", id);
+      }
+      expect(t.effectCount()).toBe(1);
     });
 
     it("accepts a resubmission with the identical binding under a new request id and reports the same outcome", async () => {

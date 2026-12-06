@@ -33,6 +33,8 @@ export interface FaultPlan {
   readonly indeterminate?: readonly string[];
   /** Produces a response larger than `maxResponseBytes`. */
   readonly oversizeResponse?: readonly string[];
+  /** The occurrence node cannot be written, so the tick must not report a commit. */
+  readonly occurrenceWrite?: boolean;
 }
 
 export interface HostOptions {
@@ -41,6 +43,11 @@ export interface HostOptions {
   /** True when the session is the daemon's committed-history indexer path. */
   readonly indexer?: boolean;
   readonly faults?: FaultPlan;
+  /**
+   * Directory of the namespace WAL. The native host stores occurrences there;
+   * the fake has no WAL and ignores it. Absent means a WAL in memory.
+   */
+  readonly walDir?: string;
 }
 
 export interface HostCapabilities {

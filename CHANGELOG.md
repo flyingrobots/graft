@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Durable occurrence for each host operation (internal, B1' T6)**: the
+  native host records every submit as the generated `recordOccurrence`
+  mutation. The occurrence binding (registration, context, operation, basis,
+  input digest) travels in the intent that Echo appends to the namespace WAL, so
+  `admitted` is sent only after the WAL acknowledged it and `committed` only
+  after the scheduler applied it; the tick writes the occurrence node with the
+  effect. `--wal-dir` selects a filesystem WAL (default: in memory). Reusing an
+  occurrence with a different binding is refused `occurrence-conflict`, and
+  `status` returns the latest stage. Rebuilding the status index from the WAL
+  after a restart is T7; nothing in Graft submits mutations yet.
+
 - **Consent authority records (G5.5)**: a binding is backed by a
   binding-authoritative consent record, separate from optional audit receipts.
   Revoking the authority pauses every binding that cites it with the new pause

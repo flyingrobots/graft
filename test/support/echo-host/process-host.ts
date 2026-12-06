@@ -9,7 +9,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.
 export const HOST_CRATE = path.join(root, "native", "graft-echo-host");
 
 /** The package identity the release expects: name, version and the generated artifact hash. */
-export const EXPECTED_PACKAGE = "graft-host-package@0.1.0+f3e20d305e52759f96af30554348d159691c7b171233e2e60097564e2452723e";
+export const EXPECTED_PACKAGE = "graft-host-package@0.1.0+1664404780b51088364e92b422c86a2e80d0fa87fbc246173f4d8fd2209067b2";
 
 /** What the native host reports in `hello`; the release expects exactly this. */
 export const NATIVE_IDENTITY: HostIdentity = {
@@ -36,6 +36,7 @@ export function buildHost(hooks: boolean): string {
 function argsFor(options: HostOptions, effectsFile: string): string[] {
   const args = ["--hold-output", "--control-fd", "3", "--effects-file", effectsFile];
   if (options.indexer === true) args.push("--indexer");
+  if (options.walDir !== undefined) args.push("--wal-dir", options.walDir);
   const limits = options.limits ?? {};
   if (limits.maxFrameBytes !== undefined) args.push("--max-frame-bytes", String(limits.maxFrameBytes));
   if (limits.maxRequestsInFlight !== undefined) args.push("--max-requests-in-flight", String(limits.maxRequestsInFlight));
@@ -54,6 +55,7 @@ function argsFor(options: HostOptions, effectsFile: string): string[] {
   ] as const) {
     for (const name of names ?? []) args.push(flag, name);
   }
+  if (faults.occurrenceWrite === true) args.push("--fault-occurrence-write");
   return args;
 }
 

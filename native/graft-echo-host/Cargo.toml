@@ -19,6 +19,7 @@ serde_json = "1"
 # M03 scope (ADR 0001 section 8.1): native_rule_bootstrap exists here only so
 # package.rs can call register_contract_package for the generated package.
 echo-registry-api = { git = "https://github.com/flyingrobots/echo", rev = "d1701c135ee8eec577303408483317de3867d9c0" }
+bytes = "1"
 echo-wasm-abi = { git = "https://github.com/flyingrobots/echo", rev = "d1701c135ee8eec577303408483317de3867d9c0" }
 warp-core = { git = "https://github.com/flyingrobots/echo", rev = "d1701c135ee8eec577303408483317de3867d9c0", features = ["native_rule_bootstrap", "trusted_runtime"] }
 

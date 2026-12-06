@@ -70,6 +70,10 @@ fn parse_args() -> Options {
         let limits = &mut options.config.limits;
         match flag.as_str() {
             "--indexer" => options.config.indexer = true,
+            "--wal-dir" => match args.next() {
+                Some(dir) if !dir.is_empty() => options.config.wal_dir = Some(dir),
+                _ => usage("--wal-dir needs a directory"),
+            },
             "--max-frame-bytes" => {
                 limits.max_frame_bytes = parse_limit(args.next(), 1024, 16_777_216)
             }
@@ -94,6 +98,10 @@ fn parse_args() -> Options {
 fn parse_hook(flag: &str, args: &mut impl Iterator<Item = String>, options: &mut Options) -> bool {
     if flag == "--hold-output" {
         options.hold_output = true;
+        return true;
+    }
+    if flag == "--fault-occurrence-write" {
+        package::fail_occurrence_write(true);
         return true;
     }
     if flag == "--fault-corrupt-package" {
@@ -164,7 +172,11 @@ fn main() {
     let mut options = parse_args();
     // Registration comes before any frame is read: a package that does not
     // verify means no host, never a degraded one.
-    let registered = match package::register(options.corrupt_package_flag()) {
+    let storage = match &options.config.wal_dir {
+        Some(dir) => package::Storage::Directory(dir.into()),
+        None => package::Storage::Memory,
+    };
+    let registered = match package::register(options.corrupt_package_flag(), storage) {
         Ok(registered) => registered,
         Err(_) => {
             eprintln!("graft-echo-host: package registration refused");
@@ -174,7 +186,7 @@ fn main() {
     if options.config.package.is_empty() {
         options.config.package = registered.identity().to_string();
     }
-    let mut host = Host::new(options.config.clone());
+    let mut host = Host::new(options.config.clone(), registered);
     let (sender, receiver) = mpsc::channel();
     let input = sender.clone();
     thread::spawn(move || {

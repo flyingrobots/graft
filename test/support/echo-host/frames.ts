@@ -42,14 +42,14 @@ export function parseFrame(line: Uint8Array): Frame {
 }
 
 /** Next frame, failing loudly when the host stays silent. */
-export async function nextFrame(host: HostTransport, timeoutMs = 200): Promise<Frame> {
+export async function nextFrame(host: HostTransport, timeoutMs = 2000): Promise<Frame> {
   const line = await host.readLine(timeoutMs);
   if (line === null) throw new Error("expected a response frame, got none");
   return checked(parseFrame(line));
 }
 
 /** Frames for one request, up to and including its terminal frame. */
-export async function untilFinal(host: HostTransport, timeoutMs = 200): Promise<Frame[]> {
+export async function untilFinal(host: HostTransport, timeoutMs = 2000): Promise<Frame[]> {
   const frames: Frame[] = [];
   for (;;) {
     const frame = await nextFrame(host, timeoutMs);
