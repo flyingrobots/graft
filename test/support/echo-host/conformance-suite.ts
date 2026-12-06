@@ -69,6 +69,25 @@ export function runHostConformance(host: HostUnderTest): void {
     await Promise.all(open.splice(0).map((t) => t.close()));
   });
 
+  describe(`${host.name}: fault injection`, () => {
+    // Table 5 runs the injected cases against both hosts, so a real host must
+    // supply injection (for example a test build hook). A skip is not a pass.
+    it.skipIf(host.kind === "fake")("a real host supplies fault injection", () => {
+      expect(injected).toBe(true);
+    });
+
+    it.skipIf(!injected)("honours a claimed fault plan: a held operation stays unsettled until released, with no effect", async () => {
+      const t = await start({ indexer: true, faults: { held: ["slow"] } });
+      t.write(encodeLine(submit(1, { ...BASE_BINDING, operation: "slow" })));
+      const before = await drain(t);
+      expect(before.some((f) => f["final"] === true)).toBe(false);
+      expect(t.effectCount()).toBe(0);
+      t.release();
+      expect((await untilFinal(t)).at(-1)).toMatchObject({ stage: "committed", requestId: 1 });
+      expect(t.effectCount()).toBe(1);
+    });
+  });
+
   describe(`${host.name}: framing`, () => {
     it("answers a hello with the host identity and declared limits", async () => {
       const t = await start();
@@ -324,6 +343,7 @@ export function runHostConformance(host: HostUnderTest): void {
       t.write(encodeLine(submit(2, BASE_BINDING)));
       const frames = await untilFinal(t);
       expect(frames.at(-1)).toMatchObject({ stage: "committed", requestId: 2, occurrence: { id: BASE_BINDING.id } });
+      expect(t.effectCount()).toBe(1);
     });
 
     it("reports the latest stage of a known occurrence and distinguishes an unknown one", async () => {
@@ -438,13 +458,18 @@ export function runHostConformance(host: HostUnderTest): void {
       const t = await start({ indexer: true });
       const secret = "SECRET-CONTENT-7f3a";
       const excluded = "/Users/someone/private/repo";
-      t.write(encodeLine(submit(1, { ...BASE_BINDING, repository: excluded }, { content: secret })));
+      const occurrenceId = "occ-leak-91c2";
+      const context = "ctx-leak-5d1e";
+      const requestId = 4217;
+      t.write(encodeLine(submit(requestId, { ...BASE_BINDING, id: occurrenceId, repository: excluded }, { content: secret })));
+      t.write(encodeLine(submit(requestId + 1, { ...BASE_BINDING, id: `${occurrenceId}-b`, context })));
       t.write(textLine(`{"requestId":2,"leak":"${secret}${excluded}"`));
       t.write(encodeLine({ ...hello(3), kind: secret }));
       const frames = await drain(t);
-      expect(frames.length).toBeGreaterThanOrEqual(3);
+      expect(frames.length).toBeGreaterThanOrEqual(4);
       const diagnostics = t.stderr();
-      for (const text of [secret, excluded, "someone", "private"]) {
+      const excludedText = [secret, excluded, "someone", "private", occurrenceId, context, String(requestId), BASE_BINDING.operation];
+      for (const text of excludedText) {
         expect(diagnostics).not.toContain(text);
       }
     });

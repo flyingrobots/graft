@@ -78,7 +78,7 @@ function bindingKey(occurrence: Record<string, unknown>): string {
  */
 export class FakeHost implements HostTransport {
   /** Committed effects, one per occurrence; a resubmission adds none. */
-  effectCount = 0;
+  private effects = 0;
 
   private readonly limits: HostLimits;
   private readonly identity: HostIdentity;
@@ -117,6 +117,10 @@ export class FakeHost implements HostTransport {
     return Promise.resolve(this.queue.shift() ?? null);
   }
 
+  effectCount(): number {
+    return this.effects;
+  }
+
   stderr(): string {
     return this.diagnostics;
   }
@@ -126,7 +130,7 @@ export class FakeHost implements HostTransport {
       const record = this.occurrences.get(held.occurrenceId);
       if (record === undefined) continue;
       record.stage = "committed";
-      this.effectCount += 1;
+      this.effects += 1;
       this.inFlight.delete(held.requestId);
       this.emit({
         requestId: held.requestId,
@@ -297,7 +301,7 @@ export class FakeHost implements HostTransport {
       this.emit({ requestId: id, stage: "indeterminate", final: true, occurrence: ref, body: {} });
     } else {
       record.stage = "committed";
-      this.effectCount += 1;
+      this.effects += 1;
       this.emit({ requestId: id, stage: "committed", final: true, occurrence: ref, body: {} });
     }
   }

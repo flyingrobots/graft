@@ -58,6 +58,11 @@ export interface HostTransport {
   readLine(timeoutMs: number): Promise<Uint8Array | null>;
   /** Everything the host wrote to stderr so far. */
   stderr(): string;
+  /**
+   * Committed effects so far, one per occurrence. A resubmission or replay
+   * must add none. A real host exposes this through a test-only observer.
+   */
+  effectCount(): number;
   /** Lets held operations settle. Only meaningful with `injectOutcomes`. */
   release(): void;
   close(): Promise<void>;
