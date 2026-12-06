@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Converter file-read restriction (internal, G11.1a)**: the macOS converter
+  sandbox now denies file-content reads and directory listings outside the
+  scratch directory, the converter's install roots (`installRoots`, default the
+  executable's directory; pdftotext uses its Homebrew prefix) and a fixed
+  system allowlist. The `fileReads` guarantee label is `allowlist-only`;
+  `unrestricted` no longer exists. Metadata (stat) and the names under `/`
+  stay visible. A converter that needs an undeclared file fails closed.
+  Closes #347.
+
 - **Paused and unavailable history receipts (internal, G7.7)**:
   `createHistoryEvidenceBuilder` returns one `history-evidence` record per
   historical answer. An assessed record names the binding, tracking scope,

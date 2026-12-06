@@ -26,6 +26,12 @@ export interface ConverterRunRequest {
    */
   readonly executable: string;
   readonly args: readonly string[];
+  /**
+   * Absolute directories the converter may read, normally its own install
+   * tree. Defaults to the directory of `executable` (as given and resolved). The executable file itself is always readable.
+   * `/` is refused.
+   */
+  readonly installRoots?: readonly string[];
   readonly sourceFormat: ConverterSourceFormat;
   /** Document bytes, delivered on the converter's standard input. */
   readonly input: Uint8Array;
@@ -45,7 +51,11 @@ export interface SandboxGuarantees {
   /** POSIX shared memory and semaphores are denied. */
   readonly posixIpc: "denied";
   readonly fileWrites: "scratch-directory-only";
-  readonly fileReads: "unrestricted";
+  /**
+   * File contents are readable only from the scratch directory, the install
+   * roots and a fixed system allowlist. Metadata (stat) stays readable.
+   */
+  readonly fileReads: "allowlist-only";
   readonly environment: "fixed-sanitized";
   readonly time: "supervisor-kill";
   readonly output: "supervisor-kill";
