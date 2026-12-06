@@ -98,7 +98,7 @@ describe("scopeAuthorizes", () => {
     expect(scopeAuthorizes(all(""), "not a scope")).toBe(false);
   });
 
-  it.each(["+(a)/**", "@(a|b)/**", "?(a)/**", "!(a)/**", "*(a)/**", "(a)/**", "a|b/**", "a+/**", "@a/**"])(
+  it.each(["+(a)/**", "@(a|b)/**", "?(a)/**", "!(a)/**", "*(a)/**", "(a)/**", "a|b/**", "a+/**", "@a/**", "a(b/**", "a)b/**"])(
     "does not read the extglob rule %s as a literal directory",
     (rule) => {
       expect(relateScopes(under("", rule), under("", "aa/**"))).toBe("unknown");
