@@ -23,6 +23,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   Neither target gains a `.graft` directory. See
   `docs/design/SURFACE_g3-3-workspace-routed-safe-read.md`.
 
+- **Temporal coverage for history answers (G7.3)**: the selection assessor now
+  reports `temporalCompleteness` (`complete`, `partial`, `insufficient`,
+  `unknown`) and the selected binding's `coverage` (basis, from, through,
+  continuity), independently of `scopeCompleteness`. Only continuous coverage
+  can be complete; a gap gives at most `partial`, unknown continuity gives
+  `unknown`, and points that cannot be ordered are never reported complete.
+  A `temporal` request (`windowed` or `full-history`, default `full-history`)
+  selects the claim. Internal module only; the
+  `INSUFFICIENT_HISTORY_COVERAGE` error is G7.5.
+
+- **Full-worktree scope enforcement for repo-local bindings (internal, G9.3)**:
+  `checkRepoLocalBindingScope` accepts a repo-local history binding only when
+  its scope is proven equivalent to the whole worktree. A sub-root, any exclude
+  rule, a non-prefix glob and any scope the G2.4 algebra cannot prove are
+  refused (`PARTIAL_SCOPE`); a malformed scope is refused `INVALID_SCOPE` with
+  the G2.3 reason; an unknown field or non-string binding ID is
+  `INVALID_BINDING`. Graft-managed bindings are unaffected. Nothing creates
+  repo-local bindings yet; G9.4 must call this guard.
+
 - **Durable occurrence for each host operation (internal, B1' T6)**: the
   native host records every submit as the generated `recordOccurrence`
   mutation. The occurrence binding (registration, context, operation, basis,
