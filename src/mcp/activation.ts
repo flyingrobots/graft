@@ -6,6 +6,7 @@ import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
 import { createConsentAuthority } from "./consent-authority.js";
 import {
   createHistoryBindingService,
+  isHistoryBinding as isBinding,
   type HistoryBindingInput,
   type HistoryQueryResult,
 } from "./history-binding.js";
@@ -40,6 +41,12 @@ export interface ActivationService {
 
 export function maintenanceRegistrationPath(workspaceId: string, historyBindingId: string): string {
   return `workspaces/${workspaceId}/maintenance/${historyBindingId}.json`;
+}
+
+/** Subject of a resume operation; the shared probe recognizes it by `operation`. */
+export interface ResumeSubject {
+  readonly operation: "resume";
+  readonly historyBindingId: string;
 }
 
 export function activationFenceResource(workspaceId: string, historyBindingId: string): string {
@@ -104,8 +111,7 @@ export function createActivationService(options: { readonly root: string; readon
 
   const bindingPath = (workspaceId: string, historyBindingId: string): string =>
     `workspaces/${workspaceId}/history-bindings/${historyBindingId}.json`;
-  const maintenancePath = (workspaceId: string, historyBindingId: string): string =>
-    `workspaces/${workspaceId}/maintenance/${historyBindingId}.json`;
+  const maintenancePath = maintenanceRegistrationPath;
 
   /** Binding record read that never treats a quarantined record as absent. */
   function readBinding(workspaceId: string, historyBindingId: string) {
@@ -192,11 +198,23 @@ export function createActivationService(options: { readonly root: string; readon
     const { workspaceId, historyBindingId } = parseResource(record.fence.resource);
     const read = await readBinding(workspaceId, historyBindingId);
     if (read.status === "quarantined") return { outcome: "indeterminate" };
-    if (read.status === "absent") return { outcome: "not-applied" };
+    if (read.status === "absent") {
+      // A resume presupposes an existing binding; its absence proves nothing.
+      return isObject(record.subject) && record.subject["operation"] === "resume"
+        ? { outcome: "indeterminate" } : { outcome: "not-applied" };
+    }
     const storeId = read.data["historyStoreId"];
     if (typeof storeId !== "string") return { outcome: "indeterminate" };
     // Without the operation's own binding there is nothing to match: never guess.
     if (!isObject(record.subject)) return { outcome: "indeterminate" };
+    if (record.subject["operation"] === "resume") {
+      // A resume's own effect is the binding turning active; still paused means it never landed.
+      if (record.subject["historyBindingId"] !== historyBindingId || !isBinding(read.data)) return { outcome: "indeterminate" };
+      if (read.data.availability !== "readable") return { outcome: "indeterminate" };
+      return read.data.lifecycle === "active"
+        ? { outcome: "applied", result: { workspaceId, historyBindingId } }
+        : { outcome: "not-applied" };
+    }
     const existing = withoutFields(read.data, [...MUTABLE_BINDING_FIELDS, "schemaVersion", "lifecycle", "availability", "pauseReason"]);
     // A binding that is not this operation's plan belongs to a rival: this one lost.
     if (!isDeepStrictEqual(existing, record.subject)) return { outcome: "not-applied" };
