@@ -36,7 +36,11 @@ export interface ObjectGrant {
 export type ScopedReason = "no-repository-in-grant" | "linked-worktree-common-dir-unauthorized";
 
 export type WorkspaceResolution =
-  | { readonly kind: "authorized-discovered-git-workspace"; readonly locator: DiscoveryCandidate }
+  | {
+      readonly kind: "authorized-discovered-git-workspace";
+      readonly rootId: string;
+      readonly locator: DiscoveryCandidate;
+    }
   | { readonly kind: "scoped-directory-workspace"; readonly rootId: string; readonly reason: ScopedReason }
   | { readonly kind: "object-only-operation"; readonly receipt: ObjectOnlyReceiptFields }
   | { readonly kind: "host-declared-workspace"; readonly workspaceId: string };
@@ -105,7 +109,7 @@ export async function resolveWorkspace(
         reason: "linked-worktree-common-dir-unauthorized",
       };
     }
-    return { kind: "authorized-discovered-git-workspace", locator: candidate };
+    return { kind: "authorized-discovered-git-workspace", rootId: grant.rootId, locator: candidate };
   }
   return { kind: "scoped-directory-workspace", rootId: grant.rootId, reason: "no-repository-in-grant" };
 }
