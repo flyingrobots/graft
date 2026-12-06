@@ -59,10 +59,11 @@ export function runHostConformance(host: HostUnderTest): void {
     return transport;
   };
   const injected = host.capabilities.injectOutcomes;
-  const realOnly = (name: string, why: string) =>
+  const realOnly = (name: string, why: string): void => {
     it.skipIf(host.kind === "fake")(`[real-only] ${name}`, () => {
       throw new Error(`not implemented until ${why}`);
     });
+  };
 
   afterEach(async () => {
     await Promise.all(open.splice(0).map((t) => t.close()));
@@ -235,7 +236,7 @@ export function runHostConformance(host: HostUnderTest): void {
 
     it("refuses digests that are not lowercase hex", async () => {
       const t = await start({ indexer: true });
-      for (const inputDigest of [DIGEST_A.toUpperCase(), "abc", `${"g".repeat(64)}`]) {
+      for (const inputDigest of [DIGEST_A.toUpperCase(), "abc", "g".repeat(64)]) {
         t.write(encodeLine(submit(2, { ...BASE_BINDING, inputDigest })));
         expectRefusal(await nextFrame(t), "malformed", 2);
       }

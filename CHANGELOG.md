@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Host conformance suite and fake host (internal, B1' T2)**: a shared
+  `graft-echo-host/1` conformance suite (`test/support/echo-host/`) drives a
+  `HostTransport` interface, and a TypeScript fake host passes the framing,
+  envelope, limits, occurrence, stage, compatibility, diagnostics and
+  authorization groups. Crash-recovery, ownership and corruption cases are
+  registered and skipped for the fake. Test-only; no shipped path uses it.
+
 - **Durable repository registry (internal, B1' T8)**: `RepositoryRegistry`
   in `src/daemon/repository-registry.ts` maps each repository to exactly one
   storage namespace, keyed by a registration id kept in the git common

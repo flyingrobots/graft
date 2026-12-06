@@ -25,7 +25,7 @@ describe("the fake host is test infrastructure only", () => {
     expect(files.length).toBeGreaterThan(100);
     const offenders = files.filter((file) =>
       specifiers(file).some((spec) => {
-        if (!spec.startsWith(".")) return /echo-host/.test(spec) && /test/.test(spec);
+        if (!spec.startsWith(".")) return spec.includes("echo-host") && spec.includes("test");
         const resolved = path.resolve(path.dirname(file), spec);
         return resolved.startsWith(path.join(root, "test"));
       }),

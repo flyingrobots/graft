@@ -15,6 +15,10 @@ export const SCHEMA = JSON.parse(
 const ajv = new Ajv2020({ strict: true, allErrors: false });
 ajv.addKeyword("x-limits");
 export const validateFrame = ajv.compile(SCHEMA);
+/** Validates a client request only; the root schema also admits responses. */
+const requestValidator = ajv.getSchema(`${String(SCHEMA["$id"])}#/$defs/request`);
+if (requestValidator === undefined) throw new Error("schema has no #/$defs/request");
+export const validateRequest: (frame: unknown) => boolean = (frame) => requestValidator(frame) === true;
 
 export type Frame = Record<string, unknown>;
 
