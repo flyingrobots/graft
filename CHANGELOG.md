@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Repo-local initialize and bind (internal, G9.5)**: `createRepoLocalInitService`
+  turns an approved G9.4 repo-local plan into a portable `.graft/manifest.json`
+  (store ID and provider only, no workspace ID or host path), the provider
+  directory, and a local binding record, as one journaled, idempotent
+  operation. It checks the plan's exact write targets, then a live
+  `workspace-mutate-target` grant, before writing anything. The manifest is
+  published exclusively (a rival initializer cannot overwrite it), a different
+  or malformed manifest is never adopted, symlinked or foreign-owned target
+  directories are refused, and the binding record is written last so a crash
+  leaves a retryable state that `reconcile` resolves. Binding records are
+  read by key, fail closed on quarantine, and must match their key. Internal
+  module only; no public tool.
+
 - **Current-snapshot map through a workspace view (internal, G3.7)**:
   `mapThroughWorkspaceView` maps a directory beneath a `workspace-read` view
   with the gates of the routed `safe_read` (view scope, grant binding,
@@ -34,7 +47,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `expectedGeneration` fence, and startup reconcile now recognizes resume
   operations. Internal modules only; no public tool or CLI yet.
 
-||||||| 2296df64
 - **History availability and corruption posture (internal, G6.9)**: a history
   binding record that breaks the binding model is now moved aside to a
   quarantine copy on read, and binding reads and creates fail closed on a
