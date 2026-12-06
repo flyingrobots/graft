@@ -88,7 +88,7 @@ describe("repo-local initialize and bind", () => {
       const rel = path.relative(base, full);
       return e.isDirectory() ? [rel + "/", ...tree(full, base)] : [rel];
     }).sort();
-  const noTarget = () => expect(fs.existsSync(path.join(repo, ".graft"))).toBe(false);
+  const noTarget = (): void => { expect(fs.existsSync(path.join(repo, ".graft"))).toBe(false); };
   const bindingKey = { workspaceId: ws, historyBindingId: hb };
 
   it("writes exactly the planned targets and a manifest with no local identity", async () => {

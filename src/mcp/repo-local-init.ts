@@ -284,11 +284,12 @@ export function createRepoLocalInitService(options: {
     }
     const { plan, binding } = input;
     const repoLocal = isObject(plan) && plan.operation === "track" && isObject(plan.preconditions)
-      && plan.preconditions["historyStorage"] === "repo-local" && isObject(plan.effects) && plan.effects.targetRepoMutation === true;
+      && plan.preconditions["historyStorage"] === "repo-local" && isObject(plan.effects) && plan.effects.targetRepoMutation;
     if (!repoLocal) return refuse("NOT_REPO_LOCAL");
     const provider = `.graft/history/${binding.historyBindingId}/provider`;
     const expectedWrites = [provider, ".graft/manifest.json", `workspaces/${binding.workspaceId}/history/${binding.historyBindingId}/binding`].sort();
-    const writes = Array.isArray(plan.effects.writeTargets) ? [...plan.effects.writeTargets].sort() : [];
+    const declared: unknown = plan.effects.writeTargets;
+    const writes = Array.isArray(declared) ? declared.filter((w): w is string => typeof w === "string").sort() : [];
     if (plan.workspaceId !== binding.workspaceId || plan.preconditions["historyBindingId"] !== binding.historyBindingId
       || writes.length !== expectedWrites.length || writes.some((w, i) => w !== expectedWrites[i])
       || !verifyPlanTargets(plan, [...expectedWrites, binding.historyBindingId]).ok) return refuse("PLAN_MISMATCH");
