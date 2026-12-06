@@ -157,15 +157,12 @@ describe("G8.9 migration completion", () => {
       from: 1,
       to: 2,
       id: "rewrite-a",
-      records: ["data/a.json"],
+      records: ["data/a.json", "data/extra.json"],
       apply: async ({ store }) => {
         const cur = await store.read("data/a.json", any);
         const gen = cur.status === "ok" ? cur.generation : 0;
         if (cur.status === "ok" && (cur.data as { v: string }).v === "new") return;
         await store.write("data/a.json", { v: "new" }, { expectedGeneration: gen });
-      },
-      undo: async ({ store }) => {
-        await store.quarantine("data/extra.json", "rolled back");
       },
       ...over,
     });
@@ -174,7 +171,7 @@ describe("G8.9 migration completion", () => {
       await fresh().write("data/a.json", { v: "old" }, { expectedGeneration: 0 });
     };
 
-    it("restores backed-up records and the marker, runs undo, and journals rolled-back", async () => {
+    it("restores backed-up records, removes records the step created, moves the marker back and journals rolled-back", async () => {
       await base();
       const step = rolling({
         apply: async ({ store }) => {
