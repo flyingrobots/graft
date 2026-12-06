@@ -100,6 +100,9 @@ before it.
   waited for, so a planted future mtime cannot stall a read. No single sleep
   exceeds two seconds, and the wait is refused once the requested sleeps
   reach 2.5 seconds in total, so a clock that stops advancing cannot hang it.
+  The limit is checked before each sleep, so the worst-case real wait is just
+  under 4.5 seconds: requested sleeps can total just under 2.5 seconds
+  and still pass the check, and one more sleep of up to two seconds follows.
   Filesystems coarser than one second (FAT's two-second mtime) are not
   supported. The alternative, refusing when sub-second stamps cannot be shown,
   was rejected because it cannot tell a coarse filesystem from a store whose
