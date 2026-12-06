@@ -168,8 +168,8 @@ describe("restart and concurrency", () => {
     const issued = Array.from({ length: 20 }, () => grant([viewId]));
     const denied = grant([]);
     const results = await Promise.all([
-      ...issued.map(async (g) => views.open(g.credential, viewId)),
-      ...Array.from({ length: 5 }, async () => views.open(denied.credential, viewId)),
+      ...issued.map((g) => Promise.resolve().then(() => views.open(g.credential, viewId))),
+      ...Array.from({ length: 5 }, () => Promise.resolve().then(() => views.open(denied.credential, viewId))),
       Promise.resolve().then(() => sessions.revoke(issued[0]?.grantId ?? "")),
     ]);
     const opens = results.slice(0, 20) as ReturnType<typeof views.open>[];
