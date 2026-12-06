@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildReceiptResult } from "../../../src/mcp/receipt.js";
+import { buildReceiptResult, MAX_RECEIPT_PAD_BYTES } from "../../../src/mcp/receipt.js";
 import { MetricsSnapshot } from "../../../src/mcp/metrics.js";
 import { CanonicalJsonCodec } from "../../../src/adapters/canonical-json.js";
 import { emptyBurdenByKind } from "../../../src/mcp/burden.js";
@@ -188,6 +188,66 @@ describe("buildReceiptResult (unit)", () => {
 
     it("holds when fileBytes is absent from the ratio", () => {
       for (let n = 900; n < 1300; n++) expectExact("é".repeat(n), 0);
+    });
+  });
+
+  describe("size stabilization without a fixed point", () => {
+    /** Codec whose encoded length is lengthFor(returnedBytes), as valid JSON. */
+    function lengthCodec(lengthFor: (returnedBytes: number) => number) {
+      return {
+        encode(value: unknown): string {
+          const rb = (value as { _receipt: { returnedBytes: number } })._receipt.returnedBytes;
+          const base = JSON.stringify({ r: rb, p: "" });
+          const len = Math.max(base.length, lengthFor(rb));
+          return JSON.stringify({ r: rb, p: "x".repeat(len - base.length) });
+        },
+        decode(data: string): unknown {
+          return JSON.parse(data);
+        },
+      };
+    }
+
+    function buildWith(c: ReturnType<typeof lengthCodec>) {
+      return buildReceiptResult("safe_read", {}, {
+        sessionId: "s1",
+        traceId: "t1",
+        seq: 1,
+        latencyMs: 1,
+        metrics: emptyMetrics(),
+        tripwires: [],
+        codec: c,
+      });
+    }
+
+    it("pads to an exact size when the size feedback oscillates", () => {
+      const K = 400;
+      // f(K) = K - 1 and f(n) = K otherwise: no n satisfies f(n) = n.
+      const { result, receipt, textBytes } = buildWith(lengthCodec((n) => (n === K ? K - 1 : K)));
+      const first = result.content[0]!;
+      if (first.type !== "text") throw new Error("expected text content");
+      expect(receipt.returnedBytes).toBe(K);
+      expect(Buffer.byteLength(first.text, "utf8")).toBe(K);
+      expect(textBytes).toBe(K);
+      expect(first.text.endsWith(" ")).toBe(true);
+      expect(JSON.parse(first.text)).toMatchObject({ r: K });
+    });
+
+    it("keeps padding within the explicit bound", () => {
+      const K = 400;
+      const need = MAX_RECEIPT_PAD_BYTES;
+      const { result } = buildWith(lengthCodec((n) => (n === K ? K - need : K)));
+      const first = result.content[0]!;
+      if (first.type !== "text") throw new Error("expected text content");
+      expect(first.text.length - first.text.trimEnd().length).toBeLessThanOrEqual(MAX_RECEIPT_PAD_BYTES);
+      expect(Buffer.byteLength(first.text, "utf8")).toBe(K);
+    });
+
+    it("throws when only an over-bound pad could make the size exact", () => {
+      expect(() => buildWith(lengthCodec((n) => (n < 500 ? 500 : n - MAX_RECEIPT_PAD_BYTES - 1)))).toThrow(/stabilize/);
+    });
+
+    it("throws when no size is self-consistent", () => {
+      expect(() => buildWith(lengthCodec((n) => n + 1))).toThrow(/stabilize/);
     });
   });
 });

@@ -60,6 +60,9 @@ export interface McpToolReceipt {
   readonly workspace?: WorkspaceRouteEvidence | undefined;
 }
 
+/** Most trailing whitespace bytes the size stabilizer may add to make returnedBytes exact. */
+export const MAX_RECEIPT_PAD_BYTES = 8;
+
 export interface ReceiptDeps {
   readonly sessionId: string;
   readonly traceId: string;
@@ -207,16 +210,20 @@ export function buildReceiptResult(
   if (!settled) {
     // No fixed point exists (a digit-count change in compressionRatio shrinks
     // the output exactly when returnedBytes reaches the length). Take the
-    // smallest n whose encoding fits in n bytes and pad with trailing JSON
-    // whitespace so the response is exactly n bytes.
+    // smallest n whose encoding fits in n bytes, within the pad bound, and
+    // pad with trailing JSON whitespace so the response is exactly n bytes.
     for (let n = Math.max(0, size - 8); n <= size + 64; n++) {
-      text = applySize(n);
-      const len = Buffer.byteLength(text, "utf8");
-      if (len <= n) {
-        text += " ".repeat(n - len);
+      const candidate = applySize(n);
+      const pad = n - Buffer.byteLength(candidate, "utf8");
+      if (pad >= 0 && pad <= MAX_RECEIPT_PAD_BYTES) {
+        text = candidate + " ".repeat(pad);
+        settled = true;
         break;
       }
     }
+  }
+  if (!settled) {
+    throw new Error("receipt returnedBytes did not stabilize: no self-consistent response size");
   }
 
   const receipt = freezeReceipt(draft);
