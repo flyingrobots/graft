@@ -93,7 +93,7 @@ describe("requireFeatureCoverage", () => {
 
   it("maps unavailable and corrupt selections to their codes", async () => {
     for (const code of ["HISTORY_UNAVAILABLE", "HISTORY_CORRUPT"] as const) {
-      const selector: BindingSelector = { select: async () => ({ status: "unavailable", code }) };
+      const selector: BindingSelector = { select: () => Promise.resolve({ status: "unavailable", code }) };
       expect(await gate("dead-symbol", ALL, {}, createSelectionAssessor(selector))).toEqual({ status: "error", code });
     }
   });
@@ -122,7 +122,7 @@ describe("requireFeatureCoverage", () => {
       },
     };
     const r = await gate("dead-symbol", DOCS, {}, noisy);
-    expect(Object.keys(r).sort()).toEqual(["code", "coverage", "feature", "scopeCompleteness", "shalt".replace("shalt", "shortfalls"), "stale", "status", "temporalCompleteness"].sort());
+    expect(Object.keys(r).sort()).toEqual(["code", "coverage", "feature", "scopeCompleteness", "shortfalls", "stale", "status", "temporalCompleteness"].sort());
     expect(Object.keys((r as unknown as { coverage: object }).coverage).sort()).toEqual(["basis", "continuity", "through"]);
     expect(Object.getPrototypeOf(r)).toBe(Object.prototype);
     expect(typeof (r as unknown as { feature: unknown }).feature).toBe("string");
