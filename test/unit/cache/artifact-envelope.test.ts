@@ -193,7 +193,7 @@ describe("restart and concurrency", () => {
 
   it("concurrent builds and parses agree and never cross-contaminate views", async () => {
     const c = contexts();
-    const results = await Promise.all(Array.from({ length: 50 }, async async (_, i) => {
+    const results = await Promise.all(Array.from({ length: 50 }, async (_, i) => {
       await Promise.resolve();
       const docs = i % 2 === 0;
       const env = docs ? build(c.docsView, c.docsContext) : build(c.srcView, c.srcContext, INC_A, "src/x.ts");
