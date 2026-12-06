@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **History availability and corruption posture (internal, G6.9)**: a history
+  binding record that breaks the binding model is now moved aside to a
+  quarantine copy on read, and binding reads and creates fail closed on a
+  quarantine sibling, so a quarantined binding reads as quarantined (never as
+  "tracking required") and its ID cannot be re-activated, across restarts.
+  New `markReadable` recovers `unavailable` to `readable` without touching
+  lifecycle and refuses corruption; new `assess` applies a store health probe
+  (a throwing or unknown probe counts as `unavailable`, and a probe never
+  recovers a corrupt binding). Binding selection now returns
+  `HISTORY_CORRUPT` for corrupt and quarantined bindings and keeps
+  `HISTORY_UNAVAILABLE` for unavailable ones, and rejects inherited request
+  fields. Internal modules only; no public tool.
+
 - **Migration completion (internal, G8.9)**: the managed store format is now
   major 2. The real v1 to v2 step stamps `store/identity.json` with the
   identity version workspace IDs were derived with; fresh stores are stamped

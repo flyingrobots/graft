@@ -82,6 +82,16 @@ describe("history availability and corruption posture (G6.9)", () => {
       expect(quarantineCopies()).toHaveLength(1);
     });
 
+    it("refuses to create over a quarantined binding even when the read raced past it", async () => {
+      await open().svc.activate(input());
+      await breakModel();
+      await open().svc.query(key);
+      const { repos } = open();
+      const stored = { ...input(), schemaVersion: 1, lifecycle: "active", availability: "readable" };
+      await expect(repos.historyBindings.create(key, stored)).rejects.toThrow(/quarantined copy/);
+      expect(fs.existsSync(path.join(bindingDir(), `${hb}.json`))).toBe(false);
+    });
+
     it("refuses to re-activate or mutate a quarantined binding", async () => {
       await open().svc.activate(input());
       await breakModel();
