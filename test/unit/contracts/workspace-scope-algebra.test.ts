@@ -47,7 +47,7 @@ describe("relateScopes", () => {
   });
 
   it("is disjoint for disjoint roots whatever the rules are", () => {
-    const hairy = { root: "docs/", include: ["**/*.{md,mdx"], exclude: ["x/[**"] };
+    const hairy = { root: "docs/", include: ["**/*.{md,mdx"], exclude: ["x/[a"] };
     expect(relateScopes(hairy, all("src/"))).toBe("disjoint");
   });
 
