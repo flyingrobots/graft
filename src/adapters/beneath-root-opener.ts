@@ -3,12 +3,16 @@
 
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { lstat, open, readFile, readlink, realpath, stat } from "node:fs/promises";
+import { lstat, open, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
+import type { Dirent } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
+import { sha256Hex } from "../contracts/sha256.js";
 import {
   OpenedResourceRefusal,
   refusingBeneathRootOpener,
   type BeneathRootOpener,
+  type DirectoryEntry,
+  type DirectoryListing,
 } from "../operations/opened-resource.js";
 
 /**
@@ -92,6 +96,26 @@ async function closeQuietly(handle: FileHandle | null): Promise<void> {
   } catch {
     // already closed
   }
+}
+
+function entryKind(entry: Dirent): DirectoryEntry["kind"] {
+  if (entry.isSymbolicLink()) return "other";
+  if (entry.isDirectory()) return "directory";
+  return entry.isFile() ? "file" : "other";
+}
+
+/**
+ * The listing of one held directory: entries sorted by name, and a watermark
+ * over the directory's device and inode plus every `kind:name`. A directory
+ * replaced by another with the same names has a different inode, so it has a
+ * different watermark.
+ */
+function listingOf(identity: { readonly dev: number; readonly ino: number }, dirents: readonly Dirent[]): DirectoryListing {
+  const entries = dirents
+    .map((entry) => ({ name: entry.name, kind: entryKind(entry) }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const text = [`${String(identity.dev)}:${String(identity.ino)}`, ...entries.map((e) => `${e.kind}:${e.name}`)].join("\n");
+  return { entries, watermark: `sha256:${sha256Hex(new TextEncoder().encode(text))}` };
 }
 
 /** Reads an opened regular file up to `maxBytes`, refusing anything else. */
@@ -249,8 +273,55 @@ async function linuxOpener(
     }
   };
 
+  const listBeneathGated = async (relativeDirectory: string): Promise<DirectoryListing> => {
+    const names = relativeDirectory === "" ? [] : relativeDirectory.split("/");
+    let dir: FileHandle = rootHandle;
+    try {
+      for (const name of names) {
+        const anchored = `/proc/self/fd/${String(dir.fd)}/${name}`;
+        let next: FileHandle;
+        try {
+          next = await open(anchored, DIR_FLAGS);
+        } catch (error) {
+          const isLink = await lstat(anchored).then((s) => s.isSymbolicLink(), () => false);
+          return refusalFromErrno(error, isLink);
+        }
+        if (dir !== rootHandle) await closeQuietly(dir);
+        dir = next;
+        if (denyMounts && (await dir.stat()).dev !== rootDev) {
+          refuse("MOUNT_CROSSING", "the path crosses a file system boundary");
+        }
+      }
+      const here = await readlink(`/proc/self/fd/${String(dir.fd)}`);
+      const rootNow = await readlink(`/proc/self/fd/${String(rootHandle.fd)}`);
+      if (here !== rootNow && !here.startsWith(`${rootNow}/`)) refuse("PATH_OUTSIDE_ROOT", "the directory is not beneath the root");
+      if (denyMounts && here !== rootNow) {
+        const mounts = await readMounts();
+        let prefix = rootNow;
+        for (const name of here.slice(rootNow.length + 1).split("/")) {
+          prefix = `${prefix}/${name}`;
+          if (mounts.has(prefix)) refuse("MOUNT_CROSSING", "the path crosses a mount point");
+        }
+      }
+      const identity = await dir.stat();
+      const dirents = await readdir(`/proc/self/fd/${String(dir.fd)}`, { withFileTypes: true });
+      return listingOf(identity, dirents);
+    } finally {
+      if (dir !== rootHandle) await closeQuietly(dir);
+    }
+  };
+
+  const listBeneath = async (relativeDirectory: string): Promise<DirectoryListing> => {
+    gate.enter();
+    try {
+      return await listBeneathGated(relativeDirectory);
+    } finally {
+      gate.leave();
+    }
+  };
+
   return {
-    opener: { openBeneath },
+    opener: { openBeneath, listBeneath },
     close: async () => {
       await gate.drain();
       await closeQuietly(rootHandle);
@@ -306,8 +377,46 @@ async function darwinOpener(rootPath: string, options: OpenRootOptions, maxBytes
     }
   };
 
+  const listBeneathGated = async (relativeDirectory: string): Promise<DirectoryListing> => {
+    if (!(await rootIntact())) refuse("ROOT_CHANGED", "the root was moved or replaced");
+    const anchored = relativeDirectory === "" ? rootReal : `${rootReal}/${relativeDirectory}`;
+    let dir: FileHandle | null = null;
+    try {
+      try {
+        dir = await open(anchored, (DIR_FLAGS & ~constants.O_NOFOLLOW) | DARWIN_O_NOFOLLOW_ANY);
+      } catch (error) {
+        return refusalFromErrno(error, false);
+      }
+      const where = await darwinPathsOf(rootHandle.fd, dir.fd);
+      if (where.file !== where.root && !where.file.startsWith(`${where.root}/`)) {
+        refuse("PATH_OUTSIDE_ROOT", "the directory is not beneath the root");
+      }
+      const identity = await dir.stat();
+      if (denyMounts && identity.dev !== rootInfo.dev) refuse("MOUNT_CROSSING", "the path crosses a file system boundary");
+      const dirents = await readdir(anchored, { withFileTypes: true });
+      // Node cannot read a directory by descriptor here, so the names were read by path:
+      // the held directory must still be what that path names, and the root must be intact.
+      const after = await stat(anchored).catch(() => null);
+      if (after?.dev !== identity.dev || after.ino !== identity.ino || !(await rootIntact())) {
+        refuse("ROOT_CHANGED", "the directory was replaced during enumeration");
+      }
+      return listingOf(identity, dirents);
+    } finally {
+      await closeQuietly(dir);
+    }
+  };
+
+  const listBeneath = async (relativeDirectory: string): Promise<DirectoryListing> => {
+    gate.enter();
+    try {
+      return await listBeneathGated(relativeDirectory);
+    } finally {
+      gate.leave();
+    }
+  };
+
   return {
-    opener: { openBeneath },
+    opener: { openBeneath, listBeneath },
     close: async () => {
       await gate.drain();
       await closeQuietly(rootHandle);
