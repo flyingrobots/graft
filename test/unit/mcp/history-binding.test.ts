@@ -293,6 +293,51 @@ describe("history binding model", () => {
       expect((await open().svc.query(key)).status).toBe("readable");
     });
 
+    it("keeps the claim when a slow first activation loses to a healing retry of the same binding", async () => {
+      const { repos } = open();
+      const wanted = input();
+      let started!: () => void;
+      const reached = new Promise<void>((r) => { started = r; });
+      let proceed!: () => void;
+      const gate = new Promise<void>((r) => { proceed = r; });
+      const slow = {
+        ...repos,
+        historyBindings: {
+          ...repos.historyBindings,
+          create: async (...args: Parameters<typeof repos.historyBindings.create>) => {
+            started();
+            await gate;
+            return repos.historyBindings.create(...args);
+          },
+        },
+      };
+      const first = createHistoryBindingService(slow, () => new Date(nowMs)).activate(wanted);
+      const firstOutcome = first.then(() => "ok", () => "failed");
+      await reached;
+      await open().svc.activate(wanted);
+      proceed();
+      expect(await firstOutcome).toBe("failed");
+      expect((await open().svc.query(key)).status).toBe("readable");
+      expect(await open().svc.storeOwner(wanted.historyStoreId))
+        .toEqual({ status: "bound", historyBindingId: hb, workspaceId: ws });
+      await expect(open().svc.activate(input({ historyBindingId: other(), historyStoreId: wanted.historyStoreId })))
+        .rejects.toBeInstanceOf(HistoryStoreBoundError);
+    });
+
+    it("does not heal another workspace's claim even for the same binding id", async () => {
+      const { svc, repos } = open();
+      const wanted = input();
+      const otherWs = generateTypedId("workspace");
+      await repos.historyStoreClaims.create(
+        { historyStoreId: wanted.historyStoreId },
+        { historyStoreId: wanted.historyStoreId, historyBindingId: hb, workspaceId: otherWs, state: "claimed" },
+      );
+      await expect(svc.activate(wanted)).rejects.toBeInstanceOf(HistoryStoreBoundError);
+      expect(await svc.query(key)).toEqual({ status: "absent" });
+      expect(await svc.storeOwner(wanted.historyStoreId))
+        .toEqual({ status: "bound", historyBindingId: hb, workspaceId: otherWs });
+    });
+
     it("fails closed on a corrupt claim", async () => {
       const { svc } = open();
       const wanted = input();

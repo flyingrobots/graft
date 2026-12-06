@@ -216,6 +216,14 @@ export function createHistoryBindingService(
     }
   }
 
+  /** True when the binding now exists on this store, so its claim must stay held. */
+  async function bindingHoldsStore(k: HistoryBindingKey, historyStoreId: string): Promise<boolean> {
+    const current = await repo.get(k);
+    if (current.status === "absent") return false;
+    if (current.status !== "ok") return true; // unreadable: fail closed, keep the claim
+    return current.data.historyStoreId === historyStoreId;
+  }
+
   const expired = (b: HistoryBinding): boolean =>
     b.authorityExpiresAt !== undefined && Date.parse(b.authorityExpiresAt) <= clock().getTime();
 
@@ -315,7 +323,9 @@ export function createHistoryBindingService(
       try {
         await repo.create(key, strip(record));
       } catch (error: unknown) {
-        if (fresh !== undefined) await release(storeKey, claim, fresh);
+        if (fresh !== undefined && !(await bindingHoldsStore(key, input.historyStoreId))) {
+          await release(storeKey, claim, fresh);
+        }
         throw error;
       }
     },
