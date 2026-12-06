@@ -37,6 +37,8 @@ describe("managed provider-store initialization", () => {
   const svc = () => createProviderStoreService({ root: home });
   const storeDir = () => path.join(home, "workspaces", ws, "history", hb);
   const manifest = () => path.join(storeDir(), "store.json");
+  const storedId = (): unknown =>
+    (JSON.parse(fs.readFileSync(manifest(), "utf8")) as { data: Record<string, unknown> }).data["historyStoreId"];
 
   it("creates a private manifest and adapter directory, and validates after a restart", async () => {
     const i = input();
@@ -44,8 +46,7 @@ describe("managed provider-store initialization", () => {
     expect(await svc().initialize(i)).toEqual({ status: "initialized" });
     expect(fs.statSync(path.join(storeDir(), "provider")).isDirectory()).toBe(true);
     expect(fs.readdirSync(path.join(storeDir(), "provider"))).toEqual([]);
-    const stored = JSON.parse(fs.readFileSync(manifest(), "utf8")) as Record<string, unknown>;
-    expect(stored["historyStoreId"]).toBe(i.historyStoreId);
+    expect(storedId()).toBe(i.historyStoreId);
     if (posix) {
       expect(fs.statSync(storeDir()).mode & 0o777).toBe(0o700);
       expect(fs.statSync(path.join(storeDir(), "provider")).mode & 0o777).toBe(0o700);
@@ -70,7 +71,7 @@ describe("managed provider-store initialization", () => {
     await expect(svc().initialize(input())).rejects.toBeInstanceOf(ProviderStoreMismatchError);
     await expect(svc().initialize({ ...i, provider: { kind: "git-warp-imported", adapter: "git-warp-import" } }))
       .rejects.toBeInstanceOf(ProviderStoreMismatchError);
-    expect(JSON.parse(fs.readFileSync(manifest(), "utf8"))["historyStoreId"]).toBe(i.historyStoreId);
+    expect(storedId()).toBe(i.historyStoreId);
   });
 
   it("concurrent initializations of one identity create exactly one store", async () => {
@@ -89,7 +90,7 @@ describe("managed provider-store initialization", () => {
     expect(lost).toHaveLength(5);
     for (const l of lost) expect(l.reason).toBeInstanceOf(ProviderStoreMismatchError);
     const winner = attempts[settled.findIndex((s) => s.status === "fulfilled")];
-    expect(JSON.parse(fs.readFileSync(manifest(), "utf8"))["historyStoreId"]).toBe(winner?.historyStoreId);
+    expect(storedId()).toBe(winner?.historyStoreId);
   });
 
   it("refuses malformed identifiers before writing anything", async () => {
