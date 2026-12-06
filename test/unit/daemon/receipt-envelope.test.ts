@@ -164,6 +164,16 @@ describe("object and resolution receipts", () => {
     expect(result.receipt.resolution).toEqual({ kind: "authorized-discovered-git-workspace" });
   });
 
+  it("refuses a discovered-workspace receipt that names no opened root", () => {
+    const { issuer, grant } = setup();
+    const g = grant([]);
+    expect(issuer.forResolution(
+      g.credential,
+      { kind: "authorized-discovered-git-workspace", locator: { above: 1 } },
+      { operationId: "o", rule: "r" },
+    )).toEqual({ ok: false, reason: "not-granted" });
+  });
+
   it("discloses only the declared workspace ID for a host declaration", () => {
     const { issuer, grant } = setup();
     const g = grant([]);
