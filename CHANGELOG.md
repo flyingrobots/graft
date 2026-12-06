@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Graft Echo host protocol v1 schema (internal, B1' T1)**: JSON Schema
+  2020-12 (`schemas/graft-echo-host.v1.schema.json`) and JSON Lines vectors
+  for `graft-echo-host/1`: the envelope, `hello` limits, response stages, and
+  the closed refusal codes. No runtime code reads them yet.
 - **Hardened repo-local reader (internal, G9.1)**: the repo-local store
   preflight now walks the whole store and refuses any symlink or special file
   (for example a symlinked `packed-refs`, `index`, `logs`, `objects/pack` or

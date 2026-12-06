@@ -65,6 +65,9 @@ importers:
       '@types/picomatch':
         specifier: ^4.0.2
         version: 4.0.2
+      ajv:
+        specifier: 8.18.0
+        version: 8.18.0
       eslint:
         specifier: ^10.1.0
         version: 10.1.0
