@@ -138,7 +138,7 @@ describe("selection assessor", () => {
 
   it("never merges ambiguous overlapping bindings", async () => {
     await make(tree("", "docs/**", "src/**"));
-    await make(tree("", "src/**", "docs/**", "test/**"));
+    await make(tree("", "docs/**", "test/**"));
     const r = await run(DOCS);
     expect(r.status).toBe("ambiguous");
     expect(r).not.toHaveProperty("scopeCompleteness");
