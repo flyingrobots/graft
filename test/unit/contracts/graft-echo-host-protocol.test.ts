@@ -24,6 +24,7 @@ function loadVectors(): Vector[] {
 
 function validator() {
   const ajv = new Ajv2020({ strict: true, allErrors: false });
+  ajv.addKeyword("x-limits");
   return ajv.compile(JSON.parse(fs.readFileSync(schemaPath, "utf8")) as object);
 }
 
