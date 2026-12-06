@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Cache policy backend (internal, G4.3)**: a workspace's
+  `retention.cachePolicy` now decides durable derived caching through
+  `createPolicyCache`. `derived-content` stores outlines, documents and maps;
+  `metadata-only` and `no-store` write and serve nothing, including artifacts
+  stored earlier under a wider policy. An unregistered workspace or an unknown
+  policy resolves to `no-store`, a quarantined metadata record is reported
+  rather than defaulted, and an artifact with a sensitive input (`.env`,
+  `.pem`, `.key`, `credentials.*`) is never stored or served under any policy.
+  Raw reads have no cache kind and are never cached.
 - **Feature coverage requirements (internal, G7.4)**: every history feature
   (`dead-symbol`, `never-referenced`, `structural-churn`, `symbol-history`,
   `file-history`) declares the spatial and temporal coverage it needs.
