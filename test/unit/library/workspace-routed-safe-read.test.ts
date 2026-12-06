@@ -159,6 +159,20 @@ describe.skipIf(!supported)("workspace-routed safe_read", () => {
       .toEqual({ ok: false, reason: "not-granted" });
   });
 
+  it("keeps one binding per grant when two grants bind the same workspace", async () => {
+    const d = build();
+    const one = d.sessions.issue({ roots: [serverDir], ttlMs: 1000 });
+    const two = d.sessions.issue({ roots: [serverDir], ttlMs: 1000 });
+    const server = await register(d, "server");
+    for (const grant of [one, two]) {
+      allow(d, grant.grantId, [server.viewId]);
+      d.bindings.bind(grant.grantId, server.ws, (await holdDir(d, grant.grantId, serverDir)).rootId, serverDir);
+    }
+    for (const grant of [one, two]) {
+      expect((await safeReadThroughWorkspaceView(d.deps, req(grant.credential, server.viewId, "src/a.ts"), { codec })).ok).toBe(true);
+    }
+  });
+
   it("cannot bind a root the grant does not hold or a grant root it was not issued", async () => {
     const d = build();
     const grant = d.sessions.issue({ roots: [serverDir], ttlMs: 1000 });
@@ -246,6 +260,12 @@ describe.skipIf(!supported)("workspace-routed safe_read", () => {
       bare.bindings.bind(grant.grantId, ws, (await holdDir(bare, grant.grantId, serverDir)).rootId, serverDir);
       expect(await safeReadThroughWorkspaceView(bare.deps, req(grant.credential, viewId, "src/a.ts"), { codec }))
         .toEqual({ ok: false, reason: "workspace-unavailable" });
+    });
+
+    it("fails closed when the workspace record is corrupt", async () => {
+      const { server, read } = await one("confirmed");
+      writeFileSync(join(home, "workspaces", server.ws, "metadata.json"), "{ not json");
+      expect(await read()).toEqual({ ok: false, reason: "workspace-unavailable" });
     });
 
     it("returns no result when the incarnation stops being current during the read", async () => {
