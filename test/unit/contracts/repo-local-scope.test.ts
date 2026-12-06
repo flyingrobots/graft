@@ -45,6 +45,8 @@ describe("checkRepoLocalBindingScope", () => {
     ["empty binding id", { ...repoLocal(scope("", ["**"])), historyBindingId: "" }],
     ["unknown storage", { ...repoLocal(scope("", ["**"])), storage: "elsewhere" }],
     ["missing scope", { historyBindingId: "hb_1", storage: "repo-local" }],
+    ["missing storage", { historyBindingId: "hb_1", scope: scope("", ["**"]) }],
+    ["missing binding id", { storage: "repo-local", scope: scope("", ["**"]) }],
     ["array", []],
     ["null", null],
   ])("refuses an invalid binding: %s", (_name, b) => {
