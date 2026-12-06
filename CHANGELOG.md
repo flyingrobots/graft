@@ -9,7 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-<<<<<<< HEAD
 - **Insufficient-history handling (internal, G7.5)**: `requireFeatureCoverage`
   turns the G7.4 feature verdict into typed errors. A claim the binding's
   continuity cannot support, such as a dead-symbol claim from a docs-only or
@@ -21,8 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   stays answerable and stale. Errors are fresh plain-data projections. Internal
   modules only; no public tool.
 
-||||||| f0092b72
-=======
 - **Session-bound maintenance (internal, G6.6)**: a history binding
   registered `session-bound` is updated only while one authorized session
   holds it. `createSessionMaintenance` opens a session (one live session per
@@ -44,7 +41,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   state failures suppress them too (`STATE_UNAVAILABLE`). Nothing in advisory
   mode blocks a read. The hooks are not wired to it yet. Internal module only.
 
->>>>>>> origin/main
 - **Indexer role at host admission (internal, B1' T12)**: `HostSupervisor`
   now launches every native host as the indexer itself and splits the two
   origins in front of the one connection. `request` is the session path and
