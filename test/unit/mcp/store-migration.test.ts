@@ -94,7 +94,7 @@ describe("store migration scaffold", () => {
     it("runs the chain, commits the journal and keeps the backup of old state", async () => {
       await base();
       const ran: number[] = [];
-      const steps = [1, 2].map((from) => step({ from, apply: async () => { ran.push(from); } }));
+      const steps = [1, 2].map((from) => step({ from, apply: () => { ran.push(from); return Promise.resolve(); } }));
       const result = await openManagedStore({ store: fresh(), steps, targetMajor: target });
       expect(result).toEqual({ status: "migrated", from: 1, major: target });
       expect(ran).toEqual([1, 2]);
@@ -133,9 +133,7 @@ describe("store migration scaffold", () => {
       const s = step({
         from: 1,
         to: 2,
-        apply: async () => {
-          if (fail) throw new Error("boom");
-        },
+        apply: () => (fail ? Promise.reject(new Error("boom")) : Promise.resolve()),
       });
       await expect(openManagedStore({ store: fresh(), steps: [s], targetMajor: 2 })).rejects.toThrow("boom");
       expect(await fresh().read("store/version.json", any)).toMatchObject({ data: { major: 1 } });
@@ -167,7 +165,7 @@ describe("store migration scaffold", () => {
       let reran = 0;
       const result = await openManagedStore({
         store: fresh(),
-        steps: [{ ...s, apply: async () => { reran += 1; } }],
+        steps: [{ ...s, apply: () => { reran += 1; return Promise.resolve(); } }],
         targetMajor: 2,
       });
       expect(result.status).toBe("current");
