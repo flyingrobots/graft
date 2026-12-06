@@ -102,6 +102,17 @@ export interface DiscoveryOptions {
   readonly statDirectory?: (dir: string) => Promise<{ uid: number; gid: number; mode: number }>;
 }
 
+/**
+ * The converter's own install tree. A Homebrew binary under `<prefix>/Cellar`
+ * loads libraries from sibling formulae, so its tree is the prefix; otherwise
+ * it is the directory above the executable's `bin`.
+ */
+export function pdftotextInstallRoots(executable: string): string[] {
+  const cellar = executable.indexOf("/Cellar/");
+  if (cellar > 0) return [executable.slice(0, cellar)];
+  return [path.dirname(path.dirname(executable))];
+}
+
 const DEFAULT_TRUSTED_GIDS: readonly number[] = process.platform === "darwin" ? [80] : [];
 
 /**
@@ -225,6 +236,7 @@ class SandboxedPdfTextConverter implements PdfTextConverter {
     const result = await this.options.sandbox.run({
       executable,
       args: ["-enc", "UTF-8", "-", "-"],
+      installRoots: pdftotextInstallRoots(executable),
       sourceFormat: "pdf",
       input,
       limits,
@@ -307,6 +319,7 @@ class SandboxedPdfTextConverter implements PdfTextConverter {
       const r = await this.options.sandbox.run({
         executable,
         args: ["-v"],
+        installRoots: pdftotextInstallRoots(executable),
         sourceFormat: "pdf",
         input: PROBE_INPUT,
         limits: VERSION_LIMITS,
