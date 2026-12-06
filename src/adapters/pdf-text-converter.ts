@@ -64,6 +64,8 @@ export interface PdfTextConverterOptions {
    * so discovery's safety checks run every time. Wins over `executable`.
    */
   readonly locate?: () => Promise<string | null | PdftotextDiscovery>;
+  /** Discovery options (trusted uid and groups) applied to a `locate` result given as a string. */
+  readonly discovery?: DiscoveryOptions;
   /** Clock in milliseconds, for the probe retry interval. */
   readonly now?: () => number;
 }
@@ -197,8 +199,16 @@ class SandboxedPdfTextConverter implements PdfTextConverter {
   constructor(private readonly options: PdfTextConverterOptions) {}
 
   async convert(input: Uint8Array, limits: ConverterLimits): Promise<PdfTextResult> {
-    const located = this.options.locate ? await this.options.locate() : (this.options.executable ?? null);
-    const found = normalize(located);
+    let found: PdftotextDiscovery;
+    if (this.options.locate) {
+      const located = await this.options.locate();
+      // A located path given as a string is run through discovery's trust checks too.
+      found = typeof located === "string" ? await discoverPdftotext([located], this.options.discovery) : normalize(located);
+    } else {
+      // A static executable is trusted as given; see the option's documentation.
+      const fixed = this.options.executable ?? null;
+      found = fixed === null ? { outcome: "missing" } : { outcome: "found", executable: fixed };
+    }
     if (found.outcome !== "found") {
       return {
         outcome: "unavailable",
@@ -273,7 +283,7 @@ class SandboxedPdfTextConverter implements PdfTextConverter {
       this.known.set(key, entry);
     }
     const sha256 = await entry.sha256;
-    if (sha256 === null) this.known.delete(key);
+    // An unreadable file keeps its entry: the probe state still throttles and coalesces.
     const version = await this.versionOf(executable, entry);
     return { version: version ?? "unknown", sha256 };
   }
@@ -316,10 +326,8 @@ interface FileIdentity {
   lastFailedAt: number | null;
 }
 
-function normalize(located: string | null | PdftotextDiscovery): PdftotextDiscovery {
-  if (located === null) return { outcome: "missing" };
-  if (typeof located === "string") return { outcome: "found", executable: located };
-  return located;
+function normalize(located: null | PdftotextDiscovery): PdftotextDiscovery {
+  return located ?? { outcome: "missing" };
 }
 
 /** Path plus the file's identity-bearing metadata, or null when it cannot be statted. */
