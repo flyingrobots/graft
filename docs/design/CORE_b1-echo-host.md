@@ -1,4 +1,4 @@
----
+ reproducible registration on `d1701c13` shown by T4 ([#380](https://github.com/flyingrobots/graft/issues/380)): two clean generations are byte-identical |---
 title: "B1': the Graft Echo host"
 kind: design-packet
 status: draft

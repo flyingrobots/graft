@@ -1,7 +1,7 @@
 ---
 title: "B1' T4: register the generated package under the M03 scope"
 kind: design-packet
-status: draft
+status: landed
 legend: CORE
 source_issue: flyingrobots/graft#380
 parent: docs/design/CORE_b1-echo-host.md
