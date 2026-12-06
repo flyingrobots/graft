@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Capability-epoch invalidation (internal, G4.5)**: `createEpochCache` wraps
+  the policy cache and serves an artifact only if it was produced, and is
+  requested, under a grant epoch at or above its view's durable floor.
+  `raiseFloor` (revocation or scope narrowing) only rises, converges under
+  concurrent raises, survives restart, and turns every older artifact into a
+  miss with no payload; a put that raced a raise is never served. A quarantined
+  or mis-keyed floor record fails closed. Context and payload are copied to
+  plain data before use. Internal modules only; no public tool.
+
 - **Insufficient-history handling (internal, G7.5)**: `requireFeatureCoverage`
   turns the G7.4 feature verdict into typed errors. A claim the binding's
   continuity cannot support, such as a dead-symbol claim from a docs-only or
