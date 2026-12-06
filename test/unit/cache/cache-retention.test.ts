@@ -308,4 +308,44 @@ describe("cache retention and budgets (G4.8, #511)", () => {
       expect((await maintenance().plan(w.workspaceId, w.incarnationId)).status).toBe("quarantined");
     });
   });
+
+  describe("expiry and caller-owned options (review repairs)", () => {
+    it("a valid put after the TTL replaces the expired artifact and serves the new payload", async () => {
+      const w = await workspace({ ttlDays: 30 });
+      const cache = retained();
+      const env = envelope(w.docs(), "docs/a.md");
+      expect(await cache.put(w.docs(), "outlines", env, { v: "old" })).toEqual({ status: "created" });
+      nowMs = START + 31 * DAY;
+      expect(await cache.get(w.docs(), "outlines", env.artifactId)).toEqual({ status: "miss", reason: "expired" });
+      expect(await cache.put(w.docs(), "outlines", env, { v: "new" })).toEqual({ status: "created" });
+      expect(await cache.get(w.docs(), "outlines", env.artifactId)).toMatchObject({ status: "hit", payload: { v: "new" } });
+    });
+
+    it("an unexpired artifact is still kept and reported as existing", async () => {
+      const w = await workspace({ ttlDays: 30 });
+      const cache = retained();
+      const env = envelope(w.docs(), "docs/a.md");
+      await cache.put(w.docs(), "outlines", env, { v: "first" });
+      nowMs = START + 29 * DAY;
+      expect(await cache.put(w.docs(), "outlines", env, { v: "second" })).toEqual({ status: "exists" });
+      expect(await cache.get(w.docs(), "outlines", env.artifactId)).toMatchObject({ status: "hit", payload: { v: "first" } });
+    });
+
+    it("mutating the options object after construction does not change the budgets", async () => {
+      const w = await workspace();
+      const opts = { cache: epochCache(), root: home, now, viewBudgetBytes: 100_000, globalBudgetBytes: 100_000 };
+      const cache = createRetainedCache(opts);
+      const mutable = opts as { viewBudgetBytes?: number; globalBudgetBytes?: number };
+      mutable.viewBudgetBytes = 0;
+      mutable.globalBudgetBytes = Number.NaN;
+      expect(await cache.put(w.docs(), "outlines", envelope(w.docs(), "docs/a.md"), { n: 1 })).toEqual({ status: "created" });
+
+      const mopts = { root: home, now, pruner: createCachePruner({ root: home, now }), viewBudgetBytes: 100_000, globalBudgetBytes: 100_000 };
+      const maintenance = createCacheMaintenance(mopts);
+      const mm = mopts as { viewBudgetBytes?: number; globalBudgetBytes?: number };
+      mm.viewBudgetBytes = 0;
+      mm.globalBudgetBytes = 0;
+      expect(await maintenance.plan(w.workspaceId, w.incarnationId)).toEqual({ status: "selected", evict: [] });
+    });
+  });
 });
