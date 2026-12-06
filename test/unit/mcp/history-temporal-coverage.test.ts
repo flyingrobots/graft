@@ -58,6 +58,7 @@ describe("assessTemporal windowed claims", () => {
   it("orders equal commits as equal and no others", () => {
     const byCommit = cov({ from: { commit: "a" }, through: { commit: "b" } });
     expect(assessTemporal({ coverage: byCommit, claim: "windowed", from: { commit: "a" }, through: { commit: "b" } })).toBe("complete");
+    expect(assessTemporal({ coverage: byCommit, claim: "windowed", from: { commit: "x" }, through: { commit: "b" } })).toBe("unknown");
   });
   it("treats a missing request from as the beginning of history", () => {
     expect(win(c, undefined, T(10))).toBe("partial");
