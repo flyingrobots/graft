@@ -75,7 +75,9 @@ export class ProcessHost implements HostTransport {
       stdio: ["pipe", "pipe", stderrFile, "pipe"],
     });
     fs.closeSync(stderrFile);
-    this.child.stdout?.on("data", (chunk: Buffer) => this.onStdout(chunk));
+    this.child.stdout?.on("data", (chunk: Buffer) => {
+      this.onStdout(chunk);
+    });
     this.child.stdin?.on("error", () => undefined);
     this.control()?.on("error", () => undefined);
     this.child.on("exit", () => {
@@ -142,7 +144,10 @@ export class ProcessHost implements HostTransport {
         fs.rmSync(this.dir, { recursive: true, force: true });
         resolve();
       };
-      if (this.exited) return finish();
+      if (this.exited) {
+        finish();
+        return;
+      }
       this.child.once("exit", finish);
       this.child.stdin?.end();
       this.control()?.end();
@@ -157,6 +162,7 @@ export function nativeHost(binary: string): HostUnderTest {
     kind: "real",
     expected: NATIVE_IDENTITY,
     capabilities: { injectOutcomes: true },
+    realOnlyPending: true,
     create: (options) => Promise.resolve(new ProcessHost(binary, options)),
   };
 }

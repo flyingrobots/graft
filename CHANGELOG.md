@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Native host skeleton (internal, B1' T3)**: `native/graft-echo-host`, a Rust
+  binary that speaks `graft-echo-host/1` over stdin and stdout and passes the
+  framing, envelope, limits, occurrence, stage, compatibility, diagnostics and
+  authorization groups of the shared conformance suite through a process
+  transport. It reports its binary identity and the Echo pin `d1701c13`, owns
+  no history, and nothing in Graft starts it. The crash-recovery, ownership and
+  corruption groups stay pending (T7, T10).
+
 - **Host conformance suite and fake host (internal, B1' T2)**: a shared
   `graft-echo-host/1` conformance suite (`test/support/echo-host/`) drives a
   `HostTransport` interface, and a TypeScript fake host passes the framing,
