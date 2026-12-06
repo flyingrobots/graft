@@ -234,7 +234,9 @@ describe("capability-epoch invalidation", () => {
     const cache = epochCache();
     const wide = envelopeFor(w.src, "src/a.ts");
     await cache.put(w.src, "outlines", wide, { all: "source" });
-    expect(await cache.get(w.docs, "outlines", wide.artifactId)).toEqual({ status: "miss", reason: "absent" });
+    const crossView = await cache.get(w.docs, "outlines", wide.artifactId);
+    expect(crossView).toEqual({ status: "miss", reason: "view-mismatch" });
+    expect(JSON.stringify(crossView)).not.toContain("source");
     expect(await cache.get({ ...w.docs, workspaceViewId: w.srcView }, "outlines", wide.artifactId)).toMatchObject({ status: "miss" });
     const replaced = envelopeFor(w.src, "src/a.ts", 9999);
     expect(replaced.artifactId).not.toBe(wide.artifactId);
