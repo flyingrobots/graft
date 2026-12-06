@@ -4,7 +4,7 @@ import { RecordGenerationConflictError, type RecordReadResult } from "./record-s
 
 export type HistoryLifecycle = "active" | "paused";
 export type HistoryAvailability = "readable" | "unavailable" | "corrupt";
-export type PauseReason = "operator" | "authority-expired" | "corruption" | "consent-revoked";
+export type PauseReason = "operator" | "authority-expired" | "corruption" | "consent-revoked" | "consent-unverified";
 
 export interface HistoryScope {
   readonly root: string;
@@ -174,7 +174,7 @@ function isBinding(v: unknown): v is HistoryBinding {
   }
   if (lifecycle === "paused") {
     return (availability === "readable" || availability === "unavailable" || availability === "corrupt")
-      && (pauseReason === "operator" || pauseReason === "authority-expired" || pauseReason === "corruption" || pauseReason === "consent-revoked");
+      && (pauseReason === "operator" || pauseReason === "authority-expired" || pauseReason === "corruption" || pauseReason === "consent-revoked" || pauseReason === "consent-unverified");
   }
   return false;
 }
@@ -191,8 +191,18 @@ export interface HistoryBindingService {
   markCorrupt(key: HistoryBindingKey): Promise<void>;
 }
 
-/** Whether the workspace's cited consent authority is currently valid. */
-export type ConsentGate = (workspaceId: string, consentAuthorityRecordId: string) => Promise<boolean>;
+/** The incarnation and tracking scope a binding covers; consent is valid only for these. */
+export interface ConsentScope {
+  readonly incarnationId: string;
+  readonly trackingScopeId: string;
+}
+
+/** Whether the cited consent authority is currently valid for the workspace and scope. */
+export type ConsentGate = (
+  workspaceId: string,
+  consentAuthorityRecordId: string,
+  scope: ConsentScope,
+) => Promise<boolean>;
 
 export function createHistoryBindingService(
   repos: RecordRepositories,
@@ -286,8 +296,18 @@ export function createHistoryBindingService(
   }
 
   /** Re-check consent after an active write; if revoked meanwhile, pause the binding and refuse. */
-  async function fenceConsent(key: HistoryBindingKey, consentAuthorityRecordId: string): Promise<void> {
-    if (consentGate === undefined || await consentGate(key.workspaceId, consentAuthorityRecordId)) return;
+  async function fenceConsent(key: HistoryBindingKey, consentAuthorityRecordId: string, scope: ConsentScope): Promise<void> {
+    if (consentGate === undefined) return;
+    let ok: boolean;
+    try {
+      ok = await consentGate(key.workspaceId, consentAuthorityRecordId, scope);
+    } catch (error: unknown) {
+      // Consent could not be verified: fail closed, then surface the gate's error.
+      await mutate(key, (b) =>
+        b.lifecycle === "paused" ? undefined : { ...b, lifecycle: "paused", pauseReason: "consent-unverified" });
+      throw error;
+    }
+    if (ok) return;
     await mutate(key, (b) =>
       b.lifecycle === "paused" ? undefined : { ...b, lifecycle: "paused", pauseReason: "consent-revoked" });
     throw new Error("History binding consent authority was revoked concurrently; the binding is paused");
@@ -298,7 +318,7 @@ export function createHistoryBindingService(
       const problem = inputProblem(input);
       if (problem !== undefined) throw new Error(`Invalid history binding: ${problem}`);
       const key = { workspaceId: input.workspaceId, historyBindingId: input.historyBindingId };
-      if (consentGate !== undefined && !(await consentGate(input.workspaceId, input.consentAuthorityRecordId))) {
+      if (consentGate !== undefined && !(await consentGate(input.workspaceId, input.consentAuthorityRecordId, input))) {
         throw new Error("Refusing to activate: consent authority is not valid");
       }
       const storeKey = { historyStoreId: input.historyStoreId };
@@ -345,7 +365,7 @@ export function createHistoryBindingService(
         throw error;
       }
       // Fence: a revoke may have landed between the check and the write above.
-      await fenceConsent(key, input.consentAuthorityRecordId);
+      await fenceConsent(key, input.consentAuthorityRecordId, input);
     },
 
     async storeOwner(historyStoreId) {
@@ -385,8 +405,13 @@ export function createHistoryBindingService(
       });
     },
 
-    pause: (key, reason = "operator") => mutate(key, (b) =>
-      b.lifecycle === "paused" ? undefined : { ...b, lifecycle: "paused", pauseReason: reason }),
+    // A revocation reason replaces a weaker pause reason, but never clears a pause or masks corruption.
+    pause: (key, reason = "operator") => mutate(key, (b) => {
+      if (b.lifecycle !== "paused") return { ...b, lifecycle: "paused", pauseReason: reason };
+      const upgrade = reason === "consent-revoked"
+        && (b.pauseReason === "operator" || b.pauseReason === "authority-expired" || b.pauseReason === "consent-unverified");
+      return upgrade ? { ...b, pauseReason: reason } : undefined;
+    }),
 
     async resume(key, options) {
       if (options?.authorityExpiresAt !== undefined && !isIso(options.authorityExpiresAt)) {
@@ -395,7 +420,7 @@ export function createHistoryBindingService(
       if (consentGate !== undefined) {
         const current = await read(key);
         if (current.status === "ok"
-          && !(await consentGate(key.workspaceId, current.data.consentAuthorityRecordId))) {
+          && !(await consentGate(key.workspaceId, current.data.consentAuthorityRecordId, current.data))) {
           throw new Error("History binding consent authority is not valid; refusing to resume");
         }
       }
@@ -410,7 +435,7 @@ export function createHistoryBindingService(
         return { ...rest, lifecycle: "active" } as HistoryBinding;
       });
       const after = await read(key);
-      if (after.status === "ok") await fenceConsent(key, after.data.consentAuthorityRecordId);
+      if (after.status === "ok") await fenceConsent(key, after.data.consentAuthorityRecordId, after.data);
     },
 
     markUnavailable: (key) => mutate(key, (b) =>

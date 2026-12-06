@@ -3,13 +3,12 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
-import { createHistoryBindingService } from "./history-binding.js";
+import { createHistoryBindingService, type ConsentScope } from "./history-binding.js";
 import type { ConsentAuthorityKey, JsonObject, RecordRepositories } from "./record-repositories.js";
 import { RecordGenerationConflictError, type RecordReadResult, type RecordStore } from "./record-store.js";
 
 const RECEIPT_ID = /^[a-z][a-z0-9_]{2,127}$/;
-const BINDING_FILE = /^(hb_[a-z0-9]+)\.json$/;
-const RECEIPT_FILE = /^([a-z][a-z0-9_]{2,127})\.json$/;
+const RECEIPT_FILE = /^([a-z][a-z0-9_]{2,127})\.json(\.quarantine\..+)?$/;
 const RETRIES = 50;
 const DAY_MS = 86_400_000;
 
@@ -42,7 +41,7 @@ export interface AuditReceipt extends JsonObject {
 
 export type VerifyResult =
   | { readonly valid: true }
-  | { readonly valid: false; readonly reason: "ABSENT" | "REVOKED" | "QUARANTINED" };
+  | { readonly valid: false; readonly reason: "ABSENT" | "REVOKED" | "QUARANTINED" | "SCOPE_MISMATCH" };
 
 export type PruneResult =
   | { readonly prunable: true }
@@ -66,13 +65,13 @@ export interface ReconcileReport {
 export interface ConsentAuthority {
   grant(input: GrantInput): Promise<void>;
   get(key: ConsentAuthorityKey): Promise<RecordReadResult<ConsentAuthorityRecord>>;
-  verify(workspaceId: string, consentAuthorityRecordId: string): Promise<VerifyResult>;
+  verify(workspaceId: string, consentAuthorityRecordId: string, scope?: ConsentScope): Promise<VerifyResult>;
   /** Marks the authority revoked, then pauses every binding that cites it. Idempotent. */
   revoke(key: ConsentAuthorityKey): Promise<void>;
   /** Startup repair: pauses active bindings whose authority is no longer valid. */
   reconcile(workspaceId: string): Promise<ReconcileReport>;
   /** Pass as the history binding service's consent gate. */
-  readonly gate: (workspaceId: string, consentAuthorityRecordId: string) => Promise<boolean>;
+  readonly gate: (workspaceId: string, consentAuthorityRecordId: string, scope: ConsentScope) => Promise<boolean>;
   checkPrunable(key: ConsentAuthorityKey): Promise<PruneResult>;
   recordAudit(receipt: AuditReceipt): Promise<void>;
   residualRecords(workspaceId: string): Promise<readonly ResidualRecord[]>;
@@ -143,27 +142,32 @@ export function createConsentAuthority(options: ConsentAuthorityOptions): Consen
     return { status: "ok", generation: result.generation, data: result.data };
   }
 
-  async function verify(workspaceId: string, consentAuthorityRecordId: string): Promise<VerifyResult> {
+  async function verify(workspaceId: string, consentAuthorityRecordId: string, scope?: ConsentScope): Promise<VerifyResult> {
     if (!isTyped(workspaceId, "workspace") || !isTyped(consentAuthorityRecordId, "consentAuthority")) {
       return { valid: false, reason: "ABSENT" };
     }
     const r = await read({ workspaceId, consentAuthorityRecordId });
     if (r.status === "absent") return { valid: false, reason: "ABSENT" };
     if (r.status === "quarantined") return { valid: false, reason: "QUARANTINED" };
-    return r.data.state === "granted" ? { valid: true } : { valid: false, reason: "REVOKED" };
+    if (r.data.state !== "granted") return { valid: false, reason: "REVOKED" };
+    if (scope !== undefined
+      && (r.data.incarnationId !== scope.incarnationId || r.data.trackingScopeId !== scope.trackingScopeId)) {
+      return { valid: false, reason: "SCOPE_MISMATCH" };
+    }
+    return { valid: true };
   }
 
   /** Bindings of a workspace, each with the authority it cites (undefined when unreadable). */
   async function workspaceBindings(workspaceId: string): Promise<{ id: string; cites: string | undefined }[]> {
-    const names = await store.listNames(`workspaces/${workspaceId}/history-bindings`);
+    const listed = await repos.historyBindingIds(workspaceId);
     const out: { id: string; cites: string | undefined }[] = [];
-    for (const name of names) {
-      const id = BINDING_FILE.exec(name)?.[1];
-      if (id === undefined) continue;
+    for (const id of listed.ids) {
       const r = await repos.historyBindings.get({ workspaceId, historyBindingId: id });
       const cites = r.status === "ok" ? r.data["consentAuthorityRecordId"] : undefined;
       out.push({ id, cites: typeof cites === "string" ? cites : undefined });
     }
+    // A quarantined binding may still cite this authority: it is a blocker, never ignorable.
+    for (const id of listed.quarantined) out.push({ id, cites: undefined });
     return out;
   }
 
@@ -176,7 +180,8 @@ export function createConsentAuthority(options: ConsentAuthorityOptions): Consen
       const key = { workspaceId, historyBindingId: b.id };
       const q = await bindings.query(key);
       if (q.status === "quarantined") { unreadable.push(b.id); continue; }
-      if (q.status === "absent" || q.binding.lifecycle === "paused") continue;
+      if (q.status === "absent") continue;
+      if (q.binding.lifecycle === "paused" && q.binding.pauseReason === "consent-revoked") continue;
       await bindings.pause(key, "consent-revoked");
       paused.push(b.id);
     }
@@ -210,7 +215,7 @@ export function createConsentAuthority(options: ConsentAuthorityOptions): Consen
 
     get: read,
     verify,
-    gate: async (workspaceId, id) => (await verify(workspaceId, id)).valid,
+    gate: async (workspaceId, id, scope) => (await verify(workspaceId, id, scope)).valid,
 
     async revoke(key) {
       for (let attempt = 0; attempt < RETRIES; attempt += 1) {
@@ -265,11 +270,20 @@ export function createConsentAuthority(options: ConsentAuthorityOptions): Consen
 
     async residualRecords(workspaceId) {
       const out: ResidualRecord[] = [];
+      const seen = new Set<string>();
       for (const name of await store.listNames("consent")) {
-        const id = RECEIPT_FILE.exec(name)?.[1];
+        const m = RECEIPT_FILE.exec(name);
+        const id = m?.[1];
         if (id === undefined) continue;
+        if (m?.[2] !== undefined) {
+          // A quarantined sibling: its workspace and retention cannot be read.
+          if (!seen.has(id)) { seen.add(id); out.push({ kind: "consent-audit-unreadable", receiptId: id }); }
+          continue;
+        }
         const r = await repos.receipts.get({ receiptId: id });
         if (r.status === "quarantined" || (r.status === "ok" && !isReceipt(r.data))) {
+          if (seen.has(id)) continue;
+          seen.add(id);
           out.push({ kind: "consent-audit-unreadable", receiptId: id });
         } else if (r.status === "ok" && isReceipt(r.data) && r.data.workspaceId === workspaceId) {
           out.push({ kind: "consent-audit", retentionDays: r.data.retentionDays, containsAbsolutePaths: false });

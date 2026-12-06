@@ -31,20 +31,25 @@ describe("consent authority records", () => {
     return { store, repos, consent, bindings };
   };
 
-  const grantInput = (over: Partial<{ consentAuthorityRecordId: string; workspaceId: string }> = {}) => ({
-    consentAuthorityRecordId: generateTypedId("consentAuthority"),
-    workspaceId: ws,
-    incarnationId: generateTypedId("incarnation"),
-    trackingScopeId: generateTypedId("trackingScope"),
-    ...over,
-  });
+  const scopes = new Map<string, { incarnationId: string; trackingScopeId: string }>();
+  const grantInput = (over: Partial<{ consentAuthorityRecordId: string; workspaceId: string }> = {}) => {
+    const g = {
+      consentAuthorityRecordId: generateTypedId("consentAuthority"),
+      workspaceId: ws,
+      incarnationId: generateTypedId("incarnation"),
+      trackingScopeId: generateTypedId("trackingScope"),
+      ...over,
+    };
+    scopes.set(g.consentAuthorityRecordId, { incarnationId: g.incarnationId, trackingScopeId: g.trackingScopeId });
+    return g;
+  };
 
   const bindingInput = (consentAuthorityRecordId: string, workspaceId = ws): HistoryBindingInput => ({
     historyBindingId: generateTypedId("historyBinding"),
     historyStoreId: generateTypedId("historyStore"),
     workspaceId,
-    incarnationId: generateTypedId("incarnation"),
-    trackingScopeId: generateTypedId("trackingScope"),
+    incarnationId: scopes.get(consentAuthorityRecordId)?.incarnationId ?? generateTypedId("incarnation"),
+    trackingScopeId: scopes.get(consentAuthorityRecordId)?.trackingScopeId ?? generateTypedId("trackingScope"),
     scope: { root: "docs/", include: ["**/*"], exclude: [] },
     storage: "graft-managed",
     provider: { kind: "echo-native", adapter: "echo" },
@@ -248,8 +253,8 @@ describe("consent authority records", () => {
     await consent.grant(g);
     const key = { workspaceId: ws, consentAuthorityRecordId: g.consentAuthorityRecordId };
     let checks = 0;
-    const racing = async (w: string, id: string): Promise<boolean> => {
-      const ok = await consent.gate(w, id);
+    const racing = async (w: string, id: string, sc: { incarnationId: string; trackingScopeId: string }): Promise<boolean> => {
+      const ok = await consent.gate(w, id, sc);
       checks += 1;
       if (checks === 1) await consent.revoke(key); // lands after the check, before the write
       return ok;
@@ -273,8 +278,8 @@ describe("consent authority records", () => {
     const bk = { workspaceId: ws, historyBindingId: b.historyBindingId };
     await createHistoryBindingService(repos, () => NOW).pause(bk);
     let checks = 0;
-    const racing = async (w: string, id: string): Promise<boolean> => {
-      const ok = await consent.gate(w, id);
+    const racing = async (w: string, id: string, sc: { incarnationId: string; trackingScopeId: string }): Promise<boolean> => {
+      const ok = await consent.gate(w, id, sc);
       checks += 1;
       if (checks === 1) await consent.revoke(key);
       return ok;
@@ -299,5 +304,98 @@ describe("consent authority records", () => {
     const residual = await consent.residualRecords(ws);
     expect(residual).toHaveLength(1);
     expect(residual[0]?.kind).toBe("consent-audit-unreadable");
+  });
+
+  it("does not let consent for one incarnation and tracking scope authorize another", async () => {
+    const { consent, bindings } = open();
+    const g = grantInput();
+    await consent.grant(g);
+    const other = { ...bindingInput(g.consentAuthorityRecordId), trackingScopeId: generateTypedId("trackingScope") };
+    await expect(bindings.activate(other)).rejects.toThrow(/consent/i);
+    const otherInc = { ...bindingInput(g.consentAuthorityRecordId), incarnationId: generateTypedId("incarnation") };
+    await expect(bindings.activate(otherInc)).rejects.toThrow(/consent/i);
+    const own = bindingInput(g.consentAuthorityRecordId);
+    await bindings.activate(own);
+    const bk = { workspaceId: ws, historyBindingId: own.historyBindingId };
+    await bindings.pause(bk);
+    await bindings.resume(bk);
+  });
+
+  it("never prunes an authority while a quarantined binding might cite it, and reports it unreadable", async () => {
+    const { consent, bindings } = open();
+    const g = grantInput();
+    await consent.grant(g);
+    const b = bindingInput(g.consentAuthorityRecordId);
+    await bindings.activate(b);
+    fs.writeFileSync(path.join(storeRoot, "workspaces", ws, "history-bindings", `${b.historyBindingId}.json`), "{ not json");
+    const fresh = open();
+    await fresh.repos.historyBindings.get({ workspaceId: ws, historyBindingId: b.historyBindingId }); // quarantines it
+    const key = { workspaceId: ws, consentAuthorityRecordId: g.consentAuthorityRecordId };
+    for (let i = 0; i < 2; i += 1) {
+      expect(await fresh.consent.checkPrunable(key)).toEqual({
+        prunable: false, reason: "BINDING_UNREADABLE", historyBindingIds: [b.historyBindingId],
+      });
+    }
+    expect((await fresh.consent.reconcile(ws)).unreadable).toEqual([b.historyBindingId]);
+  });
+
+  it("refuses to recreate a quarantined authority as active", async () => {
+    const { consent } = open();
+    const g = grantInput();
+    await consent.grant(g);
+    const file = path.join(storeRoot, "workspaces", ws, "consent-authority", `${g.consentAuthorityRecordId}.json`);
+    fs.writeFileSync(file, "{ not json");
+    const fresh = open();
+    expect((await fresh.consent.get({ workspaceId: ws, consentAuthorityRecordId: g.consentAuthorityRecordId })).status)
+      .toBe("quarantined");
+    await expect(fresh.consent.grant(g)).rejects.toThrow();
+    expect((await fresh.consent.verify(ws, g.consentAuthorityRecordId)).valid).toBe(false);
+  });
+
+  it("persists the consent-revoked reason on an operator-paused binding without resuming it", async () => {
+    const { consent, bindings } = open();
+    const g = grantInput();
+    await consent.grant(g);
+    const b = bindingInput(g.consentAuthorityRecordId);
+    await bindings.activate(b);
+    const bk = { workspaceId: ws, historyBindingId: b.historyBindingId };
+    await bindings.pause(bk);
+    await consent.revoke({ workspaceId: ws, consentAuthorityRecordId: g.consentAuthorityRecordId });
+    const q = await bindings.query(bk);
+    expect(q.status === "readable" && q.frozen).toBe(true);
+    expect(q.status === "readable" && q.binding.lifecycle).toBe("paused");
+    expect(q.status === "readable" && q.binding.pauseReason).toBe("consent-revoked");
+  });
+
+  it("keeps reporting a quarantined receipt on later calls", async () => {
+    const { consent } = open();
+    const g = grantInput();
+    await consent.grant(g);
+    const r = receipt(g.consentAuthorityRecordId);
+    await consent.recordAudit(r);
+    fs.writeFileSync(path.join(storeRoot, "consent", `${r.receiptId}.json`), "{ not json");
+    const want = [{ kind: "consent-audit-unreadable", receiptId: r.receiptId }];
+    expect(await consent.residualRecords(ws)).toEqual(want);
+    expect(await consent.residualRecords(ws)).toEqual(want);
+    expect(await open().consent.residualRecords(ws)).toEqual(want);
+  });
+
+  it("pauses a binding whose consent gate rejects after the write", async () => {
+    const { repos, consent } = open();
+    const g = grantInput();
+    await consent.grant(g);
+    const b = bindingInput(g.consentAuthorityRecordId);
+    let checks = 0;
+    const flaky = async (w: string, id: string, sc: { incarnationId: string; trackingScopeId: string }): Promise<boolean> => {
+      checks += 1;
+      if (checks === 2) throw new Error("gate unavailable");
+      return consent.gate(w, id, sc);
+    };
+    const bindings = createHistoryBindingService(repos, () => NOW, flaky);
+    await expect(bindings.activate(b)).rejects.toThrow(/gate unavailable/);
+    const q = await createHistoryBindingService(repos, () => NOW)
+      .query({ workspaceId: ws, historyBindingId: b.historyBindingId });
+    expect(q.status === "readable" && q.frozen).toBe(true);
+    expect(q.status === "readable" && q.binding.lifecycle).toBe("paused");
   });
 });

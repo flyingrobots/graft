@@ -35,6 +35,8 @@ interface Spec<K> {
   readonly path: (key: K) => string;
   /** Identity fields the record must carry, equal to the path's IDs. */
   readonly identity: (key: K) => Readonly<Record<string, string>>;
+  /** Refuse to create over an ID whose record was quarantined (it may hold a revocation). */
+  readonly failClosedCreate?: boolean;
 }
 
 function build<K, D extends JsonObject>(store: RecordStore, spec: Spec<K>): MutableRepository<K, D> {
@@ -50,7 +52,7 @@ function build<K, D extends JsonObject>(store: RecordStore, spec: Spec<K>): Muta
     async create(key, data) {
       const rel = spec.path(key);
       assertIdentity(key, data);
-      return store.write(rel, data, { expectedGeneration: 0 });
+      return store.write(rel, data, { expectedGeneration: 0, failClosedOnQuarantine: spec.failClosedCreate === true });
     },
     async update(key, data, expectedGeneration) {
       const rel = spec.path(key);
@@ -197,6 +199,7 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
       path: (k) =>
         `workspaces/${typedId("workspace", k.workspaceId)}/consent-authority/${typedId("consentAuthority", k.consentAuthorityRecordId)}.json`,
       identity: (k) => ({ workspaceId: k.workspaceId, consentAuthorityRecordId: k.consentAuthorityRecordId }),
+      failClosedCreate: true,
     }),
     operations: build<OperationKey, JsonObject>(store, {
       path: (k) => `operations/${typedId("operationPlan", k.operationId)}.json`,
