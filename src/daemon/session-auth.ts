@@ -113,6 +113,12 @@ export class SessionGrantRegistry {
   epochOf(grantId: string): number | undefined {
     return this.byId.get(grantId)?.epoch;
   }
+
+  /** The roots a grant was issued, or undefined for an unknown grant. Daemon-side bookkeeping only. */
+  rootsOf(grantId: string): readonly string[] | undefined {
+    const record = this.byId.get(grantId);
+    return record === undefined ? undefined : [...record.roots];
+  }
 }
 
 export type SocketRestrictionResult =
