@@ -140,6 +140,26 @@ describe("record repositories", () => {
     expect(listAll(storeRoot)).toEqual([`exclusions/${path.basename(qPath)}`]);
   });
 
+  it("keeps refusing after get() quarantined the registry, until an operator clears the quarantine", async () => {
+    const dir = path.join(storeRoot, "exclusions");
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(dir, "workspaces.json"), "{not json", { mode: 0o600 });
+    const repos = open();
+    const first = await repos.exclusions.get();
+    expect(first.status).toBe("quarantined");
+    const before = listAll(storeRoot);
+
+    await expect(repos.exclusions.exclude(ws)).rejects.toBeInstanceOf(ExclusionRegistryQuarantinedError);
+    await expect(repos.exclusions.include(ws)).rejects.toBeInstanceOf(ExclusionRegistryQuarantinedError);
+    await expect(repos.exclusions.get()).rejects.toBeInstanceOf(ExclusionRegistryQuarantinedError);
+    await expect(open().exclusions.exclude(ws)).rejects.toBeInstanceOf(ExclusionRegistryQuarantinedError);
+    expect(listAll(storeRoot)).toEqual(before);
+
+    for (const f of fs.readdirSync(dir)) if (f.includes(".quarantine.")) fs.rmSync(path.join(dir, f));
+    await repos.exclusions.exclude(ws);
+    expect((await repos.exclusions.get()).status).toBe("ok");
+  });
+
   it("propagates a non-conflict write failure from an exclusion change", async () => {
     const real = createRecordStore({ root: storeRoot });
     const boom = new Error("disk on fire");

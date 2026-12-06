@@ -86,7 +86,7 @@ export interface RecordRepositories {
 
 /** The exclusion registry is a deny list; a corrupt one must not be treated as empty. */
 export class ExclusionRegistryQuarantinedError extends Error {
-  constructor(readonly quarantinePath: string, readonly reason: string) {
+  constructor(readonly quarantinePath: string, readonly reason = "quarantine file present") {
     super(`Exclusion registry is corrupt and was quarantined at ${quarantinePath}; refusing to change exclusions`);
     this.name = "ExclusionRegistryQuarantinedError";
   }
@@ -114,8 +114,15 @@ function appendOnly<K, D extends JsonObject>(repo: MutableRepository<K, D>): Key
 }
 
 export function createRecordRepositories(store: RecordStore): RecordRepositories {
+  /** Refuse while any quarantined registry exists; only an operator removing it clears this. */
+  async function refuseIfQuarantined(): Promise<void> {
+    const leftover = await store.findQuarantine(EXCLUSION_PATH);
+    if (leftover !== undefined) throw new ExclusionRegistryQuarantinedError(leftover);
+  }
+
   async function changeExclusions(workspaceId: string, add: boolean): Promise<void> {
     typedId("workspace", workspaceId);
+    await refuseIfQuarantined();
     for (let attempt = 0; attempt < EXCLUSION_RETRIES; attempt += 1) {
       const current = await store.read(EXCLUSION_PATH, isExclusionRegistry);
       if (current.status === "quarantined") {
@@ -165,7 +172,11 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
       identity: (k) => ({ receiptId: k.receiptId }),
     })),
     exclusions: {
-      get: async () => store.read(EXCLUSION_PATH, isExclusionRegistry),
+      get: async () => {
+        await refuseIfQuarantined();
+        const result = await store.read(EXCLUSION_PATH, isExclusionRegistry);
+        return result;
+      },
       exclude: (id) => changeExclusions(id, true),
       include: (id) => changeExclusions(id, false),
     },

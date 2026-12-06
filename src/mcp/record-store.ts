@@ -31,6 +31,8 @@ export interface RecordStoreOptions {
 
 export interface RecordStore {
   read<T>(relPath: string, guard: (value: unknown) => value is T): Promise<RecordReadResult<T>>;
+  /** Path of a `<name>.quarantine.*` sibling of the record, if any exists. */
+  findQuarantine(relPath: string): Promise<string | undefined>;
   write(
     relPath: string,
     data: unknown,
@@ -224,6 +226,20 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
         if (again.status !== "invalid") return again;
         return quarantine(file, again.reason);
       });
+    },
+
+    async findQuarantine(relPath) {
+      const { file } = resolveRecord(relPath);
+      const prefix = `${path.basename(file)}.quarantine.`;
+      let names: string[];
+      try {
+        names = await fsp.readdir(path.dirname(file));
+      } catch (error: unknown) {
+        if (hasErrorCode(error, "ENOENT")) return undefined;
+        throw error;
+      }
+      const found = names.filter((n) => n.startsWith(prefix)).sort()[0];
+      return found === undefined ? undefined : path.join(path.dirname(file), found);
     },
 
     async write(relPath, data, { expectedGeneration }) {
