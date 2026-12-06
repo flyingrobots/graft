@@ -4,8 +4,6 @@
 //   --write       regenerate the committed file
 //   --reproduce   generate twice from clean roots and target directories and
 //                 require both to equal each other and the committed file
-//   (default)     --reproduce without the second clean build is not offered:
-//                 the check mode below does one clean build and compares.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

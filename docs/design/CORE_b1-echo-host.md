@@ -1,4 +1,4 @@
- reproducible registration on `d1701c13` shown by T4 ([#380](https://github.com/flyingrobots/graft/issues/380)): two clean generations are byte-identical |---
+---
 title: "B1': the Graft Echo host"
 kind: design-packet
 status: draft
@@ -291,7 +291,7 @@ The tasks below each have one outcome, so Taskalisk can schedule and verify them
 | T1 | Specify the Graft Echo host protocol v1 | A JSON Schema and test vectors define the envelope, `hello`, limits, response model, refusal codes, occurrence and stage fields. | Packet |
 | T2 | Build the shared host conformance suite on a fake host | The Table 5 cases that a fake can model pass against a TypeScript fake host behind a transport interface. | T1 |
 | T3 | Create the native host skeleton | A pinned Rust host binary passes the framing, envelope, limits, compatibility and diagnostics groups of the suite through a process transport. | T2; Final |
-| T4 | Register the generated package under the M03 scope | The host installs the Wesley-generated package through `register_contract_package`, reproducibly on the chosen pin (the evidence P0-A still lacks), and reports its identity in `hello`. | T3 |
+| T4 | Register the generated package under the M03 scope | The host installs the Wesley-generated package through `register_contract_package`, reproducibly on the chosen pin (the evidence P0-A still lacks), and reports its identity in `hello`. Evidence: reproducible registration on `d1701c13` shown by T4 ([#380](https://github.com/flyingrobots/graft/issues/380)): two clean generations are byte-identical. | T3 |
 | T5 | Forbid hand-written rules with a build check | The authorship check fails on seeded rule, observer, forbidden-method and regeneration violations and passes on the clean tree. | T4 |
 | T6 | Give each operation a durable occurrence | Occurrence binding, `occurrence-conflict` refusal and a status operation pass the occurrence and stages groups, proved with a generated mutation. | T4 |
 | T7 | Recover occurrences after a host crash | Crash-injection and corruption cases recover each outcome, report `indeterminate`, or fail closed, with no duplicate effect and no empty history. | T6 |
