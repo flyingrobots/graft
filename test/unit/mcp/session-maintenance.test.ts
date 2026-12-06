@@ -29,7 +29,7 @@ describe("session-bound maintenance", () => {
 
   const iso = (minutes: number): string => new Date(clock.getTime() + minutes * 60_000).toISOString();
 
-  const open = (hooks?: { afterSessionRead?: () => Promise<void> }) => {
+  const open = (hooks?: { afterSessionRead?: () => Promise<void>; afterAuthorizingWrite?: () => Promise<void> }) => {
     const store = createRecordStore({ root: home });
     const repos = createRecordRepositories(store);
     const consent = createConsentAuthority({ store, repos, now: () => clock });
@@ -255,5 +255,48 @@ describe("session-bound maintenance", () => {
     const inheritedUpdate = Object.create({ sessionId: sid }) as Record<string, unknown>;
     Object.assign(inheritedUpdate, key, { update: later(5) });
     await expect(o.sessions.update(inheritedUpdate as never)).rejects.toThrow(/session/i);
+  });
+
+  it("applies the payload that was validated even if the caller mutates it during an await", async () => {
+    const { key } = await activate();
+    await open().sessions.openSession({ ...key, sessionId: sid, expiresAt: iso(30) });
+    const update = later(5);
+    const racing = open({
+      afterSessionRead: async () => {
+        (update.watermark as { observedAt: string }).observedAt = "not-a-time";
+        (update.coverage as { continuity: string }).continuity = "bogus";
+      },
+    });
+    // The mutation lands after validation; the validated copy is what is applied.
+    const copy = structuredClone(update);
+    await racing.sessions.update({ ...key, sessionId: sid, update });
+    expect(await watermarkOf(key)).toBe(copy.watermark.observedAt);
+    const q = await open().bindings.query(key);
+    expect(q.status === "readable" && q.binding.coverage.continuity).toBe("continuous");
+  });
+
+  it("refuses an update whose session expires before the authorizing write lands", async () => {
+    const { key } = await activate();
+    const before = await watermarkOf(key);
+    await open().sessions.openSession({ ...key, sessionId: sid, expiresAt: iso(30) });
+    const racing = open({ afterAuthorizingWrite: async () => { clock = new Date(clock.getTime() + 31 * 60_000); } });
+    expect(await codeOf(racing.sessions.update({ ...key, sessionId: sid, update: later(5) }))).toBe("SESSION_EXPIRED");
+    expect(await watermarkOf(key)).toBe(before);
+  });
+
+  it("refuses an update when the consent authority is revoked but the binding is still active", async () => {
+    const { key, binding } = await activate();
+    const before = await watermarkOf(key);
+    await open().sessions.openSession({ ...key, sessionId: sid, expiresAt: iso(30) });
+    // An interrupted revoke: the authority is persisted as revoked, the binding was never paused.
+    const repos = createRecordRepositories(createRecordStore({ root: home }));
+    const ck = { workspaceId: ws, consentAuthorityRecordId: binding.consentAuthorityRecordId };
+    const cur = await repos.consentAuthorities.get(ck);
+    if (cur.status !== "ok") throw new Error("setup");
+    await repos.consentAuthorities.update(ck, { ...cur.data, state: "revoked", revokedAt: iso(0) }, cur.generation);
+    const q = await open().bindings.query(key);
+    expect(q.status === "readable" && q.binding.lifecycle).toBe("active");
+    expect(await codeOf(open().sessions.update({ ...key, sessionId: sid, update: later(5) }))).toBe("CONSENT_REVOKED");
+    expect(await watermarkOf(key)).toBe(before);
   });
 });

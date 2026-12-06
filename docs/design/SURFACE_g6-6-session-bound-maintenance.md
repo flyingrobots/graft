@@ -47,9 +47,17 @@ binding, an update is refused and history stays frozen but readable.
   malformed payload is refused without advancing the session record.
 - The expiry window: a session is live while `expiresAt` is later than now;
   at `expiresAt` it counts as expired. `expiresAt` must be a future ISO time
-  at open, and a renewal sets a new `expiresAt`. An expiry is checked at the
-  authorizing read and write only; an update authorized just before expiry
-  may land after it, and the binding's own authority expiry still applies.
+  at open, and a renewal sets a new `expiresAt`. Expiry is checked at the
+  authorizing read and again after the authorizing write lands; the clock
+  reading after the write defines authorization, so an update whose session
+  expired before the write landed is refused. The only remaining window is
+  the binding write that follows that final check, and the binding's own
+  authority expiry still applies.
+- Before the authorizing write, the binding must be active and its consent
+  authority must verify for the binding's scope; an interrupted revocation
+  (authority revoked, binding not yet paused) refuses with `CONSENT_REVOKED`.
+- The payload is copied as plain data and validated once; only the copy
+  reaches the binding service.
 - `hooks.afterSessionRead` is a test seam between the read and the CAS.
 
 ## Acceptance criteria

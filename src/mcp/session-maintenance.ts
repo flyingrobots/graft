@@ -9,7 +9,7 @@ import { RecordGenerationConflictError, RecordQuarantinedError, createRecordStor
 
 export type SessionMaintenanceErrorCode =
   | "NOT_REGISTERED" | "WRONG_MODE" | "QUARANTINED" | "BINDING_NOT_ACTIVE"
-  | "NO_SESSION" | "SESSION_MISMATCH" | "SESSION_CLOSED" | "SESSION_EXPIRED" | "SESSION_HELD" | "CONTENDED";
+  | "NO_SESSION" | "SESSION_MISMATCH" | "SESSION_CLOSED" | "SESSION_EXPIRED" | "SESSION_HELD" | "CONTENDED" | "CONSENT_REVOKED";
 
 export class SessionMaintenanceError extends Error {
   constructor(readonly code: SessionMaintenanceErrorCode, message: string) {
@@ -40,7 +40,11 @@ export interface SessionMaintenanceOptions {
   readonly root: string;
   readonly now: () => Date;
   /** Test seam: runs after each session read and before it is validated and authorized. */
-  readonly hooks?: { readonly afterSessionRead?: () => Promise<void> };
+  readonly hooks?: {
+    readonly afterSessionRead?: () => Promise<void>;
+    /** Test seam: runs after the authorizing write lands and before expiry is rechecked. */
+    readonly afterAuthorizingWrite?: () => Promise<void>;
+  };
 }
 
 interface SessionRecord {
@@ -186,9 +190,13 @@ export function createSessionMaintenance(options: SessionMaintenanceOptions): Se
     const k = parseKey(input);
     const sessionId = parseSessionId(input);
     const change = ownString(input, "update");
-    if (!isObject(change) || !isWatermark(change["watermark"]) || !isCoverage(change["coverage"])) {
+    // Detach the payload as plain data so a caller cannot change it during later awaits.
+    let snapshot: unknown;
+    try { snapshot = isObject(change) ? structuredClone({ watermark: change["watermark"], coverage: change["coverage"] }) : undefined; } catch { snapshot = undefined; }
+    if (!isObject(snapshot) || !isWatermark(snapshot["watermark"]) || !isCoverage(snapshot["coverage"])) {
       throw new Error("Invalid history update");
     }
+    const payload: HistoryUpdate = { watermark: snapshot["watermark"], coverage: snapshot["coverage"] };
     for (let attempt = 0; attempt < RETRIES; attempt += 1) {
       await requireSessionBound(k);
       const current = await readSession(k);
@@ -199,9 +207,21 @@ export function createSessionMaintenance(options: SessionMaintenanceOptions): Se
       if (held.sessionId !== sessionId) throw new SessionMaintenanceError("SESSION_MISMATCH", "Another session holds this binding");
       if (held.state === "closed") throw new SessionMaintenanceError("SESSION_CLOSED", "The session is closed");
       if (expiredAt(held)) throw new SessionMaintenanceError("SESSION_EXPIRED", "The session has expired");
+      // An interrupted revoke leaves the binding active: refuse while its authority does not verify.
+      // Other states are left to the binding service, which refuses them.
+      const queried = await bindings.query(k);
+      if (queried.status === "readable") {
+        const { consentAuthorityRecordId, incarnationId, trackingScopeId } = queried.binding;
+        if (!(await consent.gate(k.workspaceId, consentAuthorityRecordId, { incarnationId, trackingScopeId }))) {
+          throw new SessionMaintenanceError("CONSENT_REVOKED", "The binding's consent authority is not valid");
+        }
+      }
       // Authorize by compare-and-set: a close or renewal that landed since the read fails it.
       if (await put(k, { ...held, sequence: held.sequence + 1 }, current.generation)) {
-        await bindings.update(k, { watermark: change["watermark"], coverage: change["coverage"] });
+        await options.hooks?.afterAuthorizingWrite?.();
+        // Authorization is defined by this clock reading, taken after the write has landed.
+        if (expiredAt(held)) throw new SessionMaintenanceError("SESSION_EXPIRED", "The session expired before authorization landed");
+        await bindings.update(k, payload);
         return;
       }
     }
