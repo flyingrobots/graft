@@ -360,4 +360,136 @@ describe("G8.9 migration completion", () => {
       );
     });
   });
+
+  describe("rollback restore fence (#473)", () => {
+    const two = (): MigrationStep => ({
+      from: 1,
+      to: 2,
+      id: "rewrite-two",
+      records: ["data/a.json", "data/b.json", "data/extra.json"],
+      apply: async ({ store }) => {
+        for (const [rel, gen] of [["data/a.json", 1], ["data/b.json", 1]] as const) {
+          const cur = await store.read(rel, any);
+          if (cur.status === "ok" && (cur.data as { v: string }).v === "new") continue;
+          await store.write(rel, { v: "new" }, { expectedGeneration: gen });
+        }
+        const extra = await store.read("data/extra.json", any);
+        if (extra.status === "absent") await store.write("data/extra.json", { made: true }, { expectedGeneration: 0 });
+      },
+    });
+    const migrated = async (step: MigrationStep): Promise<void> => {
+      await seedV1();
+      await fresh().write("data/a.json", { v: "old" }, { expectedGeneration: 0 });
+      await fresh().write("data/b.json", { v: "old" }, { expectedGeneration: 0 });
+      await openManagedStore({ store: fresh(), steps: [step], targetMajor: 2 });
+    };
+    /** Rolling back through this store crashes once on the first restore write or removal of one record. */
+    function crashRestoring(target: string): RecordStore {
+      const inner = fresh();
+      let armed = true;
+      const trip = (rel: string): void => {
+        if (rel === target && armed) {
+          armed = false;
+          throw new Error("simulated crash");
+        }
+      };
+      return {
+        ...inner,
+        write: async (rel, data, o) => {
+          if (rel !== JOURNAL && rel !== VERSION) trip(rel);
+          return inner.write(rel, data, o);
+        },
+        remove: async (rel, o) => {
+          trip(rel);
+          return inner.remove(rel, o);
+        },
+      };
+    }
+
+    it.each(["data/a.json", "data/b.json", "data/extra.json"])(
+      "a crash while restoring %s leaves opens refused and a retry completes the rollback",
+      async (target) => {
+        const step = two();
+        await migrated(step);
+        await expect(
+          rollbackManagedStore({ store: crashRestoring(target), steps: [step] }),
+        ).rejects.toThrow("simulated crash");
+        for (const resume of [false, true]) {
+          await expect(
+            openManagedStore({ store: fresh(), steps: [step], targetMajor: 2, resumeAfterRollback: resume }),
+          ).rejects.toThrow(/rollback is in progress/);
+        }
+        expect(await rollbackManagedStore({ store: fresh(), steps: [step] })).toEqual({ status: "rolled-back", from: 1 });
+        expect(await fresh().read("data/a.json", any)).toMatchObject({ data: { v: "old" } });
+        expect(await fresh().read("data/b.json", any)).toMatchObject({ data: { v: "old" } });
+        expect(await fresh().read("data/extra.json", any)).toEqual({ status: "absent" });
+        expect(await fresh().read(VERSION, any)).toMatchObject({ data: { major: 1 } });
+        expect(await fresh().read(JOURNAL, any)).toMatchObject({ data: { phase: "rolled-back" } });
+      },
+    );
+
+    it("a crash after every record is restored but before the journal says rolled-back is refused on open", async () => {
+      const step = two();
+      await migrated(step);
+      await expect(
+        rollbackManagedStore({ store: crashOnce(JOURNAL, (d) => (d as { phase: string }).phase === "rolled-back"), steps: [step] }),
+      ).rejects.toThrow("simulated crash");
+      await expect(openManagedStore({ store: fresh(), steps: [step], targetMajor: 2 })).rejects.toThrow(
+        /rollback is in progress/,
+      );
+      expect(await fresh().read(JOURNAL, any)).toMatchObject({ data: { phase: "rolling-back" } });
+      expect(await rollbackManagedStore({ store: fresh(), steps: [step] })).toEqual({ status: "rolled-back", from: 1 });
+    });
+
+    it("a rolling-back journal refuses an open and an unknown field in it is still rejected", async () => {
+      const step = two();
+      await migrated(step);
+      const journal = await fresh().read(JOURNAL, any);
+      if (journal.status !== "ok") throw new Error("expected a journal");
+      const data = journal.data as Record<string, unknown>;
+      await fresh().write(JOURNAL, { ...data, phase: "rolling-back" }, { expectedGeneration: journal.generation });
+      await expect(openManagedStore({ store: fresh(), steps: [step], targetMajor: 2 })).rejects.toThrow(
+        /rollback is in progress/,
+      );
+      await fresh().write(JOURNAL, { ...data, phase: "rolling-back", extra: 1 }, { expectedGeneration: journal.generation + 1 });
+      await expect(openManagedStore({ store: fresh(), steps: [step], targetMajor: 2 })).rejects.toThrow(/malformed or quarantined/);
+    });
+
+    it.each([false, true])(
+      "an opener stalled inside apply cannot leave migrated records after a completed rollback (resume %s)",
+      async (resume) => {
+        await seedV1();
+        await fresh().write("data/a.json", { v: "old" }, { expectedGeneration: 0 });
+        await fresh().write("data/b.json", { v: "old" }, { expectedGeneration: 0 });
+        let release!: () => void;
+        let entered!: () => void;
+        const gate = new Promise<void>((r) => { release = r; });
+        const inApply = new Promise<void>((r) => { entered = r; });
+        const base = two();
+        let stalled = false;
+        const step: MigrationStep = {
+          ...base,
+          apply: async (ctx) => {
+            if (!stalled) {
+              stalled = true;
+              entered();
+              await gate;
+            }
+            await base.apply(ctx);
+          },
+        };
+        const opener = openManagedStore({ store: fresh(), steps: [step], targetMajor: 2, resumeAfterRollback: resume })
+          .then(() => "opened", (e: unknown) => e);
+        await inApply;
+        expect(await rollbackManagedStore({ store: fresh(), steps: [step] })).toEqual({ status: "rolled-back", from: 1 });
+        release();
+        const outcome = await opener;
+        expect(outcome).toBeInstanceOf(StoreVersionRefusedError);
+        expect(await fresh().read("data/a.json", any)).toMatchObject({ data: { v: "old" } });
+        expect(await fresh().read("data/b.json", any)).toMatchObject({ data: { v: "old" } });
+        expect(await fresh().read("data/extra.json", any)).toEqual({ status: "absent" });
+        expect(await fresh().read(VERSION, any)).toMatchObject({ data: { major: 1 } });
+      },
+    );
+  });
 });
