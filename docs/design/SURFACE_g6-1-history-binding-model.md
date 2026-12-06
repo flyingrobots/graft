@@ -28,7 +28,7 @@ survives a restart and concurrent writers.
   `readable | unavailable | corrupt`. `none` is the absence of a record and is
   reported by `query`, never stored. Invalid lifecycle/availability pairs
   (`active` + `corrupt`) are refused by the guard, so such a record
-  reads back as quarantined.
+  reads back as `quarantined` (reported in memory; the file stays in place for G6.9 to quarantine).
 - Expiry is evaluated against an injected clock and enforced on every read
   path (`query`) and every mutation. A lapsed binding is written as paused
   (reason `authority-expired`) with availability and watermark kept.
