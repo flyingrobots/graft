@@ -56,10 +56,8 @@ export interface StoreTreePath {
   readonly oid: string;
 }
 
-export interface StoreReadOptions extends StableReadOptions {
-  /** Kill each Git command after this many milliseconds. Defaults to the runner's 60 seconds. */
-  readonly timeoutMs?: number;
-}
+/** `timeoutMs` kills each Git command, and the preflight's config listing, after that many milliseconds. */
+export type StoreReadOptions = StableReadOptions;
 
 const DEFAULT_MAX_REFS = 10_000;
 const DEFAULT_MAX_OBJECT_BYTES = 16 * 1024 * 1024;

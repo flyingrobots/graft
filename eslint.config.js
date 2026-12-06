@@ -242,13 +242,22 @@ export default tseslint.config(
           selector: `${node}[source.value=/hardened-git-invocation/]`,
           message: "Run Git against a repo-local store through runInRepoLocalStore, which runs the preflight.",
         })),
+        // The same builder reached by name, whatever module path loads it.
+        ...[
+          "ImportSpecifier[imported.name='hardenedGitInvocation']",
+          "ExportSpecifier[local.name='hardenedGitInvocation']",
+          "MemberExpression[property.name='hardenedGitInvocation']",
+        ].map((selector) => ({
+          selector,
+          message: "Run Git against a repo-local store through runInRepoLocalStore, which runs the preflight.",
+        })),
       ],
     },
   },
   {
     // The one module allowed to load the hardened invocation builder. This
     // restates the src/** homedir restriction, which it would otherwise drop.
-    files: ["src/git/hardened-git.ts"],
+    files: ["src/git/hardened-git.ts", "src/git/hardened-git-invocation.ts"],
     rules: {
       "no-restricted-syntax": [
         "error",
