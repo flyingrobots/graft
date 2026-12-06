@@ -199,9 +199,9 @@ function serialized<T>(root: string, work: () => Promise<T>): Promise<T> {
 }
 
 export function createRetainedCache(options: RetentionOptions & { readonly cache: EpochCache }): RetainedCache {
-  const { cache, root, now } = options;
-  checkBudget("viewBudgetBytes", options.viewBudgetBytes);
-  checkBudget("globalBudgetBytes", options.globalBudgetBytes);
+  const { cache, root, now, viewBudgetBytes, globalBudgetBytes } = options;
+  checkBudget("viewBudgetBytes", viewBudgetBytes);
+  checkBudget("globalBudgetBytes", globalBudgetBytes);
   const store = createRecordStore({ root });
 
   return {
@@ -218,7 +218,7 @@ export function createRetainedCache(options: RetentionOptions & { readonly cache
         const stored: JsonData = { retainedAtMs: now().getTime(), payload: data };
         const incoming = sizeOf(parsed.envelope, { grantEpoch: ctx.visibilityContext.grantEpoch, payload: stored });
         const target = `cache/${kind}/${parsed.envelope.artifactId}`;
-        const scope = options.globalBudgetBytes === undefined
+        const scope = globalBudgetBytes === undefined
           ? await scanWorkspace(store, ctx.workspaceId)
           : await scanAll(store);
         const same = (e: Entry): boolean =>
@@ -228,15 +228,17 @@ export function createRetainedCache(options: RetentionOptions & { readonly cache
           const others = scope.filter((e) => !same(e));
           const inWorkspace = others.filter((e) => e.workspaceId === ctx.workspaceId);
           const tiers: readonly (readonly [BudgetScope, number, number | undefined])[] = [
-            ["view", sum(inWorkspace.filter((e) => e.viewId === ctx.workspaceViewId)), options.viewBudgetBytes],
+            ["view", sum(inWorkspace.filter((e) => e.viewId === ctx.workspaceViewId)), viewBudgetBytes],
             ["workspace", sum(inWorkspace), loaded.limits.workspaceBudgetBytes],
-            ["global", sum(others), options.globalBudgetBytes],
+            ["global", sum(others), globalBudgetBytes],
           ];
           for (const [name, used, limit] of tiers) {
             if (limit !== undefined && used + incoming > limit) return { status: "refused", reason: "budget-exceeded", scope: name };
           }
         }
-        return cache.put(ctx, kind, parsed.envelope, stored);
+        // An expired or unreadable-age artifact can never be served, so a valid put may replace it.
+        const replaceStale = (inner: JsonData): boolean => isExpired(retainedAt(inner)?.at, now().getTime(), loaded.limits.ttlMs);
+        return cache.put(ctx, kind, parsed.envelope, stored, { replaceStale });
       });
     },
 
@@ -256,9 +258,9 @@ export function createRetainedCache(options: RetentionOptions & { readonly cache
 }
 
 export function createCacheMaintenance(options: RetentionOptions & { readonly pruner: CachePruner }): CacheMaintenance {
-  const { root, now, pruner } = options;
-  checkBudget("viewBudgetBytes", options.viewBudgetBytes);
-  checkBudget("globalBudgetBytes", options.globalBudgetBytes);
+  const { root, now, pruner, viewBudgetBytes, globalBudgetBytes } = options;
+  checkBudget("viewBudgetBytes", viewBudgetBytes);
+  checkBudget("globalBudgetBytes", globalBudgetBytes);
   const isExcluded = options.isExcluded ?? isConfidentialPath;
   const store = createRecordStore({ root });
   const incarnations = createIncarnationRecords({ root });
@@ -272,7 +274,7 @@ export function createCacheMaintenance(options: RetentionOptions & { readonly pr
     const loaded = await readLimits(store, workspaceId);
     if (loaded.status === "quarantined") return loaded;
     if (loaded.status === "invalid") return { status: "refused", reason: "retention-invalid" };
-    const everything = options.globalBudgetBytes === undefined ? await scanWorkspace(store, workspaceId) : await scanAll(store);
+    const everything = globalBudgetBytes === undefined ? await scanWorkspace(store, workspaceId) : await scanAll(store);
     const isMine = (e: Entry): boolean => e.workspaceId === workspaceId && e.incarnationId === incarnationId;
     const mine = everything.filter(isMine);
     const nowMs = now().getTime();
@@ -310,13 +312,13 @@ export function createCacheMaintenance(options: RetentionOptions & { readonly pr
         chosen.set(next.target, { target: next.target, reason: "over-budget", at: ages.get(next.target) ?? -1 });
       }
     };
-    if (options.viewBudgetBytes !== undefined) {
+    if (viewBudgetBytes !== undefined) {
       for (const viewId of [...new Set(mine.map((e) => e.viewId))].sort(byCodeUnit)) {
-        shed((e) => e.workspaceId === workspaceId && e.viewId === viewId, options.viewBudgetBytes);
+        shed((e) => e.workspaceId === workspaceId && e.viewId === viewId, viewBudgetBytes);
       }
     }
     shed((e) => e.workspaceId === workspaceId, loaded.limits.workspaceBudgetBytes);
-    if (options.globalBudgetBytes !== undefined) shed(() => true, options.globalBudgetBytes);
+    if (globalBudgetBytes !== undefined) shed(() => true, globalBudgetBytes);
 
     const rank: Record<EvictionReason, number> = { "excluded-input": 0, "stale-epoch": 1, expired: 2, "over-budget": 3 };
     const evict = [...chosen.values()]

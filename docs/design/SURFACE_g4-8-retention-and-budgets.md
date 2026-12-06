@@ -25,7 +25,9 @@ age; deletion stays a reviewed plan/commit, never an ad hoc delete.
 - `put` refuses `budget-exceeded` (naming the tier: view, workspace, global)
   when the stored bytes plus the new record exceed a limit. Puts in one process
   serialize on a queue so concurrent puts cannot jointly overshoot; budgets are
-  soft across processes and maintenance reconciles them. Replacing an existing
+  soft across processes and maintenance reconciles them. The queue is keyed by the
+  raw root string, so two spellings of one root (trailing slash, symlink) get
+  separate queues; callers should pass one canonical root. Replacing an existing
   artifact counts only the size difference.
 - `get` misses `expired` past TTL.
 - Sensitive-file no-store already holds at G4.3 (`sensitive-input`); G4.8 does

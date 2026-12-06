@@ -36,8 +36,13 @@ export type RaiseFloorResult =
   | { readonly status: "refused"; readonly reason: "floor-regression"; readonly minEpoch: number }
   | PolicyQuarantined;
 
+export interface EpochPutOptions {
+  /** Extra replacement rule over the inner payload of a current-epoch artifact (for example, expiry). */
+  readonly replaceStale?: (innerPayload: JsonData) => boolean;
+}
+
 export interface EpochCache {
-  put(context: ExpectedArtifactContext, kind: CacheKind, envelope: ArtifactEnvelope, payload: JsonData): Promise<EpochPutResult>;
+  put(context: ExpectedArtifactContext, kind: CacheKind, envelope: ArtifactEnvelope, payload: JsonData, options?: EpochPutOptions): Promise<EpochPutResult>;
   get(context: ExpectedArtifactContext, kind: CacheKind, artifactId: string): Promise<EpochGetResult>;
   /** Host-side invalidation: artifacts produced below `minEpoch` for the view stop being served. Never lowers. */
   raiseFloor(target: EpochTarget, minEpoch: number): Promise<RaiseFloorResult>;
@@ -183,7 +188,7 @@ export function createEpochCache(options: { readonly cache: PolicyCache; readonl
   const store = createRecordStore(options.floors);
 
   return {
-    async put(context, kind, envelope, payload) {
+    async put(context, kind, envelope, payload, putOptions) {
       const ctx = copyContext(context);
       const target = copyTarget(ctx);
       const data = copyJson(payload);
@@ -194,7 +199,7 @@ export function createEpochCache(options: { readonly cache: PolicyCache; readonl
       // a valid put may replace it (#511) instead of reporting `exists`.
       const replaceStale = (existing: JsonData): boolean => {
         const produced = producedEpoch(existing);
-        return produced === undefined || produced.epoch < floor.minEpoch;
+        return produced === undefined || produced.epoch < floor.minEpoch || (putOptions?.replaceStale?.(produced.payload) ?? false);
       };
       return cache.put(ctx, kind, envelope, { grantEpoch: ctx.visibilityContext.grantEpoch, payload: data }, { replaceStale });
     },
