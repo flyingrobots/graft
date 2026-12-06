@@ -35,11 +35,14 @@ and anything else is `HISTORY_BINDING_AMBIGUOUS`. Candidates are never merged.
   wins. Ties, incomparable candidates and `unknown` relations are ambiguous.
   `unknown` never authorizes, so a binding with an unprovable relation is not
   a candidate at all.
-- Usable means availability `readable`. A paused binding is selected and marked
-  `stale: true` (frozen watermark). Unavailable or corrupt bindings are never
-  selected; when no usable binding is found but one was excluded, the result is
-  `HISTORY_UNAVAILABLE`. A quarantined binding record fails closed the same way
-  for rules 2 and 3, since it could have changed the answer.
+- Rules pick among all bindings of the workspace. A paused binding is selected
+  and marked `stale: true` (frozen watermark). When the winner is `unavailable`
+  or `corrupt`, the result is `HISTORY_UNAVAILABLE`; selection never falls back
+  to a broader binding. A quarantined binding record fails closed the same way
+  for rules 2 and 3, since it could have changed the answer. A winner the
+  session may not see returns `none`.
+- G6.1 rejected a `""` scope root, so no repository-wide binding could exist;
+  it now accepts `""` (the workspace root).
 - Ambiguity lists only candidate IDs (`historyBindingId`, `trackingScopeId`)
   the session may know about (an injected `canSee` predicate); it never lists
   scopes, paths, or counts of hidden candidates.

@@ -64,6 +64,12 @@ describe("history binding selection", () => {
   const selectedId = (r: Awaited<ReturnType<typeof select>>) =>
     r.status === "selected" ? r.binding.historyBindingId : undefined;
 
+  it("accepts a repository-wide binding rooted at the workspace root and refuses an absolute root", async () => {
+    const b = await make(REPO);
+    expect((await open().bindings.query(b.key)).status).toBe("readable");
+    await expect(make(tree("/etc/"))).rejects.toThrow(/scope/);
+  });
+
   it("lets an explicit binding win over an exact and a superior candidate", async () => {
     const explicit = await make(tree("docs/guides/"));
     await make(DOCS);
