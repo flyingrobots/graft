@@ -97,4 +97,21 @@ describe("scopeAuthorizes", () => {
     expect(scopeAuthorizes(all(""), ex)).toBe(false);
     expect(scopeAuthorizes(all(""), "not a scope")).toBe(false);
   });
+
+  it.each(["+(a)/**", "@(a|b)/**", "?(a)/**", "!(a)/**", "*(a)/**", "(a)/**", "a|b/**", "a+/**", "@a/**"])(
+    "does not read the extglob rule %s as a literal directory",
+    (rule) => {
+      expect(relateScopes(under("", rule), under("", "aa/**"))).toBe("unknown");
+      expect(relateScopes(under("", "aa/**"), under("", rule))).toBe("unknown");
+    },
+  );
+
+  it("pins one relation directly in both argument orders", () => {
+    const outer = all("docs/");
+    const inner = all("docs/api/");
+    expect(relateScopes(outer, inner)).toBe("contains");
+    expect(relateScopes(inner, outer)).toBe("contained-by");
+    expect(scopeAuthorizes(outer, inner)).toBe(true);
+    expect(scopeAuthorizes(inner, outer)).toBe(false);
+  });
 });

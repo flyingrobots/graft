@@ -9,7 +9,7 @@ import { normalizeScopeDescriptor, type ScopeDescriptor } from "./workspace-scop
 
 export type ScopeRelation = "equivalent" | "contains" | "contained-by" | "overlaps" | "disjoint" | "unknown";
 
-const GLOB_CHARS = /[*?[\]{}!]/;
+const GLOB_CHARS = /[*?[\]{}!()|+@]/;
 
 /** Directory prefix ("" or "a/b/") an include rule covers, or null if not a pure prefix rule. */
 function rulePrefix(rule: string): string | null {

@@ -28,6 +28,16 @@ exclude rule. Only these proofs are made:
 
 `scopeAuthorizes(grant, request)` is true only for `equivalent` or `contains`.
 
+## Matcher assumptions
+
+The prefix proofs assume the eventual matcher treats `**` and `**/*` as
+covering dot-directories (`dot: true`; `**` contains `.git/**`) and compares
+path segments case-sensitively (`A/` and `a/` are distinct). If the G2 matcher
+uses `dot: false` or folds case, it must change here too, or the algebra must
+return `unknown` for those cases. Rules containing any glob or extglob
+character (`* ? [ ] { } ! ( ) | + @`) are never read as literal directories and
+give `unknown`.
+
 ## Non-goals
 
 `subtract`, glob language containment, case folding, and wiring into
