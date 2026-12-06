@@ -136,10 +136,11 @@ describe("RepositoryRegistry", () => {
     expect(() => new RepositoryRegistry({ stateDir }).register(plain)).toThrow();
   });
 
-  it("never yields two namespaces for one repository under concurrent registration", async () => {
+  it("never yields two namespaces for one repository or loses a registration under concurrency", async () => {
     const repo = makeRepo("a");
     const alias = path.join(root, "alias");
     fs.symlinkSync(repo, alias);
+    const others = ["b", "c", "d", "e", "f", "g", "h", "i"].map(makeRepo);
     const script = `
       import { RepositoryRegistry } from ${JSON.stringify(path.resolve("src/daemon/repository-registry.ts"))};
       const r = new RepositoryRegistry({ stateDir: process.argv[2] });
@@ -159,8 +160,9 @@ describe("RepositoryRegistry", () => {
           else reject(new Error(`exit ${String(code)}`));
         });
       });
-    const results = await Promise.all([repo, alias, repo, alias, repo, alias].map(run));
-    expect(new Set(results).size).toBe(1);
-    expect(new RepositoryRegistry({ stateDir }).list()).toHaveLength(1);
+    const results = await Promise.all([repo, alias, repo, alias, ...others].map(run));
+    expect(new Set(results.slice(0, 4)).size).toBe(1);
+    expect(new Set(results).size).toBe(1 + others.length);
+    expect(new RepositoryRegistry({ stateDir }).list()).toHaveLength(1 + others.length);
   }, 60_000);
 });
