@@ -107,6 +107,21 @@ describe("history evidence receipt", () => {
     expect(JSON.stringify(e)).not.toMatch(/secretPath|\/home\/x|"host"/);
   });
 
+  it("does not echo an unexpected field on coverage from or through", async () => {
+    const b = await make(ALL);
+    const extra = (s: BindingSelector): BindingSelector => ({
+      async select(r) {
+        const sel = await s.select(r);
+        if (sel.status !== "selected") return sel;
+        const c = sel.binding.coverage as unknown as { from?: object; through: object };
+        const coverage = { ...c, from: { observedAt: T(1), host: "/h1" }, through: { ...c.through, host: "/h2" } };
+        return { ...sel, binding: { ...sel.binding, coverage } as unknown as HistoryBinding };
+      },
+    });
+    const e = await build("dead-symbol", ALL, { historyBindingId: b.input.historyBindingId }, open(extra));
+    expect(JSON.stringify(e)).not.toMatch(/\/h1|\/h2|"host"/);
+  });
+
   it("refuses unavailable, corrupt and quarantined bindings with their code and no watermark", async () => {
     const b = await make(ALL);
     await open().bindings.markUnavailable(b.key);
