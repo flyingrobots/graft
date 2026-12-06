@@ -48,6 +48,12 @@ export interface RecordStore {
   ): Promise<{ readonly generation: number }>;
   /** Names of the entries in a store directory; an absent directory is empty. */
   listNames(relDir: string): Promise<readonly string[]>;
+  /**
+   * Delete a record under its lock if it is at `expectedGeneration` (0 means "expected absent").
+   * The generation restarts at 1 if the record is written again, so only restore-style
+   * callers that own the record's lifecycle should remove.
+   */
+  remove(relPath: string, options: { readonly expectedGeneration: number }): Promise<{ readonly status: "removed" | "absent" }>;
   /** Move a record aside under its lock, keeping the bytes. Absent records report absent. */
   quarantine(relPath: string, reason: string): Promise<RecordReadResult<never>>;
 }
@@ -295,6 +301,34 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
         throw error;
       }
       return withLock(file, () => quarantine(file, reason));
+    },
+
+    async remove(relPath, { expectedGeneration }) {
+      const { file } = resolveRecord(relPath);
+      try {
+        await fsp.lstat(file);
+      } catch (error: unknown) {
+        if (hasErrorCode(error, "ENOENT")) {
+          if (expectedGeneration !== 0) throw new RecordGenerationConflictError(relPath, expectedGeneration, 0);
+          return { status: "absent" };
+        }
+        throw error;
+      }
+      return withLock(file, async () => {
+        let current = await inspect(file, (_value): _value is unknown => true);
+        if (current.status === "invalid") {
+          await quarantine(file, current.reason);
+          current = { status: "absent" };
+        }
+        const actual = current.status === "ok" ? current.generation : 0;
+        if (actual !== expectedGeneration) {
+          throw new RecordGenerationConflictError(relPath, expectedGeneration, actual);
+        }
+        if (current.status === "absent") return { status: "absent" as const };
+        await fsp.rm(file);
+        await fsyncDirectory(path.dirname(file));
+        return { status: "removed" as const };
+      });
     },
 
     async write(relPath, data, { expectedGeneration, failClosedOnQuarantine }) {

@@ -1,11 +1,13 @@
+import { isDeepStrictEqual } from "node:util";
 import type { RecordStore } from "./record-store.js";
 import { RecordGenerationConflictError } from "./record-store.js";
 
 /** The store format major this build writes and understands. */
-export const STORE_FORMAT_MAJOR = 1;
+export const STORE_FORMAT_MAJOR = 2;
 
 const VERSION_PATH = "store/version.json";
 const JOURNAL_PATH = "store/migration-journal.json";
+const IDENTITY_PATH = "store/identity.json";
 const MAX_ATTEMPTS = 16;
 
 export interface StoreStepContext {
@@ -27,7 +29,18 @@ export interface OpenManagedStoreOptions {
   readonly steps: readonly MigrationStep[];
   /** Defaults to STORE_FORMAT_MAJOR; overridable so the shell can be tested with real chains. */
   readonly targetMajor?: number | undefined;
+  /**
+   * The identity version this build derives workspace IDs with. When set, opening
+   * refuses a store whose identity record is missing, newer or older.
+   */
+  readonly identityVersion?: number | undefined;
+  /** Allow migrating forward again after `rollbackManagedStore`; otherwise that refuses. */
+  readonly resumeAfterRollback?: boolean | undefined;
 }
+
+export type RollbackResult =
+  | { readonly status: "rolled-back"; readonly from: number }
+  | { readonly status: "already-rolled-back"; readonly from: number };
 
 export type OpenManagedStoreResult =
   | { readonly status: "current"; readonly major: number }
@@ -52,8 +65,12 @@ interface Backup {
   readonly data: unknown;
 }
 
+interface IdentityRecord {
+  readonly identityVersion: number;
+}
+
 interface Journal {
-  readonly phase: "begun" | "committed";
+  readonly phase: "begun" | "committed" | "rolled-back";
   readonly from: number;
   readonly to: number;
   readonly stepId: string;
@@ -94,12 +111,54 @@ function isBackup(value: unknown): value is Backup {
 function isJournal(value: unknown): value is Journal {
   return isObject(value)
     && onlyKeys(value, ["phase", "from", "to", "stepId", "backups"])
-    && (value["phase"] === "begun" || value["phase"] === "committed")
+    && (value["phase"] === "begun" || value["phase"] === "committed" || value["phase"] === "rolled-back")
     && isMajor(value["from"])
     && isMajor(value["to"])
     && typeof value["stepId"] === "string"
     && Array.isArray(value["backups"])
     && value["backups"].every(isBackup);
+}
+
+function isIdentityRecord(value: unknown): value is IdentityRecord {
+  return isObject(value) && onlyKeys(value, ["identityVersion"]) && isMajor(value["identityVersion"]);
+}
+
+/**
+ * Create the identity record if absent. An existing valid record is kept as is; a
+ * malformed or quarantined one refuses. Safe to run again and under concurrency.
+ */
+export async function stampIdentityRecord(store: RecordStore, identityVersion: number): Promise<void> {
+  const existing = await store.read(IDENTITY_PATH, isIdentityRecord, { failClosedOnQuarantine: true });
+  if (existing.status === "quarantined") {
+    throw new StoreVersionRefusedError("the identity record is malformed or quarantined");
+  }
+  if (existing.status === "ok") return;
+  try {
+    await store.write(IDENTITY_PATH, { identityVersion }, { expectedGeneration: 0, failClosedOnQuarantine: true });
+  } catch (error: unknown) {
+    if (!(error instanceof RecordGenerationConflictError)) throw error;
+  }
+}
+
+async function assertIdentityVersion(store: RecordStore, supported: number): Promise<void> {
+  const record = await store.read(IDENTITY_PATH, isIdentityRecord, { failClosedOnQuarantine: true });
+  if (record.status === "quarantined") {
+    throw new StoreVersionRefusedError("the identity record is malformed or quarantined");
+  }
+  if (record.status === "absent") {
+    throw new StoreVersionRefusedError("the identity record is missing");
+  }
+  if (record.data.identityVersion > supported) {
+    throw new StoreVersionRefusedError(
+      `identity version ${String(record.data.identityVersion)} is newer than supported version ${String(supported)}`,
+    );
+  }
+  if (record.data.identityVersion < supported) {
+    throw new StoreVersionRefusedError(
+      `identity version ${String(record.data.identityVersion)} is older than ${String(supported)}; `
+      + "changing derived workspace IDs needs an explicit rebind plan and is never merged on open",
+    );
+  }
 }
 
 function validateChain(steps: readonly MigrationStep[], from: number, target: number): void {
@@ -143,6 +202,10 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
       if (journal.status !== "absent") {
         throw new StoreVersionRefusedError("a migration journal exists without a version marker");
       }
+      if (options.identityVersion !== undefined) {
+        await stampIdentityRecord(store, options.identityVersion);
+        await assertIdentityVersion(store, options.identityVersion);
+      }
       await store.write(VERSION_PATH, { major: target, minor: 0 }, { expectedGeneration: 0 });
       return { status: "current", major: target };
     }
@@ -174,6 +237,17 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
       return "again";
     }
 
+    if (
+      journal.status === "ok"
+      && journal.data.phase === "rolled-back"
+      && marker.data.major < target
+      && options.resumeAfterRollback !== true
+    ) {
+      throw new StoreVersionRefusedError(
+        "the last migration was rolled back; open with resumeAfterRollback to migrate forward again",
+      );
+    }
+
     if (marker.data.major < target) {
       validateChain(steps, marker.data.major, target);
       const step = steps.find((s) => s.from === marker.data.major);
@@ -197,8 +271,69 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
       return "again";
     }
 
+    if (options.identityVersion !== undefined) await assertIdentityVersion(store, options.identityVersion);
     return migratedFrom === undefined
       ? { status: "current", major: marker.data.major }
       : { status: "migrated", from: migratedFrom, major: marker.data.major };
+  }
+}
+
+/**
+ * Revert the last journaled migration step: restore each backed-up record (removing
+ * the ones that did not exist), move the marker back to `from`, and journal
+ * `rolled-back`. Every stage is idempotent; a crash part-way leaves the journal as it
+ * was, so the next open converges forward. Writes made to restored records after the
+ * step committed are lost, so this is an explicit operator action.
+ */
+export async function rollbackManagedStore(options: {
+  readonly store: RecordStore;
+  readonly steps: readonly MigrationStep[];
+}): Promise<RollbackResult> {
+  const { store, steps } = options;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    try {
+      return await rollbackOnce();
+    } catch (error: unknown) {
+      if (error instanceof RecordGenerationConflictError) continue;
+      throw error;
+    }
+  }
+  throw new StoreVersionRefusedError("the store kept changing under a concurrent writer during rollback");
+
+  async function rollbackOnce(): Promise<RollbackResult> {
+    const marker = await store.read(VERSION_PATH, isMarker, { failClosedOnQuarantine: true });
+    if (marker.status === "quarantined") throw new StoreVersionRefusedError("the version marker is malformed or quarantined");
+    const journal = await store.read(JOURNAL_PATH, isJournal, { failClosedOnQuarantine: true });
+    if (journal.status === "quarantined") throw new StoreVersionRefusedError("the migration journal is malformed or quarantined");
+    if (marker.status === "absent" || journal.status === "absent") {
+      throw new StoreVersionRefusedError("there is no migration to roll back");
+    }
+    const entry = journal.data;
+    if (entry.phase === "rolled-back") return { status: "already-rolled-back", from: entry.from };
+    const known = steps.find((s) => s.id === entry.stepId && s.from === entry.from && s.to === entry.to);
+    if (known === undefined) {
+      throw new StoreVersionRefusedError(`migration ${entry.stepId} is unknown to this build and cannot be rolled back`);
+    }
+    if (marker.data.major !== entry.from && marker.data.major !== entry.to) {
+      throw new StoreVersionRefusedError("the version marker disagrees with the journaled migration");
+    }
+    for (const backup of entry.backups) {
+      const current = await store.read(backup.path, (_v): _v is unknown => true, { failClosedOnQuarantine: true });
+      if (current.status === "quarantined") {
+        throw new StoreVersionRefusedError(`record ${backup.path} is quarantined; refusing to roll back over it`);
+      }
+      if (backup.generation === 0) {
+        if (current.status === "ok") await store.remove(backup.path, { expectedGeneration: current.generation });
+      } else if (current.status !== "ok" || !isDeepStrictEqual(current.data, backup.data)) {
+        await store.write(backup.path, backup.data, {
+          expectedGeneration: current.status === "ok" ? current.generation : 0,
+        });
+      }
+    }
+    // Always rewrite the marker at its read generation, even when it already equals `from`:
+    // the bump fences an opener that read the marker before rollback began.
+    await store.write(VERSION_PATH, { major: entry.from, minor: 0 }, { expectedGeneration: marker.generation });
+    await store.write(JOURNAL_PATH, { ...entry, phase: "rolled-back" }, { expectedGeneration: journal.generation });
+    return { status: "rolled-back", from: entry.from };
   }
 }

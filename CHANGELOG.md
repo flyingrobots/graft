@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Migration completion (internal, G8.9)**: the managed store format is now
+  major 2. The real v1 to v2 step stamps `store/identity.json` with the
+  identity version workspace IDs were derived with; fresh stores are stamped
+  before their marker is written, and opening with an identity version that is
+  missing, newer or older refuses without changing anything.
+  `rollbackManagedStore` reverts the last journaled step (restoring backed-up
+  records, removing records the step created via the new compare-and-set
+  `RecordStore.remove`, and moving the marker back); opening then refuses to
+  migrate forward again until `resumeAfterRollback` is passed.
+  `planIdentityRebind` plans identity-version moves and holds collisions and
+  occupied targets instead of merging workspaces. Internal modules only; no
+  public tool or CLI and no command applies a rebind yet.
+
 - **Durable occurrence for each host operation (internal, B1' T6)**: the
   native host records every submit as the generated `recordOccurrence`
   mutation. The occurrence binding (registration, context, operation, basis,
