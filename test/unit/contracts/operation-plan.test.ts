@@ -81,6 +81,15 @@ describe("serialize and parse", () => {
     expect(r).toEqual({ ok: false, reason: "OPERATION_PLAN_STALE", detail: "digest-mismatch" });
   });
 
+  it("refuses a plan whose claimed digest or ID disagrees with its body", () => {
+    const plan = built();
+    const stale = { reason: "OPERATION_PLAN_STALE", detail: "digest-mismatch" };
+    const badDigest = parseOperationPlan(serializeOperationPlan({ ...plan, planDigest: `sha256:${"0".repeat(64)}` }));
+    expect(badDigest).toEqual({ ok: false, ...stale });
+    const badId = parseOperationPlan(serializeOperationPlan({ ...plan, planId: built({ workspaceId: "ws_x" }).planId }));
+    expect(badId).toEqual({ ok: false, ...stale });
+  });
+
   it("refuses garbage bytes", () => {
     const r = parseOperationPlan(Uint8Array.from([0xff, 0x00]));
     expect(r.ok).toBe(false);

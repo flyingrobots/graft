@@ -3,7 +3,7 @@
 // Pure and deterministic: no I/O, and the clock is a parameter. See
 // docs/design/SURFACE_g5-1-canonical-operation-plan.md.
 
-import * as crypto from "node:crypto";
+import { sha256Hex } from "./sha256.js";
 import { decodeCanonicalCbor, encodeCanonicalCbor, type CborValue } from "../echo/canonical-cbor.js";
 import { deriveTypedId } from "../identity/id-codec.js";
 
@@ -34,11 +34,11 @@ export interface OperationPlanInput {
   readonly incarnationId: string;
   readonly createdAt: string;
   readonly expiresAt: string;
-  readonly preconditions: { readonly [key: string]: CborValue };
+  readonly preconditions: Readonly<Record<string, CborValue>>;
   readonly effects: PlanEffects;
   readonly residualRecords: readonly ResidualRecord[];
   /** Excluded from the digest; bound to it by the approval adapter (G5.2). */
-  readonly approval: { readonly [key: string]: CborValue };
+  readonly approval: Readonly<Record<string, CborValue>>;
 }
 
 export interface OperationPlan extends Omit<OperationPlanInput, "operation"> {
@@ -78,7 +78,7 @@ function isCbor(value: unknown): value is CborValue {
   if (typeof value === "number") return Number.isSafeInteger(value);
   if (Array.isArray(value)) return value.every(isCbor);
   if (typeof value === "object") {
-    return Object.getPrototypeOf(value) === Object.prototype && Object.values(value as object).every(isCbor);
+    return Object.getPrototypeOf(value) === Object.prototype && Object.values(value).every(isCbor);
   }
   return false;
 }
@@ -100,7 +100,7 @@ function digestBody(plan: Omit<OperationPlan, "planId" | "planDigest" | "approva
 
 function computeDigest(body: Omit<OperationPlan, "planId" | "planDigest" | "approval">): string {
   const bytes = encodeCanonicalCbor(["graft-operation-plan", 1, digestBody(body)]);
-  return `sha256:${crypto.createHash("sha256").update(bytes).digest("hex")}`;
+  return `sha256:${sha256Hex(bytes)}`;
 }
 
 function planIdFor(digest: string): string {
@@ -122,7 +122,7 @@ export function buildOperationPlan(input: unknown): BuildResult {
   if (expires <= created) return fail("BAD_EXPIRY");
   if (!isCbor(preconditions) || !isCbor(approval)) return fail("MALFORMED_PLAN", "cbor");
 
-  const { targets, writeTargets, targetRepoMutation, retainedArtifacts } = effects as Record<string, unknown>;
+  const { targets, writeTargets, targetRepoMutation, retainedArtifacts } = effects;
   if (!isStringList(targets) || !isStringList(writeTargets) || !isStringList(retainedArtifacts) || typeof targetRepoMutation !== "boolean") {
     return fail("MALFORMED_PLAN", "effects");
   }
@@ -150,7 +150,7 @@ export function buildOperationPlan(input: unknown): BuildResult {
     incarnationId,
     createdAt: createdAt as string,
     expiresAt: expiresAt as string,
-    preconditions: preconditions as { [key: string]: CborValue },
+    preconditions: preconditions as Record<string, CborValue>,
     effects: {
       targets: sortedUnique(targets),
       writeTargets: sortedUnique(writeTargets),
@@ -160,7 +160,7 @@ export function buildOperationPlan(input: unknown): BuildResult {
     residualRecords: residualOut,
   };
   const planDigest = computeDigest(body);
-  return { ok: true, plan: { ...body, approval: approval as { [key: string]: CborValue }, planId: planIdFor(planDigest), planDigest } };
+  return { ok: true, plan: { ...body, approval: approval as Record<string, CborValue>, planId: planIdFor(planDigest), planDigest } };
 }
 
 /** Full plan (including digest and approval) as deterministic CBOR. */
