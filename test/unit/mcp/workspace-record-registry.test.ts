@@ -74,6 +74,18 @@ describe("workspace record registry", () => {
     expect(await registry.get(ID_A)).toEqual({ status: "absent" });
   });
 
+  it("quarantines a stored record whose id differs from its directory", async () => {
+    const registry = createWorkspaceRecordRegistry({ root: home });
+    await registry.create(meta(ID_B));
+    fs.mkdirSync(path.join(home, "workspaces", ID_A), { mode: 0o700 });
+    fs.copyFileSync(
+      path.join(home, "workspaces", ID_B, "metadata.json"),
+      path.join(home, "workspaces", ID_A, "metadata.json"),
+    );
+    expect((await registry.get(ID_A)).status).toBe("quarantined");
+    expect(await registry.get(ID_A)).toEqual({ status: "absent" });
+  });
+
   it("quarantines a corrupt record on read and lists it", async () => {
     const registry = createWorkspaceRecordRegistry({ root: home });
     await registry.create(meta(ID_A));
