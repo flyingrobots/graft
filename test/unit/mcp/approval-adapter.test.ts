@@ -138,6 +138,13 @@ describe("approval adapter", () => {
       expect(r).toEqual({ ok: false, reason: "APPROVAL_MISMATCH", fields: ["audience"] });
     });
 
+    it("refuses when plan and token agree but name another audience than this adapter", async () => {
+      const p = plan({ audience: "other-host" });
+      const elsewhere = createApprovalAdapter({ store, key: KEY, audience: "graft-daemon-2", now: () => NOW });
+      const r = await elsewhere.approve(p, issue(p, { audience: "other-host" }));
+      expect(r).toEqual({ ok: false, reason: "APPROVAL_MISMATCH", fields: ["audience"] });
+    });
+
     it("reports every mismatching field, sorted", async () => {
       const p = plan();
       const r = await adapterOver(store).approve(p, issue(p, { workspaceId: "ws_x", operation: "forget" }));
