@@ -141,6 +141,27 @@ describe("adapters: pdf text converter result shaping", () => {
     expect(result.warnings).toContain("invalid-utf8-replaced");
   });
 
+  it("ends as an output limit breach when replacement decoding grows the text past the cap", async () => {
+    const stdout = new Uint8Array([0x41, 0xff, 0x42, 0x0c]);
+    const { sandbox } = fakeSandbox(completed(stdout));
+    const result = await createPdfTextConverter({ sandbox, executable: "/x" }).convert(
+      textPdf(["a"]),
+      { ...LIMITS, maxOutputBytes: 4 },
+    );
+    expect(result).toEqual({ outcome: "limit_exceeded", limit: "output", stderr: "", guarantees: GUARANTEES });
+    expect(result).not.toHaveProperty("text");
+
+    // Valid output that exactly fills the cap is still converted.
+    const { sandbox: exact } = fakeSandbox(completed("AB\n\f"));
+    const fits = converted(
+      await createPdfTextConverter({ sandbox: exact, executable: "/x" }).convert(textPdf(["a"]), {
+        ...LIMITS,
+        maxOutputBytes: 4,
+      }),
+    );
+    expect(fits.text).toBe("AB\n\f");
+  });
+
   it("passes refusals, limit breaches and failures through without text", async () => {
     const outcomes: ConverterRunResult[] = [
       { outcome: "refused", reason: "active_content", details: ["/JavaScript"] },
