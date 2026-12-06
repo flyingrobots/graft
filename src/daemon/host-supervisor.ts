@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { types } from "node:util";
 import { createOwnerTokenLock, type OwnerTokenLock } from "../mcp/owner-token-lock.js";
 import type { RegistryEntry, RepositoryRegistry } from "./repository-registry.js";
 
@@ -346,23 +347,84 @@ export class HostSupervisor {
 
 const SESSION_KINDS: readonly unknown[] = ["hello", "status"];
 
+const MAX_DEPTH = 16;
+const MAX_NODES = 10_000;
+
 /**
- * One read of the caller's object: a frozen copy of its own data properties,
- * or null when it is not a plain request, has an accessor property, or its own
- * `kind` is not a session kind. Admission and forwarding use this copy only,
- * so a stateful getter or proxy cannot change what was admitted.
+ * A deep copy of the caller's request into plain data, or null when anything
+ * in it is not plain JSON data: an accessor, a function, a `toJSON` or
+ * `__proto__` key, a Symbol key, a non-plain object (Proxy, class instance,
+ * Date, Map), a non-finite number, or a value past the depth or size bound.
+ * Each own property is read once, through its descriptor. The caller's object
+ * is never read again: admission and the wire bytes both come from this copy.
  */
 function snapshotSessionRequest(request: unknown): HostRequest | null {
-  if (request === null || typeof request !== "object" || Array.isArray(request)) return null;
-  const copy: Record<string, unknown> = {};
-  const descriptors = Object.getOwnPropertyDescriptors(request);
-  for (const key of Object.keys(descriptors)) {
-    const d = descriptors[key];
-    if (d === undefined || d.get !== undefined || d.set !== undefined) return null;
-    if (d.enumerable === true) copy[key] = d.value;
+  const budget = { nodes: 0 };
+  const copy = plainCopy(request, 0, budget);
+  if (copy === null || typeof copy !== "object" || Array.isArray(copy)) return null;
+  const record = copy as Record<string, unknown>;
+  if (!SESSION_KINDS.includes(record["kind"])) return null;
+  return record as unknown as HostRequest;
+}
+
+const REFUSED = Symbol("refused");
+
+function plainCopy(value: unknown, depth: number, budget: { nodes: number }): unknown {
+  const copy = copyValue(value, depth, budget);
+  return copy === REFUSED ? null : copy;
+}
+
+function copyValue(value: unknown, depth: number, budget: { nodes: number }): unknown {
+  if (++budget.nodes > MAX_NODES || depth > MAX_DEPTH) return REFUSED;
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number") return Number.isFinite(value) ? value : REFUSED;
+  if (typeof value !== "object") return REFUSED;
+  if (types.isProxy(value)) return REFUSED;
+  let proto: unknown;
+  try {
+    proto = Object.getPrototypeOf(value);
+    if (Array.isArray(value)) return copyArray(value, depth, budget);
+  } catch {
+    return REFUSED;
   }
-  if (!Object.hasOwn(copy, "kind") || !SESSION_KINDS.includes(copy["kind"])) return null;
-  return Object.freeze(copy) as unknown as HostRequest;
+  if (proto !== Object.prototype && proto !== null) return REFUSED;
+  try {
+    const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    if (Object.getOwnPropertySymbols(value).length > 0) return REFUSED;
+    for (const key of Object.getOwnPropertyNames(value)) {
+      if (key === "toJSON" || key === "__proto__") return REFUSED;
+      const d = Object.getOwnPropertyDescriptor(value, key);
+      if (d === undefined || !("value" in d)) return REFUSED;
+      if (d.enumerable !== true) continue;
+      const child = copyValue(d.value, depth + 1, budget);
+      if (child === REFUSED) return REFUSED;
+      Object.defineProperty(out, key, { value: child, enumerable: true, writable: true, configurable: true });
+    }
+    return Object.freeze(out);
+  } catch {
+    return REFUSED;
+  }
+}
+
+function copyArray(value: readonly unknown[], depth: number, budget: { nodes: number }): unknown {
+  if (Object.getPrototypeOf(value) !== Array.prototype) return REFUSED;
+  if (Object.getOwnPropertySymbols(value).length > 0) return REFUSED;
+  const out: unknown[] = [];
+  const keys = Object.getOwnPropertyNames(value);
+  for (const key of keys) {
+    if (key === "length") continue;
+    if (key === "toJSON" || !/^(0|[1-9]\d*)$/.test(key)) return REFUSED;
+  }
+  const length = value.length;
+  if (length !== keys.length - 1 || length > MAX_NODES) return REFUSED;
+  for (let i = 0; i < length; i++) {
+    const d = Object.getOwnPropertyDescriptor(value, String(i));
+    if (d === undefined || !("value" in d)) return REFUSED;
+    const child = copyValue(d.value, depth + 1, budget);
+    if (child === REFUSED) return REFUSED;
+    out.push(child);
+  }
+  return Object.freeze(out);
 }
 
 function info(host: RunningHost): HostInfo {

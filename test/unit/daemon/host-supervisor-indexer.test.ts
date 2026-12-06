@@ -127,6 +127,36 @@ describe.skipIf(cargoMissing)("HostSupervisor indexer role (B1' T12)", () => {
     expect(effectCount()).toBe(0);
   }, 60_000);
 
+  it("a request is admitted as one deep plain-data copy: caller hooks, nested accessors and non-plain values are refused", async () => {
+    const d = daemon();
+    await d.start(repo);
+    const status1 = () => ({ ...asRequest(status(1, "occ-1")) }) as Record<string, unknown>;
+    const ownToJson = { ...status1(), toJSON: () => ({ kind: "submit", evil: 1 }) };
+    const nestedToJson = { ...status1(), body: { toJSON: () => ({ role: "x" }) } };
+    const nestedGetter = { ...status1(), body: {} };
+    Object.defineProperty(nestedGetter.body, "x", { enumerable: true, get: () => 1 });
+    const protoKey = JSON.parse('{"kind":"status","__proto__":{"kind":"submit"}}') as unknown;
+    class Body { x = 1; }
+    const classBody = { ...status1(), body: new Body() };
+    const dateBody = { ...status1(), body: new Date(0) };
+    const proxyBody = { ...status1(), body: new Proxy({}, {}) };
+    const symbolKey = { ...status1(), [Symbol("s")]: 1 };
+    for (const request of [ownToJson, nestedToJson, nestedGetter, protoKey, classBody, dateBody, proxyBody, symbolKey]) {
+      expectUnauthorized(await d.request(repo, request as HostRequest));
+    }
+    expect(effectCount()).toBe(0);
+  }, 60_000);
+
+  it("a caller object mutated after the call cannot change what was sent", async () => {
+    const d = daemon();
+    await d.start(repo);
+    await d.indexerRequest(repo, asRequest(submit(1, occ(1))));
+    const request = asRequest(status(1, "occ-1")) as unknown as Record<string, unknown>;
+    const pending = d.request(repo, request as unknown as HostRequest);
+    request["kind"] = "submit";
+    expect((await pending)["stage"]).toBe("committed");
+  }, 60_000);
+
   it("a session may still ask hello and status", async () => {
     const d = daemon();
     await d.start(repo);
