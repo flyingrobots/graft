@@ -20,6 +20,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   workspace. `buildTrackPlan` still refuses repo-local storage. Internal
   modules only; nothing creates the manifest or binding yet (G9.5).
 
+- **Cache policy backend (internal, G4.3)**: a workspace's
+  `retention.cachePolicy` now decides durable derived caching through
+  `createPolicyCache`. `derived-content` stores outlines, documents and maps;
+  `metadata-only` and `no-store` write and serve nothing, including artifacts
+  stored earlier under a wider policy. An unregistered workspace or an unknown
+  policy resolves to `no-store`, a quarantined metadata record is reported
+  rather than defaulted, and an artifact with a sensitive input (`.env`,
+  `.pem`, `.key`, `credentials.*`) is never stored or served under any policy.
+  Raw reads have no cache kind and are never cached.
+- **Feature coverage requirements (internal, G7.4)**: every history feature
+  (`dead-symbol`, `never-referenced`, `structural-churn`, `symbol-history`,
+  `file-history`) declares the spatial and temporal coverage it needs.
+  `assessFeature` derives the claims from the feature, runs the G7.2/G7.3
+  assessment and reports `requirement`, `satisfied` and `shortfalls`. A
+  docs-only binding never satisfies a repository-wide dead-symbol claim;
+  gapped, unknown or late-starting coverage fails a complete temporal need; a
+  paused binding is judged from its frozen coverage and stays `stale`;
+  ambiguous bindings are never merged. Unknown features and fields are
+  refused. Internal module only; the `INSUFFICIENT_HISTORY_COVERAGE` error is
+  G7.5.
+
 - **Migration completion (internal, G8.9)**: the managed store format is now
   major 2. The real v1 to v2 step stamps `store/identity.json` with the
   identity version workspace IDs were derived with; fresh stores are stamped
