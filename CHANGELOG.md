@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Consent authority records (G5.5)**: a binding is backed by a
+  binding-authoritative consent record, separate from optional audit receipts.
+  Revoking the authority pauses every binding that cites it with the new pause
+  reason `consent-revoked`; `activate` and `resume` re-check consent after the
+  binding write, so a concurrent revoke cannot leave a binding active.
+  `reconcile` repairs a crash between revoke and pause, `checkPrunable` refuses
+  while a binding cites the record, and `residualRecords` discloses audit
+  receipts, including unreadable ones. Internal module only; no public tool or
+  wiring yet (#143).
+
 - **Generated package registration (internal, B1' T4)**: the native host links
   Echo `d1701c13`, installs a Wesley-generated package through
   `TrustedRuntimeHost::register_contract_package` at startup (the only use of
