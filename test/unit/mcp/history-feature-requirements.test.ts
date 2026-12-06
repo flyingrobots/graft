@@ -70,10 +70,11 @@ describe("assessFeature", () => {
   it("refuses a repository-wide dead-symbol claim from a docs-only binding", async () => {
     await make(DOCS);
     for (const feature of ["dead-symbol", "never-referenced"]) {
-      const r = await run(feature, ALL);
+      const r = await run(feature, DOCS);
       expect(r).toMatchObject({ status: "assessed", satisfied: false, shortfalls: ["spatial"], scopeCompleteness: "insufficient" });
     }
-    expect(await run("dead-symbol", DOCS)).toMatchObject({ satisfied: false, shortfalls: ["spatial"] });
+    // A request for the whole workspace selects no docs-only binding at all.
+    expect(await run("dead-symbol", ALL)).toEqual({ status: "none" });
   });
 
   it("satisfies dead-symbol with whole-workspace continuous coverage", async () => {
@@ -94,7 +95,7 @@ describe("assessFeature", () => {
 
   it("reports both shortfalls when both dimensions fall short", async () => {
     await make(DOCS, cov({ continuity: "gapped" }));
-    expect(await run("dead-symbol", ALL)).toMatchObject({ satisfied: false, shortfalls: ["spatial", "temporal"] });
+    expect(await run("dead-symbol", DOCS)).toMatchObject({ satisfied: false, shortfalls: ["spatial", "temporal"] });
   });
 
   it("lets windowed features accept partial coverage but not insufficient", async () => {
@@ -104,7 +105,13 @@ describe("assessFeature", () => {
     const none = await run("symbol-history", DOCS, { window: { from: { observedAt: T(1) }, through: { observedAt: T(3) } } });
     expect(none).toMatchObject({ satisfied: false, shortfalls: ["temporal"], temporalCompleteness: "insufficient" });
     const disjoint = await run("file-history", tree("src/"));
-    expect(disjoint).toMatchObject({ satisfied: false, shortfalls: ["spatial"] });
+    expect(disjoint).toEqual({ status: "none" });
+  });
+
+  it("does not satisfy a windowed feature when the window cannot be ordered", async () => {
+    await make(DOCS, cov({ from: { commit: "a" }, through: { commit: "b" } }));
+    const r = await run("symbol-history", DOCS, { window: { from: { commit: "x" }, through: { commit: "y" } } });
+    expect(r).toMatchObject({ satisfied: false, shortfalls: ["temporal"], temporalCompleteness: "unknown" });
   });
 
   it("refuses a window on a full-history feature", async () => {
