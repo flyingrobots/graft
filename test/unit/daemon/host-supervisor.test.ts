@@ -146,6 +146,17 @@ describe.skipIf(cargoMissing)("HostSupervisor (B1' T9)", () => {
     await expect(second.request(repo, hello)).rejects.toBeInstanceOf(HostNotRunningError);
   }, 60_000);
 
+  it("two daemons starting at the same instant yield one host and one refusal", async () => {
+    const repo = makeRepo("a");
+    await new RepositoryRegistry({ stateDir }).register(repo);
+    const daemons = [daemon(), daemon(), daemon(), daemon()];
+    const outcomes = await Promise.allSettled(daemons.map((d) => d.start(repo)));
+    const won = outcomes.filter((o) => o.status === "fulfilled");
+    expect(won).toHaveLength(1);
+    for (const o of outcomes) if (o.status === "rejected") expect(o.reason).toBeInstanceOf(HostOwnedError);
+    expect(daemons.flatMap((d) => d.list())).toHaveLength(1);
+  }, 60_000);
+
   it("a request for a repository with no running host is refused", async () => {
     const repo = makeRepo("a");
     const d = daemon();
