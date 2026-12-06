@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Replacement detection (internal, G8.6)**: `createReplacementDetector`
+  compares a workspace's recorded incarnation evidence with what a caller
+  observes at the location and persists a confirmed, suspect, replaced or
+  unknown posture. Only a fingerprint mismatch is strong enough to say
+  `replaced` (reported as `WORKSPACE_REPLACED`); conflicting evidence is
+  `suspect`; missing or absent evidence is `unknown`. Only `confirmed` allows
+  durable cache or history attachment. Detection never raises trust, so
+  `suspect` and `replaced` stay put until an explicit reset or relink, and
+  concurrent detectors converge on the most cautious posture. A missing or
+  quarantined record blocks attachment and writes nothing. Observed evidence is
+  copied once as plain data and refuses unknown, inherited, accessor and
+  non-string fields. Internal modules only; no public tool.
+
 - **Historical rename boundaries (internal, G7.6)**: `truncateLineage` cuts a
   rename or copy lineage at the first path that is not provably inside both
   the request view and the binding's tracking scope, or that the current deny
