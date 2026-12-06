@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Advisory reminder throttle (internal, G10.2)**: `createAdvisoryThrottle`
+  rate-limits G10.1 advisory guidance. An eligible outline or refusal reminds
+  once per session and governance reason, up to a per-session cap (default 5),
+  and the limit survives a restart because it lives in a managed record.
+  Concurrent callers get exactly one reminder. A quarantined state record
+  suppresses reminders (`STATE_QUARANTINED`) and is never recreated; other
+  state failures suppress them too (`STATE_UNAVAILABLE`). Nothing in advisory
+  mode blocks a read. The hooks are not wired to it yet. Internal module only.
+
 - **History availability and corruption posture (internal, G6.9)**: a history
   binding record that breaks the binding model is now moved aside to a
   quarantine copy on read, and binding reads and creates fail closed on a

@@ -6,7 +6,7 @@ import { decideRead, type ReadDecision, type ReadDecisionInput } from "../../../
 import {
   createAdvisoryThrottle,
   ThrottledGuidanceSchema,
-} from "../../../src/policy/advisory-throttle.js";
+} from "../../../src/cache/advisory-throttle.js";
 import { createRecordStore, type RecordStore } from "../../../src/mcp/record-store.js";
 
 const CWD = "/work/repo";
@@ -26,7 +26,7 @@ function decide(over: Partial<ReadDecisionInput> = {}): ReadDecision {
 /** A big file projects to an outline, which is reminder-eligible. */
 const outline = (over: Partial<ReadDecisionInput> = {}): ReadDecision => decide({ lines: 5000, bytes: 400_000, ...over });
 /** A banned file is refused with a different reason code. */
-const refused = (): ReadDecision => decide({ path: "/work/repo/node_modules/x/index.js" });
+const refused = (): ReadDecision => decide({ path: "/work/repo/pnpm-lock.yaml" });
 
 let root: string;
 beforeEach(() => {
@@ -117,7 +117,7 @@ describe("advisory throttle", () => {
     await t.throttleGuidance({ decision: outline(), sessionId: "s1" });
     const dir = path.join(root, "advisory");
     const [name] = fs.readdirSync(dir).filter((n) => n.endsWith(".json"));
-    fs.writeFileSync(path.join(dir, name as string), "{not json");
+    fs.writeFileSync(path.join(dir, name!), "{not json");
     const r = await throttle().throttleGuidance({ decision: outline(), sessionId: "s1" });
     expect(r).toMatchObject({ action: "none", throttle: "STATE_QUARANTINED" });
     // Record is gone (moved aside): still quarantined, not silently reset.
@@ -131,7 +131,7 @@ describe("advisory throttle", () => {
     await t.throttleGuidance({ decision: outline(), sessionId: "s1" });
     const dir = path.join(root, "advisory");
     const [name] = fs.readdirSync(dir).filter((n) => n.endsWith(".json"));
-    const file = path.join(dir, name as string);
+    const file = path.join(dir, name!);
     const env = JSON.parse(fs.readFileSync(file, "utf8")) as { data: { sessionId: string } };
     env.data.sessionId = "someone-else";
     fs.writeFileSync(file, JSON.stringify(env));
@@ -144,7 +144,7 @@ describe("advisory throttle", () => {
     await t.throttleGuidance({ decision: outline(), sessionId: "s1" });
     const dir = path.join(root, "advisory");
     const [name] = fs.readdirSync(dir).filter((n) => n.endsWith(".json"));
-    const file = path.join(dir, name as string);
+    const file = path.join(dir, name!);
     const env = JSON.parse(fs.readFileSync(file, "utf8")) as { data: Record<string, unknown> };
     env.data["extra"] = true;
     fs.writeFileSync(file, JSON.stringify(env));
