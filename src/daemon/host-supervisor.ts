@@ -179,7 +179,12 @@ class RunningHost {
 
   send(request: HostRequest): Promise<HostFrame> {
     if (this.gone) return Promise.reject(new HostNotRunningError("The host exited"));
-    const requestId = this.nextId++;
+    const copy = snapshotPlain(request);
+    if (copy === null) return Promise.reject(new Error("The request is not plain data"));
+    const requestId = this.nextId;
+    const line = encodeFrame(copy, requestId);
+    if (line === null) return Promise.reject(new Error("The request exceeds the frame size limit"));
+    this.nextId++;
     return new Promise<HostFrame>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
@@ -189,7 +194,7 @@ class RunningHost {
         resolve: (f) => { clearTimeout(timer); resolve(f); },
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
-      this.child.stdin?.write(`${JSON.stringify({ ...request, requestId })}\n`);
+      this.child.stdin?.write(line);
     });
   }
 }
@@ -359,12 +364,89 @@ const MAX_NODES = 10_000;
  * is never read again: admission and the wire bytes both come from this copy.
  */
 function snapshotSessionRequest(request: unknown): HostRequest | null {
-  const budget = { nodes: 0 };
-  const copy = plainCopy(request, 0, budget);
-  if (copy === null || typeof copy !== "object" || Array.isArray(copy)) return null;
-  const record = copy as Record<string, unknown>;
-  if (!SESSION_KINDS.includes(record["kind"])) return null;
+  const record = snapshotPlain(request);
+  if (record === null || !SESSION_KINDS.includes(record["kind"])) return null;
   return record as unknown as HostRequest;
+}
+
+function snapshotPlain(request: unknown): Record<string, unknown> | null {
+  const copy = plainCopy(request, 0, { nodes: 0 });
+  if (copy === null || typeof copy !== "object" || Array.isArray(copy)) return null;
+  return copy as Record<string, unknown>;
+}
+
+const MAX_FRAME_BYTES = 1_048_576;
+
+/**
+ * The wire line for a frozen plain-data snapshot plus `requestId`, or null when
+ * it is over the frame limit. Written here rather than by JSON.stringify so no
+ * `toJSON` (own, or on Object, Array or String prototypes) and no inherited
+ * property can run or be read: only own descriptors of the snapshot are used.
+ */
+function encodeFrame(snapshot: Record<string, unknown>, requestId: number): string | null {
+  const parts: string[] = [];
+  let size = 0;
+  const emit = (text: string): boolean => {
+    parts.push(text);
+    size += text.length;
+    return size <= MAX_FRAME_BYTES;
+  };
+  const walk = (value: unknown): boolean => {
+    if (value === null) return emit("null");
+    if (typeof value === "string") return emitString(value, emit);
+    if (typeof value === "number") return emit(String(value === 0 ? 0 : value));
+    if (typeof value === "boolean") return emit(value ? "true" : "false");
+    if (Array.isArray(value)) {
+      if (!emit("[")) return false;
+      for (let i = 0; i < value.length; i++) {
+        if (i > 0 && !emit(",")) return false;
+        if (!walk(Object.getOwnPropertyDescriptor(value, String(i))?.value)) return false;
+      }
+      return emit("]");
+    }
+    if (typeof value !== "object") return false;
+    if (!emit("{")) return false;
+    let first = true;
+    for (const key of Object.getOwnPropertyNames(value)) {
+      if (!first && !emit(",")) return false;
+      first = false;
+      if (!emitString(key, emit) || !emit(":")) return false;
+      if (!walk(Object.getOwnPropertyDescriptor(value, key)?.value)) return false;
+    }
+    return emit("}");
+  };
+  if (!emit(`{"requestId":${String(requestId)}`)) return null;
+  for (const key of Object.getOwnPropertyNames(snapshot)) {
+    if (key === "requestId") continue;
+    if (!emit(",") || !emitString(key, emit) || !emit(":")) return null;
+    if (!walk(Object.getOwnPropertyDescriptor(snapshot, key)?.value)) return null;
+  }
+  if (!emit("}\n")) return null;
+  const line = parts.join("");
+  return Buffer.byteLength(line, "utf8") <= MAX_FRAME_BYTES ? line : null;
+}
+
+function emitString(value: string, emit: (text: string) => boolean): boolean {
+  if (value.length > MAX_FRAME_BYTES) return false;
+  let out = '"';
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    if (c === 0x22) out += '\\"';
+    else if (c === 0x5c) out += "\\\\";
+    else if (c < 0x20 || (c >= 0xd800 && c <= 0xdfff && !isPairedSurrogate(value, i))) out += `\\u${c.toString(16).padStart(4, "0")}`;
+    else out += value.charAt(i);
+  }
+  return emit(`${out}"`);
+}
+
+function isPairedSurrogate(value: string, i: number): boolean {
+  const c = value.charCodeAt(i);
+  if (c <= 0xdbff) {
+    const next = value.charCodeAt(i + 1);
+    return next >= 0xdc00 && next <= 0xdfff;
+  }
+  const prev = value.charCodeAt(i - 1);
+  return prev >= 0xd800 && prev <= 0xdbff;
 }
 
 const REFUSED = Symbol("refused");

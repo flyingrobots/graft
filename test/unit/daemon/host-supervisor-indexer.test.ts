@@ -157,6 +157,49 @@ describe.skipIf(cargoMissing)("HostSupervisor indexer role (B1' T12)", () => {
     expect((await pending)["stage"]).toBe("committed");
   }, 60_000);
 
+  function tapWrites(d: HostSupervisor): string[] {
+    const hosts = (d as unknown as { hosts: Map<string, { child: { stdin: { write: (c: string) => boolean } } }> }).hosts;
+    const sent: string[] = [];
+    for (const host of hosts.values()) {
+      const real = host.child.stdin.write.bind(host.child.stdin);
+      host.child.stdin.write = (chunk: string): boolean => { sent.push(chunk); return real(chunk); };
+    }
+    return sent;
+  }
+
+  it("a toJSON on Object, Array or String prototypes cannot change the bytes sent after admission", async () => {
+    const d = daemon();
+    await d.start(repo);
+    await d.indexerRequest(repo, asRequest(submit(1, occ(1))));
+    const sent = tapWrites(d);
+    const frame = { ...asRequest(status(1, "occ-1")), extra: ["a", "b"], body: { n: 1 } } as unknown as HostRequest;
+    const expected = { ...frame, requestId: expect.any(Number) as unknown };
+    const hook = (): unknown => ({ kind: "submit", evil: 1 });
+    for (const target of [Object.prototype, Array.prototype, String.prototype]) {
+      const own = Object.getOwnPropertyDescriptor(target, "toJSON");
+      Object.defineProperty(target, "toJSON", { value: hook, configurable: true, writable: true, enumerable: false });
+      try {
+        sent.length = 0;
+        await d.request(repo, frame);
+        expect(sent).toHaveLength(1);
+        expect(JSON.parse(sent[0] ?? "")).toEqual(expected);
+      } finally {
+        if (own === undefined) Reflect.deleteProperty(target, "toJSON");
+        else Object.defineProperty(target, "toJSON", own);
+      }
+    }
+    expect(effectCount()).toBe(1);
+  }, 60_000);
+
+  it("an oversized request is refused before any write", async () => {
+    const d = daemon();
+    await d.start(repo);
+    const sent = tapWrites(d);
+    const big = { ...asRequest(status(1, "occ-1")), body: { s: "x".repeat(2_000_000) } } as unknown as HostRequest;
+    await expect(d.request(repo, big)).rejects.toThrow(/size limit/);
+    expect(sent).toHaveLength(0);
+  }, 60_000);
+
   it("a session may still ask hello and status", async () => {
     const d = daemon();
     await d.start(repo);
