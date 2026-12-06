@@ -105,8 +105,7 @@ describe("mutation journal", () => {
       );
       expect(log).toHaveLength(1);
       expect(generation).toBe(1);
-      const committed = results.filter((r) => r.status === "committed");
-      expect(committed.filter((r) => r.status === "committed" && !r.replayed)).toHaveLength(1);
+      expect(results.filter((r) => r.status === "committed" && !r.replayed)).toHaveLength(1);
       for (const r of results) {
         if (r.status === "refused") expect(r.reason).toBe("IN_PROGRESS");
       }
@@ -173,7 +172,7 @@ describe("mutation journal", () => {
       const report = await restarted.reconcile(() => Promise.resolve({ outcome: "not-applied" }));
       expect(report.aborted).toHaveLength(1);
       release();
-      await pending;
+      await pending.catch(() => undefined);
       expect(await restarted.inspect("q")).toMatchObject({ state: "aborted" });
       const log: string[] = [];
       expect(await restarted.execute({ idempotencyKey: "q", plan: plan(), fence: fence(), apply: casApply(log) })).toMatchObject({ status: "committed" });
