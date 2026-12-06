@@ -13,8 +13,10 @@ cargo build --locked --release
 ```
 
 Use one shared target directory across checkouts with `CARGO_TARGET_DIR`.
-The host does not link Echo yet; the pin `d1701c13` is a reported constant until
-package registration (T4).
+The host links Echo `d1701c13` and registers the Wesley-generated package at
+startup (B1' T4). Regenerate or verify it with
+`tsx scripts/generate-echo-host-package.ts --write` or `--reproduce`.
+A new Cargo.lock needs one network build (`cargo build` without `--locked`).
 
 ## Run
 
