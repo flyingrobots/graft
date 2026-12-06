@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createOwnerTokenLock } from "../../../src/mcp/owner-token-lock.js";
 import {
   RecordGenerationConflictError,
   createRecordStore,
@@ -29,7 +30,8 @@ describe("record store", () => {
   });
 
   function files(dir: string): string[] {
-    return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
+    // Takeover claims are kept until the stale-bound sweep, by design.
+    return fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => !n.includes(".lock.takeover-")).sort() : [];
   }
 
   it("creates a record and reopens it from a fresh store with its generation", async () => {
@@ -258,6 +260,52 @@ describe("record store", () => {
     await watcher;
     expect(vacant).toBe(0);
     expect(fs.readFileSync(lock, "utf8")).toBe("live-owner");
+  });
+
+  describe("owner-token lock takeover", () => {
+    function staleLock(): string {
+      fs.mkdirSync(storeRoot, { mode: 0o700 });
+      const lock = path.join(storeRoot, "x.lock");
+      fs.writeFileSync(lock, "dead-owner", { mode: 0o600 });
+      fs.utimesSync(lock, new Date(0), new Date(0));
+      return lock;
+    }
+
+    it("does not let a slow contender replace a lock another contender already took over", async () => {
+      const lock = staleLock();
+      const fast = createOwnerTokenLock({ staleLockMs: 1000, lockWaitMs: 50 });
+      let fastToken: string | undefined;
+      let ran = false;
+      const slow = createOwnerTokenLock({
+        staleLockMs: 1000,
+        lockWaitMs: 50,
+        beforeClaim: async () => {
+          if (ran) return;
+          ran = true;
+          fastToken = await fast.acquire(lock);
+        },
+      });
+      await expect(slow.acquire(lock)).rejects.toThrow(/lock/u);
+      expect(fs.readFileSync(lock, "utf8")).toBe(fastToken);
+    });
+
+    it("backs off when the lock moved on after the claim", async () => {
+      const lock = staleLock();
+      let ran = false;
+      const contender = createOwnerTokenLock({
+        staleLockMs: 1000,
+        lockWaitMs: 50,
+        afterClaim: () => {
+          if (ran) return;
+          ran = true;
+          const next = `${lock}.live`;
+          fs.writeFileSync(next, "live-owner", { mode: 0o600 });
+          fs.renameSync(next, lock);
+        },
+      });
+      await expect(contender.acquire(lock)).rejects.toThrow(/lock/u);
+      expect(fs.readFileSync(lock, "utf8")).toBe("live-owner");
+    });
   });
 
   it("removes abandoned staging files older than the stale bound", async () => {

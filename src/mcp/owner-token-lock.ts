@@ -32,6 +32,10 @@ export interface OwnerTokenLockOptions {
   readonly lockWaitMs: number;
   /** Test seam: runs after a stale lock was observed and before it is replaced. */
   readonly beforeTakeover?: (() => void | Promise<void>) | undefined;
+  /** Test seam: runs after the pre-claim check, before the takeover claim is made. */
+  readonly beforeClaim?: (() => void | Promise<void>) | undefined;
+  /** Test seam: runs after the takeover claim is made, before the rename. */
+  readonly afterClaim?: (() => void | Promise<void>) | undefined;
 }
 
 export interface OwnerTokenLock {
@@ -96,7 +100,7 @@ export function createOwnerTokenLock(options: OwnerTokenLockOptions): OwnerToken
         await fsp.link(staging, lockPath);
         return token;
       } catch (error: unknown) {
-        if (!hasErrorCode(error, "EEXIST")) throw error;
+        if (!hasErrorCode(error, "EEXIST") && !hasErrorCode(error, "ENOENT")) throw error;
       } finally {
         await fsp.rm(staging, { force: true });
       }
@@ -123,22 +127,30 @@ export function createOwnerTokenLock(options: OwnerTokenLockOptions): OwnerToken
     await options.beforeTakeover?.();
     // Last check before replacing: the lock must still be the stale one we saw.
     if ((await readToken(lockPath)) !== observed) return false;
+    await options.beforeClaim?.();
     const staging = await writeStaging(lockPath, token);
     // Exactly one contender may replace this particular stale token: the claim
-    // is an exclusive link named for it. The winner removes it afterwards; one
-    // left by a crash is swept once past the stale bound.
+    // is an exclusive link named for it. It is never deleted after a takeover
+    // (tokens are unique, so a claim is never reused); the sweep removes it once
+    // past the stale bound.
     const claim = `${lockPath}.takeover-${observed}${STAGING_SUFFIX}`;
     try {
       await fsp.link(staging, claim);
+      await options.afterClaim?.();
+      // The lock may have moved on between the first check and the claim.
+      if ((await readToken(lockPath)) !== observed) {
+        await fsp.rm(staging, { force: true });
+        await fsp.rm(claim, { force: true });
+        return false;
+      }
       await fsp.rename(staging, lockPath);
     } catch (error: unknown) {
       await fsp.rm(staging, { force: true });
-      if (hasErrorCode(error, "EEXIST")) return false;
+      // ENOENT: a concurrent sweep removed our staging file; retry.
+      if (hasErrorCode(error, "EEXIST") || hasErrorCode(error, "ENOENT")) return false;
       throw error;
     }
-    const won = (await readToken(lockPath)) === token;
-    await fsp.rm(claim, { force: true });
-    return won;
+    return (await readToken(lockPath)) === token;
   }
 
   async function release(lockPath: string, token: string): Promise<boolean> {
