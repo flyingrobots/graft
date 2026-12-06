@@ -209,6 +209,33 @@ describe("incarnation-partitioned cache", () => {
     expect(fs.existsSync(path.join(home, rel))).toBe(false);
   });
 
+  it("quarantines and reports an invalid existing record on a put conflict instead of returning exists", async () => {
+    const c = contexts();
+    const ctx = expected(c.docsView, c.docsContext, INC_A);
+    const env = envelopeFor(ctx);
+    const rel = `workspaces/${WS}/incarnations/${INC_A}/cache/outlines/${env.artifactId}.json`;
+    const store = createRecordStore({ root: home });
+    await store.write(rel, { envelope: env, payload: {}, extra: true }, { expectedGeneration: 0 });
+    const cache = createIncarnationCache({ root: home });
+    await expect(cache.put(ctx, "outlines", env, { v: 1 })).rejects.toThrow(/quarantined/);
+    expect(fs.existsSync(path.join(home, rel))).toBe(false);
+    expect(await store.findQuarantine(rel)).toBeDefined();
+  });
+
+  it("refuses an artifact whose quarantine sibling exists even when the original file reappears", async () => {
+    const c = contexts();
+    const ctx = expected(c.docsView, c.docsContext, INC_A);
+    const env = envelopeFor(ctx);
+    const cache = createIncarnationCache({ root: home });
+    await cache.put(ctx, "outlines", env, { v: 1 });
+    const rel = `workspaces/${WS}/incarnations/${INC_A}/cache/outlines/${env.artifactId}.json`;
+    const saved = fs.readFileSync(path.join(home, rel));
+    await createRecordStore({ root: home }).quarantine(rel, "test");
+    fs.writeFileSync(path.join(home, rel), saved, { mode: 0o600 });
+    expect(await cache.get(ctx, "outlines", env.artifactId)).toMatchObject({ status: "quarantined" });
+    await expect(cache.put(ctx, "outlines", env, { v: 2 })).rejects.toThrow(/quarantined/);
+  });
+
   it("quarantines tampered records: unknown fields, a foreign file name, a mutated envelope", async () => {
     const c = contexts();
     const ctx = expected(c.docsView, c.docsContext, INC_A);
