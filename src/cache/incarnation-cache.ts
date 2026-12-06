@@ -9,6 +9,7 @@ import { decodeTypedId } from "../identity/id-codec.js";
 import { createIncarnationRecords } from "../mcp/incarnation-records.js";
 import {
   RecordGenerationConflictError,
+  RecordQuarantinedError,
   createRecordStore,
   type RecordStoreOptions,
 } from "../mcp/record-store.js";
@@ -106,12 +107,22 @@ export function createIncarnationCache(options: RecordStoreOptions): Incarnation
       if (!(await incarnations.canAttachDurableState(context.workspaceId, context.incarnationId))) {
         return { status: "refused", reason: "incarnation-not-attachable" };
       }
+      const sibling = await store.findQuarantine(rel);
+      if (sibling !== undefined) throw new RecordQuarantinedError(rel, sibling);
       try {
         await store.write(rel, { envelope: parsed.envelope, payload }, { expectedGeneration: 0, failClosedOnQuarantine: true });
         return { status: "created" };
       } catch (error: unknown) {
-        if (error instanceof RecordGenerationConflictError) return { status: "exists" };
-        throw error;
+        if (!(error instanceof RecordGenerationConflictError)) throw error;
+        // Only a record that passes the strict guard counts as an existing artifact;
+        // an invalid one is quarantined by this read and reported, never accepted.
+        const existing = await store.read(
+          rel,
+          storedGuard(context.workspaceId, context.incarnationId, parsed.envelope.artifactId),
+          { failClosedOnQuarantine: true },
+        );
+        if (existing.status === "quarantined") throw new RecordQuarantinedError(rel, existing.quarantinePath);
+        return { status: "exists" };
       }
     },
 
@@ -121,6 +132,10 @@ export function createIncarnationCache(options: RecordStoreOptions): Incarnation
       const rel = artifactPath(context.workspaceId, context.incarnationId, kind, artifactId);
       if (!(await incarnations.canAttachDurableState(context.workspaceId, context.incarnationId))) {
         return { status: "miss", reason: "incarnation-not-attachable" };
+      }
+      const sibling = await store.findQuarantine(rel);
+      if (sibling !== undefined) {
+        return { status: "quarantined", quarantinePath: sibling, reason: "artifact has a quarantined copy" };
       }
       const read = await store.read(
         rel,
