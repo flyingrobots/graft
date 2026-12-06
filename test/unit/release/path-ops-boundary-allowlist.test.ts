@@ -32,6 +32,9 @@ const ALLOWED_NODE_PATH_IMPORTS = new Set([
   // Host boundary: the daemon registry resolves real paths and git common
   // directories on the local file system to derive repository identity.
   "src/daemon/repository-registry.ts",
+  // Host boundary: grant roots are absolute local paths contained by segment
+  // on the host file system (G2.1).
+  "src/daemon/session-auth.ts",
   "src/hooks/read-governor.ts",
   "src/hooks/shared.ts",
   "src/mcp/control-plane/authz-storage.ts",
