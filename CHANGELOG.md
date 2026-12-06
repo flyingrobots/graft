@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   occupied targets instead of merging workspaces. Internal modules only; no
   public tool or CLI and no command applies a rebind yet.
 
+- **Incarnation-partitioned durable cache layout (internal, G4.2)**:
+  `createIncarnationCache` stores derived artifacts under
+  `workspaces/<workspace-id>/incarnations/<incarnation-id>/cache/<kind>/` and
+  checks the G4.1 envelope against the caller's context on every read and
+  write. Only a `confirmed` incarnation attaches, so a same-path replacement
+  starts empty and a docs-only view gets a miss for a source-wide artifact. A
+  quarantined artifact fails closed. No tool serves this cache yet.
+
 - **Transactional activation (G6.5, internal)**: one idempotent call
   initializes the managed provider store, grants the consent authority,
   registers maintenance and creates the history binding, run inside the
