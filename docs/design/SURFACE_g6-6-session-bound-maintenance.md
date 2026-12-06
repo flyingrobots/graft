@@ -43,6 +43,13 @@ binding, an update is refused and history stays frozen but readable.
 - A session ending does not pause the binding (lifecycle belongs to G6.8);
   it makes the registration inert for updates. Binding expiry, pause and
   consent revocation still refuse updates in the binding service.
+- The update payload is validated before the authorizing session write, so a
+  malformed payload is refused without advancing the session record.
+- The expiry window: a session is live while `expiresAt` is later than now;
+  at `expiresAt` it counts as expired. `expiresAt` must be a future ISO time
+  at open, and a renewal sets a new `expiresAt`. An expiry is checked at the
+  authorizing read and write only; an update authorized just before expiry
+  may land after it, and the binding's own authority expiry still applies.
 - `hooks.afterSessionRead` is a test seam between the read and the CAS.
 
 ## Acceptance criteria

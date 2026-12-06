@@ -124,6 +124,17 @@ describe("session-bound maintenance", () => {
     expect(await watermarkOf(key)).toBe(before);
   });
 
+  it("validates the update payload before the authorizing session write", async () => {
+    const { key, binding } = await activate();
+    await open().sessions.openSession({ ...key, sessionId: sid, expiresAt: iso(30) });
+    const sequenceOf = (): unknown => (JSON.parse(fs.readFileSync(sessionFile(binding.historyBindingId), "utf8")) as { data: { sequence: unknown } }).data.sequence;
+    const before = sequenceOf();
+    const bad = { watermark: { observedAt: "not-a-time", commit: "c1" }, coverage: later(5).coverage };
+    await expect(open().sessions.update({ ...key, sessionId: sid, update: bad })).rejects.toThrow();
+    await expect(open().sessions.update({ ...key, sessionId: sid, update: undefined as never })).rejects.toThrow();
+    expect(sequenceOf()).toBe(before);
+  });
+
   it("keeps frozen history readable after the session ends", async () => {
     const { key } = await activate();
     const o = open();

@@ -2,7 +2,7 @@
 
 import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
 import { isMaintenanceRegistration, maintenanceRegistrationPath } from "./activation.js";
-import { createHistoryBindingService, type HistoryUpdate } from "./history-binding.js";
+import { createHistoryBindingService, isCoverage, isWatermark, type HistoryUpdate } from "./history-binding.js";
 import { createConsentAuthority } from "./consent-authority.js";
 import { createRecordRepositories } from "./record-repositories.js";
 import { RecordGenerationConflictError, RecordQuarantinedError, createRecordStore } from "./record-store.js";
@@ -185,7 +185,10 @@ export function createSessionMaintenance(options: SessionMaintenanceOptions): Se
   async function update(input: SessionUpdateInput): Promise<void> {
     const k = parseKey(input);
     const sessionId = parseSessionId(input);
-    const change = ownString(input, "update") as HistoryUpdate;
+    const change = ownString(input, "update");
+    if (!isObject(change) || !isWatermark(change["watermark"]) || !isCoverage(change["coverage"])) {
+      throw new Error("Invalid history update");
+    }
     for (let attempt = 0; attempt < RETRIES; attempt += 1) {
       await requireSessionBound(k);
       const current = await readSession(k);
@@ -198,7 +201,7 @@ export function createSessionMaintenance(options: SessionMaintenanceOptions): Se
       if (expiredAt(held)) throw new SessionMaintenanceError("SESSION_EXPIRED", "The session has expired");
       // Authorize by compare-and-set: a close or renewal that landed since the read fails it.
       if (await put(k, { ...held, sequence: held.sequence + 1 }, current.generation)) {
-        await bindings.update(k, change);
+        await bindings.update(k, { watermark: change["watermark"], coverage: change["coverage"] });
         return;
       }
     }
