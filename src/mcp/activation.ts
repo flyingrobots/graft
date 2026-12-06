@@ -95,14 +95,19 @@ export function createActivationService(options: { readonly root: string; readon
     return store.read(bindingPath(workspaceId, historyBindingId), isObject, { failClosedOnQuarantine: true });
   }
 
+  /** Generation of the binding record (0 when absent); a quarantined record is an error, never zero. */
+  async function fenceGeneration(workspaceId: string, historyBindingId: string): Promise<number> {
+    const read = await readBinding(workspaceId, historyBindingId);
+    if (read.status === "quarantined") throw new Error(`History binding is quarantined: ${read.reason}`);
+    return read.status === "ok" ? read.generation : 0;
+  }
+
   const journal = createMutationJournal({
     store,
     now,
-    fenceReader: async (resource) => {
+    fenceReader: (resource) => {
       const { workspaceId, historyBindingId } = parseResource(resource);
-      const read = await readBinding(workspaceId, historyBindingId);
-      if (read.status === "quarantined") throw new Error(`History binding is quarantined: ${read.reason}`);
-      return read.status === "ok" ? read.generation : 0;
+      return fenceGeneration(workspaceId, historyBindingId);
     },
   });
 
@@ -137,14 +142,12 @@ export function createActivationService(options: { readonly root: string; readon
       historyBindingId: b.historyBindingId,
       historyStoreId: b.historyStoreId,
     };
-    const readFence = await readBinding(b.workspaceId, b.historyBindingId);
-    if (readFence.status === "quarantined") throw new Error(`History binding is quarantined: ${readFence.reason}`);
     return journal.execute({
       idempotencyKey: input.idempotencyKey,
       plan: input.plan,
       fence: {
         resource: activationFenceResource(b.workspaceId, b.historyBindingId),
-        generation: readFence.status === "ok" ? readFence.generation : 0,
+        generation: await fenceGeneration(b.workspaceId, b.historyBindingId),
       },
       apply: async () => {
         // The binding is the commit point: everything it depends on exists first.

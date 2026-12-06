@@ -189,6 +189,19 @@ describe("transactional activation", () => {
     expect(status.maintaining).toBe(false);
   });
 
+  it("refuses to activate over a maintenance registration made for another mode", async () => {
+    const r = request();
+    await open().repos.maintenanceRegistrations.create(keyOf(r), {
+      schemaVersion: 1,
+      workspaceId: ws,
+      historyBindingId: r.binding.historyBindingId,
+      mode: "durable-grant",
+      registeredAt: clock.toISOString(),
+    });
+    expect(await open().activation.activate(r)).toMatchObject({ status: "refused", reason: "APPLY_FAILED" });
+    expect((await open().activation.status(keyOf(r))).binding.status).toBe("absent");
+  });
+
   it("fails closed on a quarantined binding instead of treating it as absent", async () => {
     const r = request();
     plant(bindingFile(r), "garbage");
