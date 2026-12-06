@@ -75,7 +75,7 @@ describe("replacement detector", () => {
   async function seed(status: IncarnationStatus, evidence?: Record<string, string>): Promise<void> {
     await createIncarnationRecords({ root: home }).create(rec(status, evidence));
   }
-  async function posture(): Promise<IncarnationStatus | string> {
+  async function posture(): Promise<string> {
     const got = await createIncarnationRecords({ root: home }).get(WS, WI);
     return got.status === "ok" ? got.data.incarnationStatus : got.status;
   }
@@ -177,7 +177,7 @@ describe("replacement detector", () => {
     // A computes "suspect" from generation 1 and pauses right before its write.
     const slow = createReplacementDetector({
       root: home,
-      hooks: { beforeTransition: async () => { reached(); await gate; } },
+      detectorHooks: { beforeTransition: async () => { reached(); await gate; } },
     });
     const a = slow.detect(WS, WI, { ...RECORDED, gitCommonDir: "/x" });
     await atSeam;

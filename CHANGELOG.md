@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Replacement detection (internal, G8.6)**: `createReplacementDetector`
+  compares a workspace's recorded incarnation evidence with what a caller
+  observes at the location and persists a confirmed, suspect, replaced or
+  unknown posture. Only a fingerprint mismatch is strong enough to say
+  `replaced` (reported as `WORKSPACE_REPLACED`); conflicting evidence is
+  `suspect`; missing or absent evidence is `unknown`. Only `confirmed` allows
+  durable cache or history attachment. Detection never raises trust, so
+  `suspect` and `replaced` stay put until an explicit reset or relink, and
+  concurrent detectors converge on the most cautious posture. A missing or
+  quarantined record blocks attachment and writes nothing. Observed evidence is
+  copied once as plain data and refuses unknown, inherited, accessor and
+  non-string fields. Internal modules only; no public tool.
+
 - **Indexer role at host admission (internal, B1' T12)**: `HostSupervisor`
   now launches every native host as the indexer itself and splits the two
   origins in front of the one connection. `request` is the session path and
