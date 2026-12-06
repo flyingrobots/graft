@@ -38,6 +38,10 @@ export interface ActivationService {
   status(key: { readonly workspaceId: string; readonly historyBindingId: string }): Promise<ActivationStatus>;
 }
 
+export function maintenanceRegistrationPath(workspaceId: string, historyBindingId: string): string {
+  return `workspaces/${workspaceId}/maintenance/${historyBindingId}.json`;
+}
+
 export function activationFenceResource(workspaceId: string, historyBindingId: string): string {
   return `history-binding/${workspaceId}/${historyBindingId}`;
 }
@@ -46,7 +50,7 @@ const RETRIES = 50;
 const MODES: readonly string[] = ["session-bound", "durable-grant"];
 const MAINTENANCE_KEYS = ["schemaVersion", "workspaceId", "historyBindingId", "mode", "registeredAt"];
 
-interface MaintenanceRegistration extends JsonObject {
+export interface MaintenanceRegistration extends JsonObject {
   readonly schemaVersion: 1;
   readonly workspaceId: string;
   readonly historyBindingId: string;
@@ -64,7 +68,7 @@ function isTyped(v: unknown, kind: IdKind): v is string {
 function isIso(v: unknown): v is string {
   return typeof v === "string" && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v;
 }
-function isRegistration(v: unknown): v is MaintenanceRegistration {
+export function isMaintenanceRegistration(v: unknown): v is MaintenanceRegistration {
   return isObject(v) && Object.keys(v).every((k) => MAINTENANCE_KEYS.includes(k))
     && v["schemaVersion"] === 1 && isTyped(v["workspaceId"], "workspace") && isTyped(v["historyBindingId"], "historyBinding")
     && typeof v["mode"] === "string" && MODES.includes(v["mode"]) && isIso(v["registeredAt"]);
@@ -127,7 +131,7 @@ export function createActivationService(options: { readonly root: string; readon
   async function register(workspaceId: string, historyBindingId: string, mode: MaintenanceMode): Promise<void> {
     const key = { workspaceId, historyBindingId };
     for (let attempt = 0; attempt < RETRIES; attempt += 1) {
-      const current = await store.read(maintenancePath(workspaceId, historyBindingId), isRegistration, { failClosedOnQuarantine: true });
+      const current = await store.read(maintenancePath(workspaceId, historyBindingId), isMaintenanceRegistration, { failClosedOnQuarantine: true });
       if (current.status === "quarantined") throw new Error(`Maintenance registration is quarantined: ${current.reason}`);
       if (current.status === "ok") {
         if (current.data.mode !== mode) throw new Error("A different maintenance registration already exists");
@@ -205,7 +209,7 @@ export function createActivationService(options: { readonly root: string; readon
       && (await store.findQuarantine(bindingPath(key.workspaceId, key.historyBindingId))) !== undefined
       ? { status: "quarantined", quarantinePath: bindingPath(key.workspaceId, key.historyBindingId), reason: "binding record was quarantined" }
       : queried;
-    const m = await store.read(maintenancePath(key.workspaceId, key.historyBindingId), isRegistration, { failClosedOnQuarantine: true });
+    const m = await store.read(maintenancePath(key.workspaceId, key.historyBindingId), isMaintenanceRegistration, { failClosedOnQuarantine: true });
     const maintenance = m.status === "ok" ? "registered" : m.status;
     const maintaining = maintenance === "registered" && binding.status === "readable" && !binding.frozen
       && binding.binding.lifecycle === "active";
