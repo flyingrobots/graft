@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionGrantRegistry, verifySocketRestricted } from "../../../src/daemon/session-auth.js";
 
 function setup(ttlMs = 1000) {
@@ -28,11 +28,29 @@ describe("session grants", () => {
     expect(registry.authenticate(issued.grantId)).toEqual({ ok: false, reason: "unknown" });
   });
 
-  it("keeps the credential distinct from the grant ID and unrecoverable", () => {
-    const { registry, issued } = setup();
+  it("keeps the credential distinct from the grant ID", () => {
+    const { issued } = setup();
     expect(issued.credential).not.toContain(issued.grantId);
-    const result = registry.authenticate(issued.credential);
-    expect(JSON.stringify(result)).not.toContain(issued.credential);
+  });
+
+  it("never holds the plaintext credential anywhere in registry state", () => {
+    const { registry, issued } = setup();
+    const seen = new Set<unknown>();
+    const strings: string[] = [];
+    const walk = (value: unknown): void => {
+      if (typeof value === "string") { strings.push(value); return; }
+      if (value === null || typeof value !== "object" || seen.has(value)) return;
+      seen.add(value);
+      if (value instanceof Map) {
+        for (const [k, v] of value) { walk(k); walk(v); }
+      } else {
+        for (const v of Object.values(value)) walk(v);
+      }
+    };
+    walk(registry);
+    expect(strings.length).toBeGreaterThan(0);
+    expect(strings.some((s) => s.includes(issued.credential))).toBe(false);
+    expect(JSON.stringify(registry.authenticate(issued.credential))).not.toContain(issued.credential);
   });
 
   it("refuses an expired grant and honors the exact expiry boundary", () => {
@@ -80,6 +98,12 @@ describe("root authorization", () => {
     }
   });
 
+  it("allows an in-root entry whose name starts with two dots", () => {
+    const { registry, issued } = setup();
+    expect(registry.authorizePath(issued.credential, "/work/server/..foo/a.ts")).toEqual({ ok: true });
+    expect(registry.authorizePath(issued.credential, "/work/server/../x")).toEqual({ ok: false, reason: "outside-grant" });
+  });
+
   it("refuses paths for expired and revoked credentials", () => {
     const { registry, issued, advance } = setup(10);
     advance(10);
@@ -121,5 +145,37 @@ describe("socket restriction", () => {
 
   it.skipIf(process.platform === "win32")("refuses a missing socket", async () => {
     await expect(verifySocketRestricted("/nonexistent/g21.sock")).resolves.toEqual({ ok: false, reason: "missing" });
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a symlink to an owner-only socket", async () => {
+    const sock = await socketWithMode(0o600);
+    const link = path.join(path.dirname(sock), "link.sock");
+    await fs.symlink(sock, link);
+    await expect(verifySocketRestricted(link)).resolves.toEqual({ ok: false, reason: "type" });
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a regular file", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "g21-"));
+    dirs.push(dir);
+    const file = path.join(dir, "f");
+    await fs.writeFile(file, "x", { mode: 0o600 });
+    await expect(verifySocketRestricted(file)).resolves.toEqual({ ok: false, reason: "type" });
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a socket in a group- or world-writable directory", async () => {
+    const sock = await socketWithMode(0o600);
+    await fs.chmod(path.dirname(sock), 0o770);
+    await expect(verifySocketRestricted(sock)).resolves.toEqual({ ok: false, reason: "parent" });
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a socket owned by another user", async () => {
+    const sock = await socketWithMode(0o600);
+    const real = process.getuid!();
+    const spy = vi.spyOn(process, "getuid").mockReturnValue(real + 1);
+    try {
+      await expect(verifySocketRestricted(sock)).resolves.toEqual({ ok: false, reason: "owner" });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -25,7 +25,18 @@ verified restricted to the daemon's own user. Knowing a grant ID grants nothing.
 - Time comes from an injected clock, so expiry tests need no sleeping.
 - Socket restriction: after listen, the daemon verifies the socket is owned by
   the current uid with no group or other permission bits, and refuses to start
-  otherwise. Named pipes and win32 are skipped.
+  otherwise. Named pipes and win32 are skipped. The check uses `lstat`, so a
+  symlink or any non-socket file is refused, and the parent directory must not
+  be group- or world-writable.
+- Credential comparison is by digest-keyed `Map` lookup, not `timingSafeEqual`.
+  The credential has 256 random bits, so a timing signal reveals only
+  digest-prefix information, which does not help recover the secret. This is
+  the chosen design for "constant-time comparison".
+- Deferred: the socket exists with umask-derived permissions between `listen`
+  and the tighten-and-verify step. Closing that window (restrictive umask or a
+  0700 parent directory at creation) and a daemon-server wiring test are not in
+  this slice; the parent-directory check bounds the exposure meanwhile.
+- Deferred: expired and revoked grants are not evicted from the registry.
 
 ## Acceptance criteria
 

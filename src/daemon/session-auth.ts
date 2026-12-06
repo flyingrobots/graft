@@ -40,7 +40,7 @@ function digest(credential: string): string {
 
 function isInside(root: string, candidate: string): boolean {
   const rel = path.relative(root, candidate);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
 export class SessionGrantRegistry {
@@ -117,15 +117,22 @@ export class SessionGrantRegistry {
 
 export type SocketRestrictionResult =
   | { readonly ok: true }
-  | { readonly ok: false; readonly reason: "missing" | "mode" | "owner" };
+  | { readonly ok: false; readonly reason: "missing" | "type" | "owner" | "mode" | "parent" };
 
-/** Verify a unix socket is owned by this user with no group or other access. */
+/**
+ * Verify a path is a real unix socket (not a symlink or other file), owned by
+ * this user with no group or other access, in a parent directory that others
+ * cannot write to.
+ */
 export async function verifySocketRestricted(socketPath: string): Promise<SocketRestrictionResult> {
-  const stat = await fs.stat(socketPath).catch(() => undefined);
+  const stat = await fs.lstat(socketPath).catch(() => undefined);
   if (stat === undefined) return { ok: false, reason: "missing" };
+  if (!stat.isSocket()) return { ok: false, reason: "type" };
   if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
     return { ok: false, reason: "owner" };
   }
   if ((stat.mode & 0o077) !== 0) return { ok: false, reason: "mode" };
+  const parent = await fs.stat(path.dirname(socketPath)).catch(() => undefined);
+  if (parent === undefined || (parent.mode & 0o022) !== 0) return { ok: false, reason: "parent" };
   return { ok: true };
 }
