@@ -8,7 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openRootDirectory, type HeldDirectory } from "../../../src/operations/beneath-root-opener.js";
+import { openRootDirectory, type HeldDirectory } from "../../../src/adapters/beneath-root-opener.js";
 import {
   OpenedResourceRefusal,
   type OpenedResourceRefusalCode,

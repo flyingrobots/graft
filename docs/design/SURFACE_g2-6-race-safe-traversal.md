@@ -14,7 +14,7 @@ read is refused. There is no best-effort path read.
 
 ## Decisions
 
-- New module `src/operations/beneath-root-opener.ts`. Node has no `openat`, so
+- New secondary adapter `src/adapters/beneath-root-opener.ts` (host `fs` stays out of operations). Node has no `openat`, so
   each platform builds its own anchored open from what the kernel offers.
 - Linux: walk one component at a time. Each directory is opened as
   `/proc/self/fd/<held-dir-fd>/<name>` with `O_NOFOLLOW | O_DIRECTORY`, so the
