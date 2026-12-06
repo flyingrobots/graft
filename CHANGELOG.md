@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Insufficient-history handling (internal, G7.5)**: `requireFeatureCoverage`
+  turns the G7.4 feature verdict into typed errors. A claim the binding's
+  continuity cannot support, such as a dead-symbol claim from a docs-only or
+  gapped binding, returns `INSUFFICIENT_HISTORY_COVERAGE` naming the spatial
+  and temporal shortfalls; ambiguous bindings return
+  `HISTORY_BINDING_AMBIGUOUS` with candidates and are never merged; unavailable
+  or corrupt history returns `HISTORY_UNAVAILABLE` or `HISTORY_CORRUPT`; no
+  binding returns `WORKSPACE_TRACKING_REQUIRED`. A sufficient paused binding
+  stays answerable and stale. Errors are fresh plain-data projections. Internal
+  modules only; no public tool.
+
 - **Specialized-command enforcement (internal, G5.7)**:
   `createOperationCommitEngine` is the one commit path for specialized
   mutation commands. A call is exactly `{ planId, approvalToken }`; a missing
