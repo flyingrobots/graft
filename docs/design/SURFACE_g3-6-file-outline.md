@@ -45,8 +45,8 @@ Nothing is cached and nothing is written to the target.
   rule.
 - Denial: no capability, unbound workspace, out-of-view or glob-scoped path,
   replaced/quarantined incarnation: refused before any byte is read.
-- Policy-refused and non-UTF-8 files return refusals without basis; an
-  unsupported language returns an empty outline with its reason.
+- Policy-refused, non-UTF-8 and unsupported-language files return refusals
+  (with the reason) and no basis.
 - Unstable: a file rewritten between the two observations is `stable: false`
   with no outline; an unchanged file is stable with a basis equal to the file's
   digest.
