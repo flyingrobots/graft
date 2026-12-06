@@ -268,6 +268,15 @@ describe("adapters: pdftotext discovery trust", () => {
     expect(await discoverPdftotext([file], { uid: me })).toEqual({ outcome: "found", executable: file });
   });
 
+  it("refuses a group-writable target even when its group is trusted", async () => {
+    const file = executable("group-writable", 0o775);
+    expect(await discoverPdftotext([file], { uid: me, trustedGids: [fs.statSync(file).gid] })).toEqual({
+      outcome: "unsafe",
+      path: file,
+      reason: "unsafe_mode",
+    });
+  });
+
   it("skips an unsafe candidate only when a later safe one exists, and reports unsafe over missing", async () => {
     const bad = executable("bad", 0o777);
     const good = executable("good", 0o755);
