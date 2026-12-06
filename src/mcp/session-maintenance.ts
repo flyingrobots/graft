@@ -69,7 +69,7 @@ function isIso(v: unknown): v is string {
   return typeof v === "string" && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v;
 }
 function isSessionRecord(v: unknown): v is SessionRecord {
-  return isObject(v) && Object.keys(v).every((k) => KEYS.includes(k)) && KEYS.every((k) => Object.hasOwn(v, k))
+  return isObject(v) && Object.keys(v).every((k) => KEYS.includes(k))
     && v["schemaVersion"] === 1 && isTyped(v["workspaceId"], "workspace") && isTyped(v["historyBindingId"], "historyBinding")
     && typeof v["sessionId"] === "string" && SESSION_ID.test(v["sessionId"])
     && (v["state"] === "open" || v["state"] === "closed")
@@ -154,7 +154,7 @@ export function createSessionMaintenance(options: SessionMaintenanceOptions): Se
       const current = await readSession(k);
       if (current.status === "quarantined") throw quarantined("Session record");
       const prior = current.status === "ok" ? current.data : undefined;
-      const live = prior !== undefined && prior.state === "open" && !expiredAt(prior);
+      const live = prior?.state === "open" && !expiredAt(prior);
       if (live && prior.sessionId !== sessionId) {
         throw new SessionMaintenanceError("SESSION_HELD", "Another session holds this binding");
       }

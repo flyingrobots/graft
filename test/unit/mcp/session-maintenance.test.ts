@@ -73,7 +73,7 @@ describe("session-bound maintenance", () => {
   }
 
   const later = (minutes: number) => ({
-    watermark: { observedAt: iso(minutes), commit: `c${minutes}` },
+    watermark: { observedAt: iso(minutes), commit: `c${String(minutes)}` },
     coverage: { basis: "git-history", continuity: "continuous" } as const,
   });
   const watermarkOf = async (key: { workspaceId: string; historyBindingId: string }) => {
@@ -203,20 +203,26 @@ describe("session-bound maintenance", () => {
       schemaVersion: 1, workspaceId: ws, historyBindingId: binding.historyBindingId, sessionId: sid,
       state: "open", authorizedAt: iso(0), expiresAt: iso(30), sequence: 0,
     };
-    const variants: Record<string, unknown> = {
+    const envelope = (data: unknown): string => JSON.stringify({ schemaVersion: 1, generation: 1, data });
+    const variants: Record<string, string> = {
       garbage: "{not json",
-      unknownField: JSON.stringify({ ...good, extra: 1 }),
-      numericSessionId: JSON.stringify({ ...good, sessionId: 7 }),
-      foreignBinding: JSON.stringify({ ...good, historyBindingId: generateTypedId("historyBinding") }),
-      foreignWorkspace: JSON.stringify({ ...good, workspaceId: generateTypedId("workspace") }),
-      badState: JSON.stringify({ ...good, state: "maybe" }),
+      unknownField: envelope({ ...good, extra: 1 }),
+      numericSessionId: envelope({ ...good, sessionId: 7 }),
+      foreignBinding: envelope({ ...good, historyBindingId: generateTypedId("historyBinding") }),
+      foreignWorkspace: envelope({ ...good, workspaceId: generateTypedId("workspace") }),
+      missingSequence: envelope({ ...good, sequence: undefined }),
+      badState: envelope({ ...good, state: "maybe" }),
     };
+    // Control: the same envelope around a well-formed record is trusted, so the variants above fail only for their defect.
+    plant(sessionFile(binding.historyBindingId), envelope(good));
+    await open().sessions.update({ ...key, sessionId: sid, update: later(5) });
+    expect(await watermarkOf(key)).toBe(iso(5));
     for (const [name, content] of Object.entries(variants)) {
       for (const f of fs.existsSync(path.dirname(sessionFile(binding.historyBindingId)))
         ? fs.readdirSync(path.dirname(sessionFile(binding.historyBindingId))) : []) {
         fs.rmSync(path.join(path.dirname(sessionFile(binding.historyBindingId)), f));
       }
-      plant(sessionFile(binding.historyBindingId), content as string);
+      plant(sessionFile(binding.historyBindingId), content);
       expect(await codeOf(open().sessions.update({ ...key, sessionId: sid, update: later(5) })), name).toBe("QUARANTINED");
       expect(await codeOf(open().sessions.openSession({ ...key, sessionId: sid, expiresAt: iso(30) })), name).toBe("QUARANTINED");
       expect((await open().sessions.session(key)).state, name).toBe("quarantined");
