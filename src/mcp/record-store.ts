@@ -30,16 +30,34 @@ export interface RecordStoreOptions {
 }
 
 export interface RecordStore {
-  read<T>(relPath: string, guard: (value: unknown) => value is T): Promise<RecordReadResult<T>>;
+  /**
+   * With `failClosedOnQuarantine`, a missing record that has a quarantine sibling
+   * reads as `quarantined` rather than `absent`.
+   */
+  read<T>(
+    relPath: string,
+    guard: (value: unknown) => value is T,
+    options?: { readonly failClosedOnQuarantine?: boolean },
+  ): Promise<RecordReadResult<T>>;
+  /** Path of a `<name>.quarantine.*` sibling of the record, if any exists. */
+  findQuarantine(relPath: string): Promise<string | undefined>;
   write(
     relPath: string,
     data: unknown,
-    options: { readonly expectedGeneration: number },
+    options: { readonly expectedGeneration: number; readonly failClosedOnQuarantine?: boolean },
   ): Promise<{ readonly generation: number }>;
   /** Names of the entries in a store directory; an absent directory is empty. */
   listNames(relDir: string): Promise<readonly string[]>;
   /** Move a record aside under its lock, keeping the bytes. Absent records report absent. */
   quarantine(relPath: string, reason: string): Promise<RecordReadResult<never>>;
+}
+
+/** A write was refused because the record is missing and a quarantined copy exists. */
+export class RecordQuarantinedError extends Error {
+  public constructor(public readonly relPath: string, public readonly quarantinePath: string) {
+    super(`Refusing to recreate ${relPath} while a quarantined copy exists at ${quarantinePath}`);
+    this.name = "RecordQuarantinedError";
+  }
 }
 
 export class RecordGenerationConflictError extends Error {
@@ -216,18 +234,46 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
     }
   }
 
+  async function quarantineSibling(file: string): Promise<string | undefined> {
+    const prefix = `${path.basename(file)}.quarantine.`;
+    let names: string[];
+    try {
+      names = await fsp.readdir(path.dirname(file));
+    } catch (error: unknown) {
+      if (hasErrorCode(error, "ENOENT")) return undefined;
+      throw error;
+    }
+    const found = names.filter((n) => n.startsWith(prefix)).sort()[0];
+    return found === undefined ? undefined : path.join(path.dirname(file), found);
+  }
+
   return {
-    async read<T>(relPath: string, guard: (value: unknown) => value is T): Promise<RecordReadResult<T>> {
+    async read<T>(
+      relPath: string,
+      guard: (value: unknown) => value is T,
+      readOptions?: { readonly failClosedOnQuarantine?: boolean },
+    ): Promise<RecordReadResult<T>> {
       const { file } = resolveRecord(relPath);
+      const settle = async (result: RecordReadResult<T>): Promise<RecordReadResult<T>> => {
+        if (result.status !== "absent" || readOptions?.failClosedOnQuarantine !== true) return result;
+        const sibling = await quarantineSibling(file);
+        return sibling === undefined
+          ? result
+          : { status: "quarantined", quarantinePath: sibling, reason: "record missing with a quarantined copy" };
+      };
       const first = await inspect(file, guard);
-      if (first.status !== "invalid") return first;
+      if (first.status !== "invalid") return settle(first);
       // Quarantine only under the record lock and only after re-validating, so a
       // writer that replaced the bad bytes is never moved aside.
-      return withLock(file, async () => {
+      return settle(await withLock(file, async () => {
         const again = await inspect(file, guard);
         if (again.status !== "invalid") return again;
         return quarantine(file, again.reason);
-      });
+      }));
+    },
+
+    async findQuarantine(relPath) {
+      return quarantineSibling(resolveRecord(relPath).file);
     },
 
     async listNames(relDir: string): Promise<readonly string[]> {
@@ -251,7 +297,7 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
       return withLock(file, () => quarantine(file, reason));
     },
 
-    async write(relPath, data, { expectedGeneration }) {
+    async write(relPath, data, { expectedGeneration, failClosedOnQuarantine }) {
       const { file, parts } = resolveRecord(relPath);
       const body = JSON.stringify(data) as string | undefined;
       if (body === undefined || !isDeepStrictEqual(JSON.parse(body), data)) {
@@ -265,6 +311,10 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
         if (current.status === "invalid") {
           await quarantine(file, current.reason);
           current = { status: "absent" };
+        }
+        if (failClosedOnQuarantine === true && current.status === "absent") {
+          const sibling = await quarantineSibling(file);
+          if (sibling !== undefined) throw new RecordQuarantinedError(relPath, sibling);
         }
         const actual = current.status === "ok" ? current.generation : 0;
         if (actual !== expectedGeneration) {
