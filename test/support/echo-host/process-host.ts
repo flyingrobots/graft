@@ -8,11 +8,14 @@ import type { HostIdentity, HostOptions, HostTransport, HostUnderTest } from "./
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 export const HOST_CRATE = path.join(root, "native", "graft-echo-host");
 
+/** The package identity the release expects: name, version and the generated artifact hash. */
+export const EXPECTED_PACKAGE = "graft-host-package@0.1.0+f3e20d305e52759f96af30554348d159691c7b171233e2e60097564e2452723e";
+
 /** What the native host reports in `hello`; the release expects exactly this. */
 export const NATIVE_IDENTITY: HostIdentity = {
   binary: "graft-echo-host 0.1.0",
   echoPin: "d1701c13",
-  package: "unregistered",
+  package: EXPECTED_PACKAGE,
 };
 
 function targetDir(): string {
@@ -24,7 +27,8 @@ export function buildHost(hooks: boolean): string {
   const dir = hooks ? targetDir() : path.join(targetDir(), "production");
   const args = ["build", "--quiet", "--locked", "--manifest-path", path.join(HOST_CRATE, "Cargo.toml"), "--target-dir", dir];
   if (hooks) args.push("--features", "test-hooks");
-  const built = spawnSync("cargo", args, { encoding: "utf8" });
+  const built = spawnSync("cargo", args, { encoding: "utf8", timeout: 840_000, killSignal: "SIGKILL" });
+  if (built.error !== undefined && (built.error as NodeJS.ErrnoException).code === "ETIMEDOUT") throw new Error("cargo build exceeded its 840000 ms deadline and was killed");
   if (built.status !== 0) throw new Error(`cargo build failed: ${built.stderr}${String(built.error ?? "")}`);
   return path.join(dir, "debug", "graft-echo-host");
 }
