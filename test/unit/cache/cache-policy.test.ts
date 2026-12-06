@@ -342,6 +342,26 @@ describe("cache policy backend", () => {
       expect(await cache.get(w.docs, "outlines", env.artifactId)).toEqual({ status: "miss", reason: "workspace-excluded" });
     });
 
+    it("writes no artifact when the exclude lands while the policy is being resolved", async () => {
+      const w = await workspace("derived-content");
+      const { repos } = excludable();
+      const real = createWorkspaceCachePolicySource({ root: home });
+      const racing: CachePolicySource = {
+        resolve: async (id) => {
+          const resolved = await real.resolve(id);
+          await repos.exclusions.exclude(w.workspaceId);
+          return resolved;
+        },
+      };
+      const cache = createPolicyCache({
+        cache: createIncarnationCache({ root: home }),
+        policies: racing,
+        exclusions: createExclusionPolicy(repos),
+      });
+      expect(await cache.put(w.docs, "outlines", envelopeFor(w.docs), { v: 1 })).toEqual({ status: "refused", reason: "workspace-excluded" });
+      expect(fs.existsSync(path.join(cacheDir(w), "outlines"))).toBe(false);
+    });
+
     it("does not read the cache when excluded, and an unreadable registry reports quarantine", async () => {
       const w = await workspace("derived-content");
       const { repos, cache } = excludable();
