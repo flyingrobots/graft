@@ -40,6 +40,10 @@ describe("transactional activation", () => {
       store, repos, consent, bindings,
       providers: createProviderStoreService({ root: home }),
       activation: createActivationService({ root: home, now: () => clock }),
+      journalRecord: async (key: string) => {
+        const read = await store.read(`journal/${operationIdFor(key)}.json`, (v): v is Record<string, unknown> => typeof v === "object");
+        return read.status === "ok" ? read.data : undefined;
+      },
     };
   };
 
@@ -79,6 +83,12 @@ describe("transactional activation", () => {
       ...over,
     },
   });
+  /** The immutable binding fields execute records as the operation's subject. */
+  const subjectOf = (r: ActivationInput): unknown => {
+    const plain = JSON.parse(JSON.stringify(r.binding)) as Record<string, unknown>;
+    const mutable = ["watermark", "coverage", "authorityExpiresAt", "consentAuditReceiptId"];
+    return Object.fromEntries(Object.entries(plain).filter(([k]) => !mutable.includes(k)));
+  };
   const keyOf = (r: ActivationInput) => ({ workspaceId: r.binding.workspaceId, historyBindingId: r.binding.historyBindingId });
   const maintenanceFile = (r: ActivationInput) =>
     path.join(home, "workspaces", ws, "maintenance", `${r.binding.historyBindingId}.json`);
@@ -239,6 +249,7 @@ describe("transactional activation", () => {
         planId: r.plan.planId,
         planDigest: r.plan.planDigest,
         fence: { resource: activationFenceResource(ws, r.binding.historyBindingId), generation: 0 },
+        subject: "subject" in base ? base["subject"] : subjectOf(r),
         state: "prepared",
         attempts: 1,
       }, { expectedGeneration: generation });
@@ -249,6 +260,62 @@ describe("transactional activation", () => {
     expect(report.committed).toEqual([operationIdFor("done")]);
     expect(report.aborted).toEqual([operationIdFor("pending")]);
     expect(await open().activation.activate(pending)).toMatchObject({ status: "committed" });
+  });
+
+  it.each([
+    ["a different store", (w: ActivationInput) => ({ historyBindingId: w.binding.historyBindingId })],
+    ["the same store but a different scope", (w: ActivationInput) => ({
+      historyBindingId: w.binding.historyBindingId,
+      historyStoreId: w.binding.historyStoreId,
+      trackingScopeId: generateTypedId("trackingScope"),
+    })],
+  ])("reconciles a losing rival key (%s) to aborted, not committed", async (_name, over) => {
+    const winner = request({}, "done");
+    await open().activation.activate(winner);
+    const rival = request(over(winner), "rival");
+    const o = open();
+    await o.store.write(`journal/${operationIdFor("rival")}.json`, {
+      operationId: operationIdFor("rival"),
+      idempotencyKey: "rival",
+      planId: rival.plan.planId,
+      planDigest: rival.plan.planDigest,
+      fence: { resource: activationFenceResource(ws, winner.binding.historyBindingId), generation: 0 },
+      subject: subjectOf(rival),
+      state: "prepared",
+      attempts: 1,
+    }, { expectedGeneration: 0 });
+    const report = await open().activation.reconcile();
+    expect(report.committed).toEqual([]);
+    expect(report.aborted).toEqual([operationIdFor("rival")]);
+    expect((await open().journalRecord("rival"))?.["state"]).toBe("aborted");
+  });
+
+  it("quarantines a prepared record that carries no subject to compare", async () => {
+    const r = request({}, "nosubject");
+    await open().activation.activate(request({ historyBindingId: r.binding.historyBindingId }, "other"));
+    const o = open();
+    await o.store.write(`journal/${operationIdFor("nosubject")}.json`, {
+      operationId: operationIdFor("nosubject"),
+      idempotencyKey: "nosubject",
+      planId: r.plan.planId,
+      planDigest: r.plan.planDigest,
+      fence: { resource: activationFenceResource(ws, r.binding.historyBindingId), generation: 0 },
+      state: "prepared",
+      attempts: 1,
+    }, { expectedGeneration: 0 });
+    const report = await open().activation.reconcile();
+    expect(report.committed).toEqual([]);
+    expect(report.quarantined).toEqual([operationIdFor("nosubject")]);
+  });
+
+  it("reads the fence generation: a sequential rival after commit fails in apply, not as a stale fence", async () => {
+    const winner = request({}, "first");
+    await open().activation.activate(winner);
+    const rival = request({ historyBindingId: winner.binding.historyBindingId }, "second");
+    const result = await open().activation.activate(rival);
+    expect(result).toMatchObject({ status: "refused", reason: "APPLY_FAILED" });
+    const status = await open().activation.status(keyOf(winner));
+    expect(status.binding.status === "readable" && status.binding.binding.historyStoreId).toBe(winner.binding.historyStoreId);
   });
 
   it("quarantines a prepared record whose binding cannot be read", async () => {

@@ -1,5 +1,6 @@
 // G6.5 transactional activation. See docs/design/SURFACE_g6-5-transactional-activation.md.
 
+import { isDeepStrictEqual } from "node:util";
 import type { OperationPlan } from "../contracts/operation-plan.js";
 import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
 import { createConsentAuthority } from "./consent-authority.js";
@@ -67,6 +68,18 @@ function isRegistration(v: unknown): v is MaintenanceRegistration {
   return isObject(v) && Object.keys(v).every((k) => MAINTENANCE_KEYS.includes(k))
     && v["schemaVersion"] === 1 && isTyped(v["workspaceId"], "workspace") && isTyped(v["historyBindingId"], "historyBinding")
     && typeof v["mode"] === "string" && MODES.includes(v["mode"]) && isIso(v["registeredAt"]);
+}
+
+/** Binding fields no later update changes; a probe matches an existing binding on these. */
+const MUTABLE_BINDING_FIELDS: readonly string[] = ["watermark", "coverage", "authorityExpiresAt", "consentAuditReceiptId"];
+
+function withoutFields(record: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(record).filter(([key]) => !fields.includes(key)));
+}
+
+function planSubject(binding: HistoryBindingInput): Record<string, unknown> {
+  const plain = JSON.parse(JSON.stringify(binding)) as Record<string, unknown>;
+  return withoutFields(plain, MUTABLE_BINDING_FIELDS);
 }
 
 function parseResource(resource: string): { readonly workspaceId: string; readonly historyBindingId: string } {
@@ -149,6 +162,7 @@ export function createActivationService(options: { readonly root: string; readon
         resource: activationFenceResource(b.workspaceId, b.historyBindingId),
         generation: await fenceGeneration(b.workspaceId, b.historyBindingId),
       },
+      subject: planSubject(b),
       apply: async () => {
         // The binding is the commit point: everything it depends on exists first.
         await providers.initialize({
@@ -170,13 +184,18 @@ export function createActivationService(options: { readonly root: string; readon
     });
   }
 
-  async function probe(record: { readonly fence: { readonly resource: string } }): Promise<ProbeOutcome> {
+  async function probe(record: { readonly fence: { readonly resource: string }; readonly subject?: unknown }): Promise<ProbeOutcome> {
     const { workspaceId, historyBindingId } = parseResource(record.fence.resource);
     const read = await readBinding(workspaceId, historyBindingId);
     if (read.status === "quarantined") return { outcome: "indeterminate" };
     if (read.status === "absent") return { outcome: "not-applied" };
     const storeId = read.data["historyStoreId"];
     if (typeof storeId !== "string") return { outcome: "indeterminate" };
+    // Without the operation's own binding there is nothing to match: never guess.
+    if (!isObject(record.subject)) return { outcome: "indeterminate" };
+    const existing = withoutFields(read.data, [...MUTABLE_BINDING_FIELDS, "schemaVersion", "lifecycle", "availability", "pauseReason"]);
+    // A binding that is not this operation's plan belongs to a rival: this one lost.
+    if (!isDeepStrictEqual(existing, record.subject)) return { outcome: "not-applied" };
     return { outcome: "applied", result: { workspaceId, historyBindingId, historyStoreId: storeId } };
   }
 
