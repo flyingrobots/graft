@@ -67,9 +67,9 @@ describe("RepositoryRegistry", () => {
     expect(registry.list()).toHaveLength(1);
   });
 
-  it("persists across registry instances", () => {
+  it("persists across registry instances", async () => {
     const repo = makeRepo("a");
-    const first = new RepositoryRegistry({ stateDir }).register(repo);
+    const first = await new RepositoryRegistry({ stateDir }).register(repo);
     expect(new RepositoryRegistry({ stateDir }).lookup(repo)?.namespace).toBe(first.namespace);
   });
 
