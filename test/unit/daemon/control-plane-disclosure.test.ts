@@ -185,6 +185,27 @@ describe("closed output shapes", () => {
     expect(() => { assertDisclosureShape({ ok: true, resources: [], total: 3 }); }).toThrow();
     expect(() => { assertDisclosureShape({ ok: false, reason: "not-granted", hint: "x" }); }).toThrow();
   });
+
+  it("rejects object-valued identifiers in a status and in a list entry", () => {
+    const objectId = { root: PARENT_ROOT };
+    expect(() => { assertDisclosureShape({ ok: true, status: { kind: "history-binding", id: objectId } }); }).toThrow();
+    expect(() => { assertDisclosureShape({ ok: true, status: { kind: "workspace", id: objectId, root: null, rootDisclosure: "redacted" } }); }).toThrow();
+    expect(() => { assertDisclosureShape({ ok: true, resources: [{ kind: "workspace", id: objectId }] }); }).toThrow();
+  });
+
+  it("rejects a non-string workspaceId on a view status", () => {
+    const { disclosure, grant, read, docsView } = setup();
+    const { credential } = grant([read("view", [docsView])]);
+    const ok = disclosure.status(credential, { kind: "view", id: docsView });
+    if (!ok.ok) throw new Error("expected a granted status");
+    const status = { ...ok.status, workspaceId: { root: PARENT_ROOT } };
+    expect(() => { assertDisclosureShape({ ok: true, status }); }).toThrow();
+  });
+
+  it("rejects an unknown list kind", () => {
+    expect(() => { assertDisclosureShape({ ok: true, resources: [{ kind: "root", id: "x" }] }); }).toThrow();
+    expect(() => { assertDisclosureShape({ ok: true, resources: [{ kind: { a: 1 }, id: "x" }] }); }).toThrow();
+  });
 });
 
 describe("concurrency and restart", () => {
