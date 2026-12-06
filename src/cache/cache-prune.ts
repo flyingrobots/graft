@@ -41,6 +41,8 @@ export interface CachePrunerOptions {
   readonly root: string;
   readonly now: () => Date;
   readonly ttlMs?: number;
+  /** Audience the host's approval token must name; defaults to `graft-daemon`. */
+  readonly approvalAudience?: string;
   /** Test seam: the store the journal writes through. */
   readonly journalStore?: RecordStore;
   readonly hooks?: PruneHooks;
@@ -159,6 +161,7 @@ const anything = (v: unknown): v is unknown => v !== undefined;
 export function createCachePruner(options: CachePrunerOptions): CachePruner {
   const { root, now, hooks } = options;
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
+  const approvalAudience = options.approvalAudience ?? "graft-daemon";
   const store = createRecordStore({ root });
   const incarnations = createIncarnationRecords({ root });
 
@@ -304,7 +307,7 @@ export function createCachePruner(options: CachePrunerOptions): CachePruner {
         preconditions: { incarnationAttachable: true, fenceGeneration, generations: found.generations },
         effects: { targets: found.targets, writeTargets: found.targets, targetRepoMutation: false, retainedArtifacts: [] },
         residualRecords: [],
-        approval: {},
+        approval: { scope: "workspace_prune", audience: approvalAudience },
       });
       if (!built.ok) return { status: "refused", reason: built.reason };
       return { status: "planned", plan: built.plan, quarantined: found.quarantined };

@@ -21,7 +21,7 @@ function isIso(v: unknown): v is string {
   return typeof v === "string" && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v;
 }
 
-function checkPoint(point: unknown): CoveragePoint | undefined {
+export function checkPoint(point: unknown): CoveragePoint | undefined {
   if (point === undefined) return undefined;
   const bad = (): never => { throw new Error("Invalid coverage point"); };
   if (typeof point !== "object" || point === null || Array.isArray(point)) return bad();
