@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { buildHost, EXPECTED_PACKAGE } from "../../support/echo-host/process-host.js";
-// @ts-expect-error the generator script is plain ESM without types
-import { GENERATED, reproduce } from "../../../scripts/generate-echo-host-package.mjs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const GENERATED = path.join(root, "native", "graft-echo-host", "src", "generated", "contract.rs");
 
 const BUILD_TIMEOUT_MS = 900_000;
 const cargoMissing = spawnSync("cargo", ["--version"], { encoding: "utf8" }).status !== 0;
@@ -15,13 +18,13 @@ function hello(binary: string, args: readonly string[] = []): { status: number |
 
 describe.skipIf(cargoMissing)("native host package registration", () => {
   it("two clean generations from the pinned inputs are byte-identical and equal the committed package", () => {
-    const result = reproduce() as { identical: boolean; matchesCommitted: boolean; first: string };
+    const run = spawnSync(path.join(root, "node_modules", ".bin", "tsx"), [path.join(root, "scripts", "generate-echo-host-package.ts"), "--reproduce"], { encoding: "utf8" });
+    expect(run.status, run.stderr).toBe(0);
+    const result = JSON.parse(run.stdout.trim().split("\n").pop() ?? "") as { identical: boolean; matchesCommitted: boolean; artifactHash: string; echoRev: string };
     expect(result.identical).toBe(true);
     expect(result.matchesCommitted).toBe(true);
-    const hash = /GENERATED_RUST_ARTIFACT_HASH: &str =\s*"([0-9a-f]{64})"/.exec(result.first)?.[1];
-    expect(hash).toBeDefined();
-    expect(EXPECTED_PACKAGE.endsWith(`+${hash}`)).toBe(true);
-    expect(fs.existsSync(GENERATED as string)).toBe(true);
+    expect(EXPECTED_PACKAGE.endsWith(`+${result.artifactHash}`)).toBe(true);
+    expect(fs.readFileSync(GENERATED, "utf8")).toContain(result.echoRev);
   }, BUILD_TIMEOUT_MS);
 
   it("hello reports the registered package identity, and it is the same after a restart", () => {
@@ -40,10 +43,11 @@ describe.skipIf(cargoMissing)("native host package registration", () => {
       const child = spawn(binary, [], { stdio: ["pipe", "pipe", "ignore"] });
       let stdout = "";
       child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
-      child.on("close", (status) => resolve({ status, stdout }));
-      child.stdin.end(helloLine);
+      child.on("close", (status) => { resolve({ status, stdout }); });
+      child.stdin.write(helloLine);
+      child.stdin.end();
     });
-    const runs = await Promise.all(Array.from({ length: 8 }, run));
+    const runs = await Promise.all(Array.from({ length: 8 }, () => run()));
     for (const r of runs) {
       expect(r.status).toBe(0);
       expect((JSON.parse(r.stdout.trim()) as { body: { package: string } }).body.package).toBe(EXPECTED_PACKAGE);
