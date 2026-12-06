@@ -36,6 +36,8 @@ export interface RecordStore {
     data: unknown,
     options: { readonly expectedGeneration: number },
   ): Promise<{ readonly generation: number }>;
+  /** Move a record aside under its lock, keeping the bytes. Absent records report absent. */
+  quarantine(relPath: string, reason: string): Promise<RecordReadResult<never>>;
 }
 
 export class RecordGenerationConflictError extends Error {
@@ -224,6 +226,17 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
         if (again.status !== "invalid") return again;
         return quarantine(file, again.reason);
       });
+    },
+
+    async quarantine(relPath: string, reason: string): Promise<RecordReadResult<never>> {
+      const { file } = resolveRecord(relPath);
+      try {
+        await fsp.lstat(file);
+      } catch (error: unknown) {
+        if (hasErrorCode(error, "ENOENT")) return { status: "absent" };
+        throw error;
+      }
+      return withLock(file, () => quarantine(file, reason));
     },
 
     async write(relPath, data, { expectedGeneration }) {
