@@ -1,0 +1,76 @@
+/**
+ * Test-only seam for the graft-echo-host/1 protocol (B1' T2).
+ *
+ * The conformance suite drives a `HostTransport`; the TypeScript fake host
+ * implements it here, and the process transport over the native host
+ * implements it in B1' T3. Nothing under `src/` may import this module.
+ */
+
+export interface HostLimits {
+  readonly maxFrameBytes: number;
+  readonly maxRequestsInFlight: number;
+  readonly maxQueuedResponses: number;
+  readonly maxResponseBytes: number;
+}
+
+export interface HostIdentity {
+  readonly binary: string;
+  readonly echoPin: string;
+  readonly package: string;
+}
+
+/**
+ * Operation names that make a host produce an outcome an ordinary request
+ * cannot reach. A host that cannot honour a plan reports so through
+ * `HostCapabilities` and the suite skips the dependent cases.
+ */
+export interface FaultPlan {
+  /** Stays admitted and unsettled until `release()` is called. */
+  readonly held?: readonly string[];
+  /** Ends in the `deferred` stage. */
+  readonly deferred?: readonly string[];
+  /** Ends in the `indeterminate` stage. */
+  readonly indeterminate?: readonly string[];
+  /** Produces a response larger than `maxResponseBytes`. */
+  readonly oversizeResponse?: readonly string[];
+}
+
+export interface HostOptions {
+  readonly limits?: Partial<HostLimits>;
+  readonly identity?: Partial<HostIdentity>;
+  /** True when the session is the daemon's committed-history indexer path. */
+  readonly indexer?: boolean;
+  readonly faults?: FaultPlan;
+}
+
+export interface HostCapabilities {
+  /** The host honours `HostOptions.faults` and `release()`. */
+  readonly injectOutcomes: boolean;
+}
+
+export interface HostTransport {
+  /** Appends raw bytes to the host's stdin. */
+  write(bytes: Uint8Array): void;
+  /**
+   * Next stdout line without its newline, or `null` when none arrives within
+   * `timeoutMs`.
+   */
+  readLine(timeoutMs: number): Promise<Uint8Array | null>;
+  /** Everything the host wrote to stderr so far. */
+  stderr(): string;
+  /** Lets held operations settle. Only meaningful with `injectOutcomes`. */
+  release(): void;
+  close(): Promise<void>;
+}
+
+export type HostFactory = (options: HostOptions) => Promise<HostTransport>;
+
+export interface HostUnderTest {
+  readonly name: string;
+  /** `fake` skips the real-only groups; `real` must pass them. */
+  readonly kind: "fake" | "real";
+  /** The identity the release expects `hello` to report. */
+  readonly expected: HostIdentity;
+  readonly capabilities: HostCapabilities;
+  readonly create: HostFactory;
+}
