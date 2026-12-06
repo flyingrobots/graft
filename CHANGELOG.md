@@ -19,6 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   selects the claim. Internal module only; the
   `INSUFFICIENT_HISTORY_COVERAGE` error is G7.5.
 
+- **Full-worktree scope enforcement for repo-local bindings (internal, G9.3)**:
+  `checkRepoLocalBindingScope` accepts a repo-local history binding only when
+  its scope is proven equivalent to the whole worktree. A sub-root, any exclude
+  rule, a non-prefix glob and any scope the G2.4 algebra cannot prove are
+  refused (`PARTIAL_SCOPE`); a malformed scope is refused `INVALID_SCOPE` with
+  the G2.3 reason; an unknown field or non-string binding ID is
+  `INVALID_BINDING`. Graft-managed bindings are unaffected. Nothing creates
+  repo-local bindings yet; G9.4 must call this guard.
+
 - **Durable occurrence for each host operation (internal, B1' T6)**: the
   native host records every submit as the generated `recordOccurrence`
   mutation. The occurrence binding (registration, context, operation, basis,
