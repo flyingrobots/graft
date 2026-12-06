@@ -240,6 +240,14 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
     if (
       journal.status === "ok"
       && journal.data.phase === "rolled-back"
+      && marker.data.major === journal.data.to
+    ) {
+      throw new StoreVersionRefusedError("a rollback is in progress; retry once it completes");
+    }
+
+    if (
+      journal.status === "ok"
+      && journal.data.phase === "rolled-back"
       && marker.data.major < target
       && options.resumeAfterRollback !== true
     ) {
@@ -309,7 +317,10 @@ export async function rollbackManagedStore(options: {
       throw new StoreVersionRefusedError("there is no migration to roll back");
     }
     const entry = journal.data;
-    if (entry.phase === "rolled-back") return { status: "already-rolled-back", from: entry.from };
+    // A journal already rolled-back with the marker still at `to` is a rollback caught
+    // between its two writes: finish it rather than report it done.
+    const unfinished = entry.phase === "rolled-back" && marker.data.major === entry.to;
+    if (entry.phase === "rolled-back" && !unfinished) return { status: "already-rolled-back", from: entry.from };
     const known = steps.find((s) => s.id === entry.stepId && s.from === entry.from && s.to === entry.to);
     if (known === undefined) {
       throw new StoreVersionRefusedError(`migration ${entry.stepId} is unknown to this build and cannot be rolled back`);
@@ -330,10 +341,17 @@ export async function rollbackManagedStore(options: {
         });
       }
     }
-    // Always rewrite the marker at its read generation, even when it already equals `from`:
-    // the bump fences an opener that read the marker before rollback began.
+    // Journal first, then the marker, each compare-and-set. Once the journal says
+    // rolled-back, an opener that sees the marker still at `to` refuses, so it cannot
+    // migrate forward in the gap. A stale opener's marker write moves the marker
+    // generation, which fails ours and retries; the retry sees the unfinished rollback,
+    // restores the records again and completes. Always rewrite the marker at its read
+    // generation, even when it already equals `from`, to fence an opener that read it
+    // before rollback began.
+    if (entry.phase !== "rolled-back") {
+      await store.write(JOURNAL_PATH, { ...entry, phase: "rolled-back" }, { expectedGeneration: journal.generation });
+    }
     await store.write(VERSION_PATH, { major: entry.from, minor: 0 }, { expectedGeneration: marker.generation });
-    await store.write(JOURNAL_PATH, { ...entry, phase: "rolled-back" }, { expectedGeneration: journal.generation });
     return { status: "rolled-back", from: entry.from };
   }
 }

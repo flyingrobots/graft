@@ -25,7 +25,8 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 function onlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  return Object.keys(value).length === keys.length && keys.every((key) => key in value);
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every((key) => own.includes(key));
 }
 
 function isStringArray(value: unknown): value is readonly string[] {

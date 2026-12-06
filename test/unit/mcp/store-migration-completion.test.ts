@@ -218,6 +218,47 @@ describe("G8.9 migration completion", () => {
       expect(await fresh().read("data/a.json", any)).toMatchObject({ data: { v: "old" } });
     });
 
+    it("a concurrent opener paused between its marker and journal writes cannot leave the store at the target major", async () => {
+      await base();
+      const step = rolling();
+      await openManagedStore({ store: fresh(), steps: [step], targetMajor: 2 });
+      const inner = fresh();
+      let release: () => void = () => undefined;
+      const released = new Promise<void>((resolve) => { release = resolve; });
+      let reached: () => void = () => undefined;
+      const atCommit = new Promise<void>((resolve) => { reached = resolve; });
+      // The opener stalls after bumping the marker, just before it commits the journal.
+      const openerStore: RecordStore = {
+        ...inner,
+        write: async (rel, data, o) => {
+          if (rel === JOURNAL && (data as { phase?: string }).phase === "committed") {
+            reached();
+            await released;
+          }
+          return inner.write(rel, data, o);
+        },
+      };
+      let opener: Promise<unknown> | undefined;
+      const seam: RecordStore = {
+        ...inner,
+        write: async (rel, data, o) => {
+          const result = await inner.write(rel, data, o);
+          if ((rel === VERSION || rel === JOURNAL) && opener === undefined) {
+            opener = openManagedStore({ store: openerStore, steps: [step], targetMajor: 2, resumeAfterRollback: true })
+              .catch((e: unknown) => e);
+            await Promise.race([atCommit, opener]);
+          }
+          return result;
+        },
+      };
+      const rolled = await rollbackManagedStore({ store: seam, steps: [step] });
+      release();
+      await opener;
+      expect(rolled).toEqual({ status: "rolled-back", from: 1 });
+      expect(await fresh().read(VERSION, any)).toMatchObject({ data: { major: 1 } });
+      expect(await fresh().read("data/a.json", any)).toMatchObject({ data: { v: "old" } });
+    });
+
     it("refuses to roll back when there is no journal or the step is unknown", async () => {
       await base();
       await expect(rollbackManagedStore({ store: fresh(), steps: [rolling()] })).rejects.toBeInstanceOf(StoreVersionRefusedError);
@@ -228,17 +269,30 @@ describe("G8.9 migration completion", () => {
       expect(await fresh().read(VERSION, any)).toMatchObject({ data: { major: 2 } });
     });
 
-    it("a crash during rollback converges forward on the next open and rollback can be retried", async () => {
+    it("a crash between the rollback's journal and marker writes is refused on open and finished by a retry", async () => {
+      await base();
+      const step = rolling();
+      await openManagedStore({ store: fresh(), steps: [step], targetMajor: 2 });
+      await expect(
+        rollbackManagedStore({ store: crashOnce(VERSION, (d) => (d as { major: number }).major === 1), steps: [step] }),
+      ).rejects.toThrow("simulated crash");
+      await expect(
+        openManagedStore({ store: fresh(), steps: [step], targetMajor: 2, resumeAfterRollback: true }),
+      ).rejects.toBeInstanceOf(StoreVersionRefusedError);
+      expect(await rollbackManagedStore({ store: fresh(), steps: [step] })).toEqual({ status: "rolled-back", from: 1 });
+      expect(await fresh().read(VERSION, any)).toMatchObject({ data: { major: 1 } });
+      expect(await fresh().read("data/a.json", any)).toMatchObject({ data: { v: "old" } });
+    });
+
+    it("a crash before the rollback journal write leaves the step committed and a retry rolls it back", async () => {
       await base();
       const step = rolling();
       await openManagedStore({ store: fresh(), steps: [step], targetMajor: 2 });
       await expect(
         rollbackManagedStore({ store: crashOnce(JOURNAL), steps: [step] }),
       ).rejects.toThrow("simulated crash");
+      expect(await rollbackManagedStore({ store: fresh(), steps: [step] })).toEqual({ status: "rolled-back", from: 1 });
       expect(await fresh().read(VERSION, any)).toMatchObject({ data: { major: 1 } });
-      expect(await openManagedStore({ store: fresh(), steps: [step], targetMajor: 2 })).toMatchObject({ major: 2 });
-      expect(await fresh().read("data/a.json", any)).toMatchObject({ data: { v: "new" } });
-      await rollbackManagedStore({ store: fresh(), steps: [step] });
       expect(await fresh().read("data/a.json", any)).toMatchObject({ data: { v: "old" } });
     });
 

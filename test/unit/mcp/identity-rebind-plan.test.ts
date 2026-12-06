@@ -70,6 +70,13 @@ describe("identity rebind plan (no silent merge)", () => {
     expect(bad([{ oldWorkspaceId: ws("a"), newWorkspaceId: ws("x"), extra: 1 }])).toThrow(TypeError);
   });
 
+  it("the plan guard rejects an object whose required fields are inherited", () => {
+    const proto = { rebinds: [], held: [], unchanged: [] };
+    const inherited = Object.assign(Object.create(proto) as object, { x: 1, y: 2, z: 3 });
+    expect(isIdentityRebindPlan(inherited)).toBe(false);
+    expect(isIdentityRebindPlan({ rebinds: [], held: [], unchanged: [] })).toBe(true);
+  });
+
   it("the plan guard rejects unknown fields and non-string IDs at every level", () => {
     const good = {
       rebinds: [{ oldWorkspaceId: ws("a"), newWorkspaceId: ws("x") }],
