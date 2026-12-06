@@ -3,22 +3,26 @@ import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { buildHost, EXPECTED_PACKAGE } from "../../support/echo-host/process-host.js";
 import * as path from "node:path";
+import { runBounded } from "../../support/echo-host/bounded.js";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const GENERATED = path.join(root, "native", "graft-echo-host", "src", "generated", "contract.rs");
 
 const BUILD_TIMEOUT_MS = 900_000;
-const cargoMissing = spawnSync("cargo", ["--version"], { encoding: "utf8" }).status !== 0;
+// Enforced subprocess deadline, shorter than the Vitest timeout so expiry is a clear failure.
+const REPRODUCE_DEADLINE_MS = 840_000;
+const cargoMissing = spawnSync("cargo", ["--version"], { encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" }).status !== 0;
 const helloLine = `${JSON.stringify({ protocol: "graft-echo-host/1", requestId: 1, kind: "hello", body: { client: "graft" } })}\n`;
 
 function hello(binary: string, args: readonly string[] = []): { status: number | null; stdout: string; stderr: string } {
-  return spawnSync(binary, [...args], { input: helloLine, encoding: "utf8" });
+  return spawnSync(binary, [...args], { input: helloLine, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
 }
 
 describe.skipIf(cargoMissing)("native host package registration", () => {
-  it("two clean generations from the pinned inputs are byte-identical and equal the committed package", () => {
-    const run = spawnSync(path.join(root, "node_modules", ".bin", "tsx"), [path.join(root, "scripts", "generate-echo-host-package.ts"), "--reproduce"], { encoding: "utf8" });
+  it("two clean generations from the pinned inputs are byte-identical and equal the committed package", async () => {
+    const run = await runBounded(path.join(root, "node_modules", ".bin", "tsx"), [path.join(root, "scripts", "generate-echo-host-package.ts"), "--reproduce"], REPRODUCE_DEADLINE_MS);
+    expect(run.timedOut, `generator exceeded its ${String(REPRODUCE_DEADLINE_MS)} ms deadline and its process group was killed`).toBe(false);
     expect(run.status, run.stderr).toBe(0);
     const result = JSON.parse(run.stdout.trim().split("\n").pop() ?? "") as { identical: boolean; matchesCommitted: boolean; artifactHash: string; echoRev: string };
     expect(result.identical).toBe(true);

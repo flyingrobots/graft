@@ -27,7 +27,8 @@ export function buildHost(hooks: boolean): string {
   const dir = hooks ? targetDir() : path.join(targetDir(), "production");
   const args = ["build", "--quiet", "--locked", "--manifest-path", path.join(HOST_CRATE, "Cargo.toml"), "--target-dir", dir];
   if (hooks) args.push("--features", "test-hooks");
-  const built = spawnSync("cargo", args, { encoding: "utf8" });
+  const built = spawnSync("cargo", args, { encoding: "utf8", timeout: 840_000, killSignal: "SIGKILL" });
+  if (built.error !== undefined && (built.error as NodeJS.ErrnoException).code === "ETIMEDOUT") throw new Error("cargo build exceeded its 840000 ms deadline and was killed");
   if (built.status !== 0) throw new Error(`cargo build failed: ${built.stderr}${String(built.error ?? "")}`);
   return path.join(dir, "debug", "graft-echo-host");
 }

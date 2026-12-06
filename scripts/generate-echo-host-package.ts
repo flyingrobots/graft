@@ -18,14 +18,20 @@ const crate = path.join(root, "native", "graft-echo-host");
 export const SCHEMA = path.join(crate, "schema", "graft-host-package.graphql");
 export const GENERATED = path.join(crate, "src", "generated", "contract.rs");
 
+// Per-command deadlines (SIGKILL). They bound a direct child only; the
+// reproduction test runs this script in its own process group with a shorter
+// overall deadline and kills the whole group, which reaches cargo's children.
+const INSTALL_TIMEOUT_MS = 600_000;
+const GENERATE_TIMEOUT_MS = 120_000;
+
 function cleanGenerate(): string {
   const work = mkdtempSync(path.join(tmpdir(), "graft-echo-gen-"));
   try {
     const env = { ...process.env, CARGO_TARGET_DIR: path.join(work, "target") };
     const installRoot = path.join(work, "root");
-    execFileSync("cargo", ["install", "--git", ECHO_REPO, "--rev", ECHO_REV, "--locked", "--root", installRoot, "echo-wesley-gen"], { env, stdio: ["ignore", "ignore", "inherit"] });
+    execFileSync("cargo", ["install", "--git", ECHO_REPO, "--rev", ECHO_REV, "--locked", "--root", installRoot, "echo-wesley-gen"], { env, stdio: ["ignore", "ignore", "inherit"], timeout: INSTALL_TIMEOUT_MS, killSignal: "SIGKILL" });
     const out = path.join(work, "contract.rs");
-    execFileSync(path.join(installRoot, "bin", "echo-wesley-gen"), ["--schema", SCHEMA, "--contract-host", "--out", out], { env, stdio: "inherit" });
+    execFileSync(path.join(installRoot, "bin", "echo-wesley-gen"), ["--schema", SCHEMA, "--contract-host", "--out", out], { env, stdio: "inherit", timeout: GENERATE_TIMEOUT_MS, killSignal: "SIGKILL" });
     const body = readFileSync(out, "utf8");
     const schemaSha = createHash("sha256").update(readFileSync(SCHEMA)).digest("hex");
     const header = [
