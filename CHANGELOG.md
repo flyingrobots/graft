@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Historical rename boundaries (internal, G7.6)**: `truncateLineage` cuts a
+  rename or copy lineage at the first path that is not provably inside both
+  the request view and the binding's tracking scope, or that the current deny
+  policy refuses. Older segments are dropped even if visible again, so a hidden
+  hop is never bridged. The result is only the visible segments and a
+  `complete` or `partial` timeline: no hidden path, reason or omitted count.
+  Inputs are snapshotted as plain data (accessor, inherited, unknown and
+  non-string fields refused). Internal module only; tool adapters are G7.8.
+
 - **Session-bound maintenance (internal, G6.6)**: a history binding
   registered `session-bound` is updated only while one authorized session
   holds it. `createSessionMaintenance` opens a session (one live session per
