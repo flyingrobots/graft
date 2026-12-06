@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Workspace-routed `safe_read` (internal, G3.3)**: a holder of a
+  `workspace-read` capability on a view can read a workspace-relative path
+  through `safeReadThroughWorkspaceView`. The workspace comes from the view,
+  never the caller; the read goes through the opened root bound to that
+  workspace for the grant, and the path must be provably inside the view scope.
+  The result carries a view receipt that also names the incarnation. A replaced,
+  quarantined, corrupt or unregistered workspace or incarnation refuses before
+  any byte is read, and an incarnation that changes during the read discards the
+  result. Suspect and unknown incarnations serve the read (it attaches nothing
+  durable) and say so in the receipt. `ReceiptIssuer.forView` accepts a
+  `grantRoot` so a multi-root grant can name the root a view sits under.
+  Neither target gains a `.graft` directory. See
+  `docs/design/SURFACE_g3-3-workspace-routed-safe-read.md`.
+
 - **Temporal coverage for history answers (G7.3)**: the selection assessor now
   reports `temporalCompleteness` (`complete`, `partial`, `insufficient`,
   `unknown`) and the selected binding's `coverage` (basis, from, through,
