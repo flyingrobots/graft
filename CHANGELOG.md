@@ -9,6 +9,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Hardened repo-local reader (internal, G9.1)**: the repo-local store
+  preflight now walks the whole store and refuses any symlink or special file
+  (for example a symlinked `packed-refs`, `index`, `logs`, `objects/pack` or
+  commit-graph, or a FIFO), any hard-linked file, and any store beyond entry,
+  depth and file-size bounds. `withStableRepoLocalStore` discards a read when
+  the store, any parent below a caller-named trusted root, or that root itself
+  changed between the preflight and the end of the read, and waits out one
+  second of timestamp granularity before running Git. It refuses a trusted
+  root that is a symlink, refuses store timestamps more than a second in the
+  future, and bounds the wait. Callers should pass `<repo>/.graft` as the
+  trusted root. `src/git/repo-local-reader.ts`
+  validates refs, object IDs, types and sizes, tree entry names and modes, and
+  bounds tree walks. No production caller uses it yet.
+
+- **Ambyte projection names**: `AmbyteProjectionProvider`, `AmbyteProjectionError`,
+  `createAmbyteCliProjectionProvider`, the `Ambyte*Projection*` types, the
+  `ambyteProjector` option, and `StructuredBuffer.ambyteProjection()`. Every
+  `Edict*` name, `edictProjector`, and `edictProjection()` stays exported as a
+  `@deprecated` alias of the same function, class, or type (identical values),
+  for at least one minor release. `ambyteProjector` wins when both options are
+  given. `AmbyteProjectionError.name` stays `"EdictProjectionError"` while the
+  deprecated aliases exist, so code matching on `err.name` keeps working; it
+  will change when the aliases are removed. Format identifiers (`.edict`, `language: "edict"`, registry `kind: "edict"`) are
+  unchanged. (#280)
+- **Scope normalization**: `normalizeScopeDescriptor` returns one canonical
+  scope form or a stable rejection. The root's 4096-byte limit applies to its
+  canonical form, and C1 controls, bidi override/isolate characters and U+FEFF
+  are rejected.
+- **Converter sandbox interface (internal, G11.1)**: a `ConverterSandbox` port
+  runs a document converter on untrusted bytes with no network, no
+  subprocesses, no exec of other programs, no system service lookups, writes confined to a private scratch directory, a fixed
+  environment, and time, output and sampled-memory limits. The macOS adapter
+  enforces network, subprocess, exec, service-lookup and write denial with a kernel sandbox profile;
+  every other platform is refused rather than run without network isolation.
+  PDFs carrying active-content names (`/JavaScript`, `/Launch`,
+  `/EmbeddedFile`, `/OpenAction` and others, including `#xx`-escaped forms)
+  are refused before conversion. No converter or public surface ships yet.
+
+- **Daemon protocol negotiation (G12.1)**: `/healthz` advertises a daemon
+  `protocol` version (`major.minor`); the stdio bridge verifies it before
+  bridging and refuses an incompatible or pre-negotiation daemon with a clear
+  error instead of silently falling back. `graft protocol-version` prints the
+  client protocol version. After upgrading, restart your daemon: a daemon
+  started by an older Graft does not advertise a protocol and is refused by the
+  bridge; `graft daemon status` reports it as legacy with restart guidance.
 - **Daemon session reaper**: `DaemonSessionHost` tracks inactivity on MCP sessions
   and reaps idle sessions exceeding `sessionInactivityTtlMs` (default 30 min) on a
   background sweep. Each concurrent request holds an independent activity

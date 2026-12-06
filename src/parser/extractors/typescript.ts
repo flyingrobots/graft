@@ -108,6 +108,19 @@ export class TypescriptExtractor implements LanguageExtractor {
     return node.childForFieldName("name")?.text;
   }
 
+  /** Modifiers that change a function's kind, in source order. */
+  private functionModifiers(node: TSNode): string {
+    const out: string[] = [];
+    for (const child of node.children) {
+      if (child.id === node.childForFieldName("name")?.id) break;
+      const t = child.type;
+      if (t === "static" || t === "async" || t === "get" || t === "set") out.push(t);
+      else if (t === "*") out.push("*");
+    }
+    // A generator marker binds to the name: `async *n`, not `async * n`.
+    return out.join(" ").replace(/\* ?$/, "*").replace(/ \*/g, " *");
+  }
+
   private extractFunctionSignature(node: TSNode): string | undefined {
     const nameNode = node.childForFieldName("name");
     if (!nameNode) return undefined;
@@ -115,7 +128,9 @@ export class TypescriptExtractor implements LanguageExtractor {
     const params = node.childForFieldName("parameters");
     const returnType = node.childForFieldName("return_type");
 
-    let sig = nameNode.text;
+    let sig = this.functionModifiers(node);
+    if (sig !== "" && !sig.endsWith("*")) sig += " ";
+    sig += nameNode.text;
     if (params) sig += params.text;
     if (returnType) {
       const rt = returnType.text.replace(/^:\s*/, "");
@@ -193,7 +208,9 @@ export class TypescriptExtractor implements LanguageExtractor {
     const params = arrowNode.childForFieldName("parameters");
     const returnType = arrowNode.childForFieldName("return_type");
 
-    let sig = name;
+    let sig = this.functionModifiers(arrowNode);
+    if (sig !== "" && !sig.endsWith("*")) sig += " ";
+    sig += name;
     if (params) sig += params.text;
     if (returnType) {
       const rt = returnType.text.replace(/^:\s*/, "");

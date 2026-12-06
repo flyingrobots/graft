@@ -1,10 +1,10 @@
-import type { EdictProjectionProvider } from "./edict-projection.js";
+import type { AmbyteProjectionProvider } from "./edict-projection.js";
 import type { WesleyProjectionProvider } from "./wesley-projection.js";
 
 export type ProjectionProviderBinding =
   | {
       readonly kind: "edict";
-      readonly provider: EdictProjectionProvider;
+      readonly provider: AmbyteProjectionProvider;
     }
   | {
       readonly kind: "wesley";

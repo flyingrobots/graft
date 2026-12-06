@@ -6,8 +6,10 @@ import { describe, expect, it } from "vitest";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
 const ALLOWED_NODE_PATH_IMPORTS = new Set([
+  "src/adapters/darwin-converter-sandbox.ts",
   "src/adapters/graft-root.ts",
   "src/adapters/node-paths.ts",
+  "src/adapters/pdf-text-converter.ts",
   "src/adapters/repo-paths.ts",
   "src/adapters/rotating-ndjson-log.ts",
   "src/api/repo-local-graft.ts",
@@ -24,6 +26,9 @@ const ALLOWED_NODE_PATH_IMPORTS = new Set([
   "src/cli/index-cmd.ts",
   "src/cli/warp-sidecar.ts",
   "src/git/target-git-hook-bootstrap.ts",
+  // Host boundary: spawns git against a repo-local store and lstat-checks the
+  // store's own paths (symlinks, redirect files) before any Git call.
+  "src/git/hardened-git.ts",
   "src/hooks/read-governor.ts",
   "src/hooks/shared.ts",
   "src/mcp/control-plane/authz-storage.ts",

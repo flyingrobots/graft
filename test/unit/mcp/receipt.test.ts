@@ -252,8 +252,7 @@ describe("mcp: receipt mode", () => {
     });
     const text = extractText(raw);
     const receipt = (parse(raw))["_receipt"] as Receipt;
-    // returnedBytes should be close to the text length
-    expect(receipt.returnedBytes).toBe(text.length);
+    expect(receipt.returnedBytes).toBe(Buffer.byteLength(text, "utf8"));
   });
 
   it("tracks non-read burden by tool kind in receipts", async () => {
