@@ -119,6 +119,13 @@ function watermarkOf(w: HistoryWatermark): HistoryWatermark {
   };
 }
 
+type CoveragePoint = { readonly observedAt: string; readonly commit?: string };
+const point = (p: CoveragePoint): CoveragePoint => ({ observedAt: p.observedAt, ...(p.commit === undefined ? {} : { commit: p.commit }) });
+function projectCoverage<C extends { readonly from?: CoveragePoint; readonly through: CoveragePoint }>(c: C): C {
+  const { from, through, ...rest } = c;
+  return { ...rest, ...(from === undefined ? {} : { from: point(from) }), through: point(through) } as C;
+}
+
 export function createHistoryEvidenceBuilder(selector: BindingSelector): HistoryEvidenceBuilder {
   return {
     async build(raw) {
@@ -161,7 +168,7 @@ export function createHistoryEvidenceBuilder(selector: BindingSelector): History
         lifecycle: binding.lifecycle,
         ...(binding.pauseReason === undefined ? {} : { pauseReason: binding.pauseReason }),
         watermark: watermarkOf(binding.watermark),
-        coverage: assessed.coverage,
+        coverage: projectCoverage(assessed.coverage),
         gaps: GAPS[assessed.coverage.continuity],
         scopeCompleteness: assessed.scopeCompleteness,
         temporalCompleteness: assessed.temporalCompleteness,
