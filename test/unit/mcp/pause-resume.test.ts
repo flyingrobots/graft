@@ -309,6 +309,59 @@ describe("pause and resume", () => {
     expect(await open().pr.reconcile()).toMatchObject({ quarantined: [lost] });
   });
 
+  it("keeps an in-flight resume from overwriting a repeated operator pause that lands in the window", async () => {
+    const p = await paused();
+    const racing = open({ onConsentCheck: async ({ phase, call }) => {
+      // The binding is already operator-paused, so this pause changes no field; it must still fence the plan.
+      if (phase === "after" && call === 1) await open().pr.pause(keyOf(p.a));
+    } });
+    const res = await racing.pr.resume(p.resume("operator-race"));
+    expect(res).toMatchObject({ status: "refused", reason: "APPLY_FAILED" });
+    expect(await open().pr.status(keyOf(p.a))).toMatchObject({ binding: { frozen: true }, maintaining: false });
+  });
+
+  it("refuses a maintenance registration that belongs to another binding", async () => {
+    const p = await paused();
+    const other = activation();
+    await open().activation.activate(other);
+    fs.copyFileSync(maintenanceFile(other), maintenanceFile(p.a));
+    expect(await open().pr.resume(p.resume("foreign-maint"))).toMatchObject({ status: "refused", reason: "APPLY_FAILED" });
+    expect(await open().pr.status(keyOf(p.a))).toMatchObject({ maintenance: "quarantined", maintaining: false });
+  });
+
+  it("reports the generation after an expiry pause the status query applied", async () => {
+    const a = activation({ authorityExpiresAt: "2026-06-19T02:00:00.000Z" });
+    const o = open();
+    await o.activation.activate(a);
+    clock = new Date("2026-06-19T02:00:01.000Z");
+    const first = await open().pr.status(keyOf(a));
+    const second = await open().pr.status(keyOf(a));
+    expect(first.binding).toMatchObject({ binding: { pauseReason: "authority-expired" } });
+    expect(first.bindingGeneration).toBe(second.bindingGeneration);
+  });
+
+  it("quarantines a prepared resume whose active binding is unavailable or missing", async () => {
+    const p = await paused();
+    await p.o.bindings.resume(keyOf(p.a));
+    await p.o.bindings.markUnavailable(keyOf(p.a));
+    const journalWrite = async (key: string) => {
+      const id = operationIdFor(key);
+      const pl = plan(keyOf(p.a), p.bindingGeneration);
+      await p.o.store.write(`journal/${id}.json`, {
+        operationId: id, idempotencyKey: key, planId: pl.planId, planDigest: pl.planDigest,
+        fence: { resource: `history-binding/${ws}/${p.a.binding.historyBindingId}`, generation: p.bindingGeneration },
+        subject: { operation: "resume", historyBindingId: p.a.binding.historyBindingId },
+        state: "prepared", attempts: 1,
+      }, { expectedGeneration: 0 });
+      return id;
+    };
+    const unavailable = await journalWrite("unavailable");
+    expect(await open().pr.reconcile()).toMatchObject({ quarantined: [unavailable], aborted: [] });
+    fs.rmSync(bindingFile(p.a));
+    const missing = await journalWrite("missing");
+    expect(await open().pr.reconcile()).toMatchObject({ quarantined: [missing], aborted: [] });
+  });
+
   it("keeps the exit gate over an activated docs-only binding", async () => {
     const a = activation({ authorityExpiresAt: "2026-06-19T02:00:00.000Z" });
     const o = open();
