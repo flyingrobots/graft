@@ -23,6 +23,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   result is marked `current-snapshot`; the durable cache stays with G4.
   Internal modules only; no public tool.
 
+- **Pause and resume (internal, G6.8)**: `createPauseResumeService` pauses a
+  managed history binding at any time and keeps its history readable and
+  frozen with the stored watermark. `resume` runs through the mutation journal
+  and needs a current `track` plan that cites the binding and the record
+  generation it was built against, an intact maintenance registration, and
+  valid consent at the moment of resume (re-fenced after the write). A pause or
+  update after the plan was built makes it stale, and a pause that lands before
+  the binding write wins. `HistoryBindingService.resume` takes an optional
+  `expectedGeneration` fence, and startup reconcile now recognizes resume
+  operations. Internal modules only; no public tool or CLI yet.
+
+||||||| 2296df64
 - **History availability and corruption posture (internal, G6.9)**: a history
   binding record that breaks the binding model is now moved aside to a
   quarantine copy on read, and binding reads and creates fail closed on a
