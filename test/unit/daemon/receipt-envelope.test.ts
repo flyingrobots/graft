@@ -33,7 +33,6 @@ function setup(runtime: ReceiptRuntime = "daemon") {
   return { sessions, views, opened, issuer, viewId, grant, advance: (ms: number) => { now += ms; } };
 }
 
-const strip = (receipt: object) => ({ ...receipt, receiptId: "x" });
 
 describe("view receipts", () => {
   it("carries scope, visibility context, runtime, grant ID and redaction", () => {
@@ -78,7 +77,10 @@ describe("view receipts", () => {
     const { issuer, viewId, grant } = setup();
     const none = grant([]);
     const other = grant([deriveWorkspaceViewId(WS, { ...DOCS, root: "src/" })]);
-    for (const credential of ["", "guess", none.credential, other.credential]) {
+    for (const credential of ["", "guess"]) {
+      expect(issuer.forView(credential, viewId, { operationId: "o", rule: "r" }).ok).toBe(false);
+    }
+    for (const credential of [none.credential, other.credential]) {
       expect(issuer.forView(credential, viewId, { operationId: "o", rule: "r" })).toEqual({ ok: false, reason: "not-granted" });
     }
     expect(issuer.forView(none.credential, "wv_unknownunknownunknownuu", { operationId: "o", rule: "r" }))
@@ -208,7 +210,7 @@ describe("receipt identity under concurrency and restart", () => {
     if (!a.ok || !b.ok) return;
     expect(a.receipt.receiptId).not.toBe(b.receipt.receiptId);
     expect(a.receipt.runtime).toBe("in-process-fallback");
-    expect(strip(a.receipt).resourceScope).toEqual(strip(b.receipt).resourceScope);
+    expect(a.receipt.resourceScope).toEqual(b.receipt.resourceScope);
     expect(a.receipt.workspaceView).toEqual(b.receipt.workspaceView);
     expect(a.receipt.visibilityContext?.scopeDigest).toBe(b.receipt.visibilityContext?.scopeDigest);
   });

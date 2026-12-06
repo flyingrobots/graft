@@ -34,7 +34,7 @@ never discloses more than the caller's grant allows.
 - `forResolution`: maps a G2.7 `WorkspaceResolution` to the receipt. A scoped
   directory outcome is an `opened-root` scope with no workspace and the
   reason; a discovered workspace discloses no locator; a host declaration
-  discloses the declared workspace ID only.
+  discloses the declared workspace ID only, under a `declared-workspace` scope.
 - `runtime` is supplied by the host (`daemon`, `in-process`,
   `in-process-fallback`). Receipts carry the grant ID, never the credential.
 - Receipts are in-memory values; retention and `explain-operation` are later
