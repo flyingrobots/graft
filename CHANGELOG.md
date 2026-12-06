@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   once per build, and a record stored under the wrong key fails closed. No
   public tool; adapters are G7.8.
 
+- **Advisory reminder throttle (internal, G10.2)**: `createAdvisoryThrottle`
+  rate-limits G10.1 advisory guidance. An eligible outline or refusal reminds
+  once per session and governance reason, up to a per-session cap (default 5),
+  and the limit survives a restart because it lives in a managed record.
+  Concurrent callers get exactly one reminder. A quarantined state record
+  suppresses reminders (`STATE_QUARANTINED`) and is never recreated; other
+  state failures suppress them too (`STATE_UNAVAILABLE`). Nothing in advisory
+  mode blocks a read. The hooks are not wired to it yet. Internal module only.
+
 - **Indexer role at host admission (internal, B1' T12)**: `HostSupervisor`
   now launches every native host as the indexer itself and splits the two
   origins in front of the one connection. `request` is the session path and
