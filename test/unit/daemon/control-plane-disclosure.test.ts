@@ -113,6 +113,13 @@ describe("scoped status", () => {
       .toEqual({ ok: false, reason: "not-granted" });
   });
 
+  it("refuses a granted view the directory does not list", () => {
+    const { disclosure, grant, read, views } = setup();
+    const unlisted = views.define(WS, { root: "other/", include: ["**/*"], exclude: [] });
+    const { credential } = grant([read("view", [unlisted])]);
+    expect(disclosure.status(credential, { kind: "view", id: unlisted })).toEqual({ ok: false, reason: "not-granted" });
+  });
+
   it("rejects malformed requests", () => {
     const { disclosure, grant, read, docsView } = setup();
     const { credential } = grant([read("view", [docsView])]);
