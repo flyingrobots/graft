@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Transactional activation (G6.5, internal)**: one idempotent call
+  initializes the managed provider store, grants the consent authority,
+  registers maintenance and creates the history binding, run inside the
+  mutation journal with the binding record as the fence. The binding is
+  written last, so it never exists without an initialized store, a granted
+  authority and a maintenance registration. Retries replay, concurrent callers
+  produce one binding, and a restart reconciles a prepared activation by
+  whether the binding exists (quarantining an unreadable one). Quarantined
+  binding or maintenance records fail closed. Maintenance registrations are a
+  new strict record; they are inert unless the binding is active, so pause,
+  expiry and revocation stop maintenance. The maintenance runner is G6.6/G6.7;
+  there is no public tool yet.
+
 - **Durable occurrence for each host operation (internal, B1' T6)**: the
   native host records every submit as the generated `recordOccurrence`
   mutation. The occurrence binding (registration, context, operation, basis,

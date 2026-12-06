@@ -82,6 +82,13 @@ describe("transactional activation", () => {
   const keyOf = (r: ActivationInput) => ({ workspaceId: r.binding.workspaceId, historyBindingId: r.binding.historyBindingId });
   const maintenanceFile = (r: ActivationInput) =>
     path.join(home, "workspaces", ws, "maintenance", `${r.binding.historyBindingId}.json`);
+  /** Plants raw bytes the way a damaged record would look: private, but not valid. */
+  const plant = (file: string, content: string) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, content, { mode: 0o600 });
+  };
+  const bindingFile = (r: ActivationInput) =>
+    path.join(home, "workspaces", ws, "history-bindings", `${r.binding.historyBindingId}.json`);
   const storeDir = (r: ActivationInput) => path.join(home, "workspaces", ws, "history", r.binding.historyBindingId);
 
   it("activates store, authority, maintenance and binding together and survives a restart", async () => {
@@ -165,8 +172,7 @@ describe("transactional activation", () => {
 
   it("leaves no binding when the maintenance record is corrupt (fail closed)", async () => {
     const r = request();
-    fs.mkdirSync(path.dirname(maintenanceFile(r)), { recursive: true });
-    fs.writeFileSync(maintenanceFile(r), "{ not json");
+    plant(maintenanceFile(r), "{ not json");
     expect(await open().activation.activate(r)).toMatchObject({ status: "refused", reason: "APPLY_FAILED" });
     const status = await open().activation.status(keyOf(r));
     expect(status.binding.status).toBe("absent");
@@ -185,9 +191,7 @@ describe("transactional activation", () => {
 
   it("fails closed on a quarantined binding instead of treating it as absent", async () => {
     const r = request();
-    const file = path.join(home, "workspaces", ws, "history-bindings", `${r.binding.historyBindingId}.json`);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, "garbage");
+    plant(bindingFile(r), "garbage");
     await expect(open().activation.activate(r)).rejects.toThrow();
     expect((await open().activation.status(keyOf(r))).binding.status).toBe("quarantined");
   });
@@ -195,16 +199,14 @@ describe("transactional activation", () => {
   it("reports a maintenance record with unknown fields or non-string ids as quarantined", async () => {
     const r = request();
     await open().activation.activate(r);
-    const wrap = (data: unknown) => JSON.stringify({ generation: 1, data });
     const original = fs.readFileSync(maintenanceFile(r), "utf8");
     const parsed = JSON.parse(original) as { data: Record<string, unknown> };
     for (const bad of [{ ...parsed.data, extra: true }, { ...parsed.data, historyBindingId: 7 }, { ...parsed.data, mode: "forever" }]) {
-      fs.writeFileSync(maintenanceFile(r), JSON.stringify({ ...JSON.parse(original) as object, data: bad }));
+      fs.writeFileSync(maintenanceFile(r), JSON.stringify({ ...JSON.parse(original) as object, data: bad }), { mode: 0o600 });
       const status = await open().activation.status(keyOf(r));
       expect(status.maintenance).toBe("quarantined");
       expect(status.maintaining).toBe(false);
     }
-    void wrap;
   });
 
   it("reconciles a prepared record after restart by whether the binding exists", async () => {
@@ -212,7 +214,7 @@ describe("transactional activation", () => {
     await open().activation.activate(done);
     const pending = request({}, "pending");
     const o = open();
-    const prepare = async (r: ActivationInput, existing: boolean) => {
+    const prepare = async (r: ActivationInput) => {
       const rel = `journal/${operationIdFor(r.idempotencyKey)}.json`;
       const read = await o.store.read(rel, (v): v is Record<string, unknown> => typeof v === "object");
       const generation = read.status === "ok" ? read.generation : 0;
@@ -227,10 +229,9 @@ describe("transactional activation", () => {
         state: "prepared",
         attempts: 1,
       }, { expectedGeneration: generation });
-      void existing;
     };
-    await prepare(done, true);
-    await prepare(pending, false);
+    await prepare(done);
+    await prepare(pending);
     const report = await open().activation.reconcile();
     expect(report.committed).toEqual([operationIdFor("done")]);
     expect(report.aborted).toEqual([operationIdFor("pending")]);
@@ -240,9 +241,7 @@ describe("transactional activation", () => {
   it("quarantines a prepared record whose binding cannot be read", async () => {
     const r = request({}, "unreadable");
     const o = open();
-    const file = path.join(home, "workspaces", ws, "history-bindings", `${r.binding.historyBindingId}.json`);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, "garbage");
+    plant(bindingFile(r), "garbage");
     await o.store.write(`journal/${operationIdFor("unreadable")}.json`, {
       operationId: operationIdFor("unreadable"),
       idempotencyKey: "unreadable",
