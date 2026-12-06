@@ -85,6 +85,20 @@ describe("mutation journal", () => {
     expect(await j.inspect("s")).toBeUndefined();
   });
 
+  it("aborts without applying when the fence moves between the early check and prepare", async () => {
+    let reads = 0;
+    const j = createMutationJournal({
+      store,
+      fenceReader: () => Promise.resolve(reads++ === 0 ? 0 : 1),
+      now: () => NOW,
+    });
+    const log: string[] = [];
+    const r = await j.execute({ idempotencyKey: "m", plan: plan(), fence: fence(), apply: casApply(log) });
+    expect(r).toMatchObject({ status: "refused", reason: "FENCE_STALE" });
+    expect(log).toHaveLength(0);
+    expect(await j.inspect("m")).toMatchObject({ state: "aborted" });
+  });
+
   it("records a failed apply as aborted and allows a retry under the same key", async () => {
     const j = journalOver(store);
     const failed = await j.execute({ idempotencyKey: "k", plan: plan(), fence: fence(), apply: () => Promise.reject(new Error("boom")) });
