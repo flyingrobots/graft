@@ -14,6 +14,7 @@ import {
   CACHE_KINDS,
   type CacheGetResult,
   type CacheKind,
+  type CachePutOptions,
   type CachePutResult,
   type IncarnationCache,
   type JsonData,
@@ -48,7 +49,7 @@ export type PolicyGetResult =
   | { readonly status: "miss"; readonly reason: PolicyDenial };
 
 export interface PolicyCache {
-  put(context: ExpectedArtifactContext, kind: CacheKind, envelope: ArtifactEnvelope, payload: JsonData): Promise<PolicyPutResult>;
+  put(context: ExpectedArtifactContext, kind: CacheKind, envelope: ArtifactEnvelope, payload: JsonData, options?: CachePutOptions): Promise<PolicyPutResult>;
   get(context: ExpectedArtifactContext, kind: CacheKind, artifactId: string): Promise<PolicyGetResult | PolicyQuarantined>;
 }
 
@@ -105,7 +106,7 @@ function hasSensitiveInput(envelope: ArtifactEnvelope): boolean {
 export function createPolicyCache(options: { readonly cache: IncarnationCache; readonly policies: CachePolicySource }): PolicyCache {
   const { cache, policies } = options;
   return {
-    async put(context, kind, envelope, payload) {
+    async put(context, kind, envelope, payload, putOptions) {
       checkKind(kind);
       checkContextIds(context);
       const resolved = await policies.resolve(context.workspaceId);
@@ -115,7 +116,7 @@ export function createPolicyCache(options: { readonly cache: IncarnationCache; r
       const parsed = parseArtifactEnvelope(envelope);
       if (!parsed.ok) throw new RangeError(`Invalid artifact envelope: ${parsed.reason}`);
       if (hasSensitiveInput(parsed.envelope)) return { status: "refused", reason: "sensitive-input" };
-      return cache.put(context, kind, parsed.envelope, payload);
+      return cache.put(context, kind, parsed.envelope, payload, putOptions);
     },
 
     async get(context, kind, artifactId) {

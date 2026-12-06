@@ -244,8 +244,8 @@ describe("cache retention and budgets (G4.8, #511)", () => {
       expect(fs.readdirSync(path.join(dir, "outlines")).sort()).toEqual(before);
     });
 
-    it("sheds oldest artifacts first until the view and workspace budgets fit", async () => {
-      const w = await workspace({ workspaceBudgetBytes: 4500 });
+    it("sheds oldest artifacts first until the view budget fits", async () => {
+      const w = await workspace();
       const cache = retained();
       const ids: string[] = [];
       for (const [i, f] of ["a", "b", "c"].entries()) {
@@ -257,8 +257,22 @@ describe("cache retention and budgets (G4.8, #511)", () => {
       nowMs = START + 10_000;
       const plan = await maintenance({ viewBudgetBytes: 4500 }).plan(w.workspaceId, w.incarnationId);
       expect(plan).toEqual({ status: "selected", evict: [
-        { target: `cache/outlines/${ids[0]}`, reason: "over-budget" },
+        { target: `cache/outlines/${ids[0] ?? ""}`, reason: "over-budget" },
       ] });
+    });
+
+    it("sheds only this incarnation's artifacts to fit the global budget", async () => {
+      const other = await workspace();
+      const w = await workspace();
+      const cache = retained();
+      const oursOld = envelope(w.docs(), "docs/old.md");
+      nowMs = START;
+      await cache.put(w.docs(), "outlines", oursOld, pad());
+      nowMs = START + 1000;
+      await cache.put(w.docs(), "outlines", envelope(w.docs(), "docs/new.md"), pad());
+      await cache.put(other.docs(), "outlines", envelope(other.docs(), "docs/a.md"), pad());
+      const plan = await maintenance({ globalBudgetBytes: 5000 }).plan(w.workspaceId, w.incarnationId);
+      expect(plan).toEqual({ status: "selected", evict: [{ target: `cache/outlines/${oursOld.artifactId}`, reason: "over-budget" }] });
     });
 
     it("hands the exact selection to the pruner, which deletes only that", async () => {
@@ -272,7 +286,7 @@ describe("cache retention and budgets (G4.8, #511)", () => {
       nowMs = START + DAY + 1;
       const pruner = createCachePruner({ root: home, now });
       const planned = await createCacheMaintenance({ root: home, now, pruner }).planPrune(w.workspaceId, w.incarnationId);
-      if (planned.status !== "planned") throw new Error(`not planned: ${planned.status}`);
+      if (planned.status !== "planned") throw new Error("not planned");
       expect(planned.plan.effects.targets).toEqual([`cache/outlines/${old.artifactId}`]);
       expect(await pruner.commit({ plan: planned.plan, idempotencyKey: "m1" })).toMatchObject({ status: "committed" });
       expect((await retained().get(w.docs(), "outlines", fresh.artifactId)).status).toBe("hit");

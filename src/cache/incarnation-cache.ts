@@ -36,9 +36,23 @@ export type CacheGetResult =
   | { readonly status: "miss"; readonly reason: "absent" | AttachMismatch | "incarnation-not-attachable" }
   | { readonly status: "quarantined"; readonly quarantinePath: string; readonly reason: string };
 
+export interface CachePutOptions {
+  /**
+   * Host-side decision on an existing artifact's stored payload. When it returns true the artifact is
+   * replaced at the observed generation; otherwise the put reports `exists`. Never called on the read path.
+   */
+  readonly replaceStale?: (existingPayload: JsonData) => boolean;
+}
+
 export interface IncarnationCache {
-  /** Create-only. Throws RangeError on a malformed envelope, kind or payload; a quarantined slot throws. */
-  put(context: ExpectedArtifactContext, kind: CacheKind, envelope: ArtifactEnvelope, payload: JsonData): Promise<CachePutResult>;
+  /** Create-only unless `replaceStale` allows replacing. Throws RangeError on a malformed envelope, kind or payload; a quarantined slot throws. */
+  put(
+    context: ExpectedArtifactContext,
+    kind: CacheKind,
+    envelope: ArtifactEnvelope,
+    payload: JsonData,
+    options?: CachePutOptions,
+  ): Promise<CachePutResult>;
   /** A mismatch is a miss, never a filtered result. */
   get(context: ExpectedArtifactContext, kind: CacheKind, artifactId: string): Promise<CacheGetResult>;
 }
@@ -96,7 +110,7 @@ export function createIncarnationCache(options: RecordStoreOptions): Incarnation
   const incarnations = createIncarnationRecords(options);
 
   return {
-    async put(context, kind, envelope, payload) {
+    async put(context, kind, envelope, payload, putOptions) {
       checkKind(kind);
       const parsed = parseArtifactEnvelope(envelope);
       if (!parsed.ok) throw new RangeError(`Invalid artifact envelope: ${parsed.reason}`);
@@ -109,20 +123,28 @@ export function createIncarnationCache(options: RecordStoreOptions): Incarnation
       }
       const sibling = await store.findQuarantine(rel);
       if (sibling !== undefined) throw new RecordQuarantinedError(rel, sibling);
-      try {
-        await store.write(rel, { envelope: parsed.envelope, payload }, { expectedGeneration: 0, failClosedOnQuarantine: true });
-        return { status: "created" };
-      } catch (error: unknown) {
-        if (!(error instanceof RecordGenerationConflictError)) throw error;
+      const record = { envelope: parsed.envelope, payload };
+      const guard = storedGuard(context.workspaceId, context.incarnationId, parsed.envelope.artifactId);
+      for (;;) {
+        try {
+          await store.write(rel, record, { expectedGeneration: 0, failClosedOnQuarantine: true });
+          return { status: "created" };
+        } catch (error: unknown) {
+          if (!(error instanceof RecordGenerationConflictError)) throw error;
+        }
         // Only a record that passes the strict guard counts as an existing artifact;
         // an invalid one is quarantined by this read and reported, never accepted.
-        const existing = await store.read(
-          rel,
-          storedGuard(context.workspaceId, context.incarnationId, parsed.envelope.artifactId),
-          { failClosedOnQuarantine: true },
-        );
+        const existing = await store.read(rel, guard, { failClosedOnQuarantine: true });
         if (existing.status === "quarantined") throw new RecordQuarantinedError(rel, existing.quarantinePath);
-        return { status: "exists" };
+        if (existing.status === "absent") continue;
+        if (!(putOptions?.replaceStale?.(existing.data.payload) ?? false)) return { status: "exists" };
+        try {
+          await store.write(rel, record, { expectedGeneration: existing.generation, failClosedOnQuarantine: true });
+          return { status: "created" };
+        } catch (error: unknown) {
+          // Lost to another writer: judge the new record, not the one we saw.
+          if (!(error instanceof RecordGenerationConflictError)) throw error;
+        }
       }
     },
 

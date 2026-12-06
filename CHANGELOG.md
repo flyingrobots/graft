@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Retention and budgets (internal, G4.8)**: `createRetainedCache` gates
+  durable cache puts on a per-view, per-workspace and global byte budget
+  (`budget-exceeded`, naming the tier) and misses `expired` past the
+  workspace's `ttlDays`; an artifact with no readable age counts as expired.
+  Puts in one process serialize so concurrent puts cannot jointly overshoot.
+  `createCacheMaintenance` never deletes: it selects exact targets (excluded
+  input, stale epoch, expired, then oldest over budget) and hands them to the
+  G5.6 pruner as a reviewed plan, whose selection gains an exact `targets`
+  filter. A quarantined metadata or floor record fails closed. A valid put
+  after a floor raise now replaces a stale-produced artifact instead of
+  returning `exists` (#511); the read path stays side-effect free. No public
+  tool.
+
 - **Paused and unavailable history receipts (internal, G7.7)**:
   `createHistoryEvidenceBuilder` returns one `history-evidence` record per
   historical answer. An assessed record names the binding, tracking scope,
