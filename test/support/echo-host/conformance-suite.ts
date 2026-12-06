@@ -354,6 +354,19 @@ export function runHostConformance(host: HostUnderTest): void {
       } as const;
       const pick = <T,>(values: readonly T[]): T => values[Math.floor(next() * values.length)] as T;
       let id = 1;
+      // Every single-field change, then seeded draws that change several fields at once.
+      const single: OccurrenceBinding[] = [
+        { ...BASE_BINDING, repository: "repo-2" },
+        { ...BASE_BINDING, context: "other" },
+        { ...BASE_BINDING, operation: "reindex" },
+        { ...BASE_BINDING, basis: "b".repeat(64) },
+        { ...BASE_BINDING, inputDigest: "d".repeat(64) },
+      ];
+      for (const candidate of single) {
+        id += 1;
+        t.write(encodeLine(submit(id, candidate)));
+        expectRefusal((await untilFinal(t)).at(-1) ?? {}, "occurrence-conflict", id);
+      }
       for (let n = 0; n < 60; n += 1) {
         const drawn: OccurrenceBinding = {
           id: BASE_BINDING.id,
