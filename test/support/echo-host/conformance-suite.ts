@@ -83,7 +83,7 @@ export function runHostConformance(host: HostUnderTest): void {
     it.skipIf(!injected)("honours a claimed fault plan: a held operation stays unsettled until released, with no effect", async () => {
       const t = await start({ indexer: true, faults: { held: ["slow"] } });
       t.write(encodeLine(submit(1, { ...BASE_BINDING, operation: "slow" })));
-      const before = await drain(t);
+      const before = await drain(t, 200);
       expect(before.some((f) => f["final"] === true)).toBe(false);
       expect(t.effectCount()).toBe(0);
       t.release();
