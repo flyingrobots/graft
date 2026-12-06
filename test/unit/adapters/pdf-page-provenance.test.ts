@@ -240,7 +240,7 @@ describe("parsePageProvenance", () => {
   it("rejects unknown fields, at the top and nested", () => {
     expect(parsePageProvenance({ ...good(), extra: 1 })).toBeNull();
     const nested = good();
-    (nested.pages[0] as Record<string, unknown>)["extra"] = 1;
+    (nested.pages[0] as unknown as Record<string, unknown>)["extra"] = 1;
     expect(parsePageProvenance(nested)).toBeNull();
     const conv = good();
     (conv.converter as Record<string, unknown>)["path"] = "/x";

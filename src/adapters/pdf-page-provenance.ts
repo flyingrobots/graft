@@ -220,7 +220,7 @@ function parsePage(value: unknown, index: number): PageEntry | null {
  */
 export function parsePageProvenance(value: unknown): PageProvenance | null {
   const d = plainData(value);
-  if (d === null || d["kind"] !== "page-provenance" || d["schemaVersion"] !== 1) return null;
+  if (d?.["kind"] !== "page-provenance" || d["schemaVersion"] !== 1) return null;
   const outcome = d["outcome"];
   if (outcome === "refused") {
     if (!exactKeys(d, ["kind", "schemaVersion", "outcome", "code"]) || d["code"] !== "INCONSISTENT_CONVERSION") return null;
@@ -255,7 +255,7 @@ export function parsePageProvenance(value: unknown): PageProvenance | null {
   let expectedStart = 0;
   for (let i = 0; i < pageCount; i += 1) {
     const entry = parsePage(rawPages[i], i);
-    if (entry === null || entry.start !== expectedStart) return null;
+    if (entry?.start !== expectedStart) return null;
     pages.push(entry);
     expectedStart = entry.end + 1;
   }
@@ -268,7 +268,7 @@ export function parsePageProvenance(value: unknown): PageProvenance | null {
     outcome: "projected",
     convertedFormat: "text",
     pageCount,
-    textCoverage: textCoverage as TextCoverage,
+    textCoverage: textCoverage,
     layoutConfidence: layoutConfidence as LayoutConfidence,
     warnings,
     pages,
