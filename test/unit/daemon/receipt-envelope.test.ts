@@ -31,7 +31,7 @@ function setup(runtime: ReceiptRuntime = "daemon") {
     }
     return issued;
   };
-  return { sessions, views, opened, issuer, viewId, grant, advance: (ms: number) => { now += ms; } };
+  return { sessions, capabilities, views, opened, issuer, viewId, grant, advance: (ms: number) => { now += ms; } };
 }
 
 
@@ -86,6 +86,18 @@ describe("view receipts", () => {
     const result = issuer.forView(g.credential, viewId, { operationId: "op_1", rule: "r" });
     expect(result.ok && result.receipt.workspaceView?.root).toBe(VIEW_ROOT);
     expect(result.ok && result.receipt.workspace?.root).toBeNull();
+  });
+
+  it("refuses a view receipt when the grant holds more than one root", () => {
+    const { issuer, viewId, sessions, capabilities } = setup();
+    const issued = sessions.issue({ roots: [GRANT_ROOT, "/other"], ttlMs: 1000 });
+    capabilities.attach(issued.grantId, {
+      capability: "workspace-read",
+      resource: { kind: "view", ids: [viewId] },
+      actions: ["status"],
+    });
+    expect(issuer.forView(issued.credential, viewId, { operationId: "o", rule: "r" }))
+      .toEqual({ ok: false, reason: "not-granted" });
   });
 
   it("carries no path-bearing field beyond the contracted ones", () => {

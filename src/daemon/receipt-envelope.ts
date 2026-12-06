@@ -133,12 +133,15 @@ export class ReceiptIssuer {
     if (!described.ok) return described;
     const auth = this.options.sessions.authenticate(credential);
     if (!auth.ok) return auth;
+    // The view does not name its root, so a multi-root grant is ambiguous: fail closed.
+    const [grantRoot, ...rest] = auth.grant.roots;
+    if (grantRoot === undefined || rest.length > 0) return NOT_GRANTED;
     return {
       ok: true,
       receipt: this.build(request, auth.grant.grantId, {
         resourceScope: { kind: "workspace-view", workspaceId: described.workspaceId, workspaceViewId: viewId },
         workspace: { id: described.workspaceId, root: null, rootDisclosure: "redacted" },
-        workspaceView: { id: viewId, root: path.join(auth.grant.roots[0] ?? "", described.root).replace(/\/+$/, "") },
+        workspaceView: { id: viewId, root: path.join(grantRoot, described.root).replace(/\/+$/, "") },
         visibilityContext: described.visibilityContext,
         resolution: { kind: "workspace-view" },
       }),
