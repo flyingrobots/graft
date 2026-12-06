@@ -181,4 +181,21 @@ describe("resource-scoped capabilities", () => {
       expect(store.authorize(issued.credential, request)).toEqual({ ok: false, reason: "invalid-request" });
     }
   });
+
+  it("does not let an ID granted for one resource kind authorize another kind", () => {
+    const { store, issued, attach } = setup();
+    attach({ capability: "workspace-read", resource: { kind: "view", ids: ["same_id"] }, actions: ["status"] });
+    expect(store.authorize(issued.credential, req("workspace-read", "status", ref("view", "same_id"))).ok).toBe(true);
+    expect(store.authorize(issued.credential, req("workspace-read", "status", ref("workspace", "same_id"))).ok).toBe(false);
+    expect(store.authorize(issued.credential, req("workspace-read", "status", ref("history-binding", "same_id"))).ok).toBe(false);
+  });
+
+  it("refuses authorizeAll without a live credential", () => {
+    const { store, sessions, issued, attach } = setup();
+    attach({ capability: "workspace-read", resource: { kind: "workspace", ids: ["ws_a"] }, actions: ["status"] });
+    const request = req("workspace-read", "status", ref("workspace", "ws_a"));
+    expect(store.authorizeAll(issued.grantId, [request])).toEqual({ ok: false, reason: "unknown" });
+    sessions.revoke(issued.grantId);
+    expect(store.authorizeAll(issued.credential, [request])).toEqual({ ok: false, reason: "revoked" });
+  });
 });
