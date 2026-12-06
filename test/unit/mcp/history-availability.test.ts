@@ -47,6 +47,8 @@ describe("history availability and corruption posture (G6.9)", () => {
     ...over,
   });
 
+  const probe = (v: string) => () => Promise.resolve(v as "readable");
+
   const bindingDir = () => path.join(storeRoot, "workspaces", ws, "history-bindings");
   const quarantineCopies = () =>
     fs.readdirSync(bindingDir()).filter((n) => n.startsWith(`${hb}.json.quarantine.`));
@@ -135,7 +137,7 @@ describe("history availability and corruption posture (G6.9)", () => {
       const { svc } = open();
       await svc.activate(input());
       await svc.markUnavailable(key);
-      const r = await open().svc.assess(key, async () => verdict);
+      const r = await open().svc.assess(key, probe(verdict));
       expect(r.status).toBe(status);
       expect((await open().svc.query(key)).status).toBe(status);
     });
@@ -145,23 +147,23 @@ describe("history availability and corruption posture (G6.9)", () => {
       await svc.activate(input());
       expect((await svc.assess(key, () => Promise.reject(new Error("io")))).status).toBe("unavailable");
       await svc.markReadable(key);
-      expect((await svc.assess(key, (async () => "fine") as never)).status).toBe("unavailable");
+      expect((await svc.assess(key, probe("fine") as never)).status).toBe("unavailable");
       await svc.markReadable(key);
-      expect((await svc.assess(key, (async () => "inherited") as never)).status).toBe("unavailable");
+      expect((await svc.assess(key, probe("inherited") as never)).status).toBe("unavailable");
     });
 
     it("does not launder a corrupt binding on a readable verdict", async () => {
       const { svc } = open();
       await svc.activate(input());
       await svc.markCorrupt(key);
-      expect((await svc.assess(key, async () => "readable")).status).toBe("corrupt");
-      expect((await svc.assess(key, async () => "unavailable")).status).toBe("corrupt");
+      expect((await svc.assess(key, probe("readable"))).status).toBe("corrupt");
+      expect((await svc.assess(key, probe("unavailable"))).status).toBe("corrupt");
     });
 
     it("reports an absent binding as absent and rejects a non-string ID", async () => {
       const { svc } = open();
-      expect((await svc.assess(key, async () => "readable")).status).toBe("absent");
-      await expect(svc.assess({ workspaceId: ws, historyBindingId: 7 as never }, async () => "readable")).rejects.toThrow();
+      expect((await svc.assess(key, probe("readable"))).status).toBe("absent");
+      await expect(svc.assess({ workspaceId: ws, historyBindingId: 7 as never }, probe("readable"))).rejects.toThrow();
     });
   });
 
