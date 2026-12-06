@@ -1,4 +1,6 @@
 import { relateScopes } from "../contracts/workspace-scope-algebra.js";
+import type { HistoryCoverage } from "./history-binding.js";
+import { assessTemporal, parseTemporalRequest, type TemporalCompleteness } from "./history-temporal-coverage.js";
 import type { BindingSelection, BindingSelector, SelectionRule } from "./history-binding-selection.js";
 
 /** A claim a history tool makes: restrictable to an intersection, or about the whole workspace. */
@@ -55,30 +57,48 @@ export interface SelectionAssessRequest {
   readonly trackingScopeId?: string | undefined;
   readonly scope: unknown;
   readonly claim: ScopeClaim;
+  /** Temporal requirement; absent means a full-history claim. */
+  readonly temporal?: unknown;
 }
 
 export type AssessedSelection =
-  | ({ readonly status: "assessed"; readonly rule: SelectionRule; readonly stale: boolean } & ScopeAssessment)
+  | ({
+    readonly status: "assessed";
+    readonly rule: SelectionRule;
+    readonly stale: boolean;
+    readonly temporalCompleteness: TemporalCompleteness;
+    readonly coverage: HistoryCoverage;
+  } & ScopeAssessment)
   | Exclude<BindingSelection, { readonly status: "selected" }>;
 
 export interface SelectionAssessor {
   assess(request: SelectionAssessRequest): Promise<AssessedSelection>;
 }
 
-const SELECTION_KEYS = new Set(["workspaceId", "historyBindingId", "trackingScopeId", "scope", "claim"]);
+const SELECTION_KEYS = new Set(["workspaceId", "historyBindingId", "trackingScopeId", "scope", "claim", "temporal"]);
 
-/** Selection first (G7.1), then spatial completeness of the one selected binding. Candidates are never merged. */
+/** Selection first (G7.1), then spatial completeness (G7.2) and temporal coverage (G7.3), reported independently of the one selected binding. Candidates are never merged. */
 export function createSelectionAssessor(selector: BindingSelector): SelectionAssessor {
   return {
     async assess(request) {
       for (const key of Object.keys(request)) {
         if (!SELECTION_KEYS.has(key)) throw new Error(`Unknown assessment field: ${key}`);
       }
-      const { claim, ...selection } = request;
+      const { claim, temporal, ...selection } = request;
+      const temporalRequest = parseTemporalRequest(temporal);
       const selected = await selector.select(selection);
       if (selected.status !== "selected") return selected;
       const verdict = assessScope({ tracked: selected.binding.scope, requested: request.scope, claim });
-      return { status: "assessed", rule: selected.rule, stale: selected.stale, ...verdict };
+      const source = selected.binding.coverage;
+      // Project the protected fields so an unexpected stored field is never echoed.
+      const coverage: HistoryCoverage = {
+        basis: source.basis,
+        ...(source.from === undefined ? {} : { from: source.from }),
+        ...(source.through === undefined ? {} : { through: source.through }),
+        continuity: source.continuity,
+      };
+      const temporalCompleteness = assessTemporal({ coverage, ...temporalRequest });
+      return { status: "assessed", rule: selected.rule, stale: selected.stale, temporalCompleteness, coverage, ...verdict };
     },
   };
 }

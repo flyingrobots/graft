@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Temporal coverage for history answers (G7.3)**: the selection assessor now
+  reports `temporalCompleteness` (`complete`, `partial`, `insufficient`,
+  `unknown`) and the selected binding's `coverage` (basis, from, through,
+  continuity), independently of `scopeCompleteness`. Only continuous coverage
+  can be complete; a gap gives at most `partial`, unknown continuity gives
+  `unknown`, and points that cannot be ordered are never reported complete.
+  A `temporal` request (`windowed` or `full-history`, default `full-history`)
+  selects the claim. Internal module only; the
+  `INSUFFICIENT_HISTORY_COVERAGE` error is G7.5.
+
 - **Full-worktree scope enforcement for repo-local bindings (internal, G9.3)**:
   `checkRepoLocalBindingScope` accepts a repo-local history binding only when
   its scope is proven equivalent to the whole worktree. A sub-root, any exclude
