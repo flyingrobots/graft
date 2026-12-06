@@ -136,13 +136,59 @@ describe.runIf(process.platform === "darwin")("adapters: darwin converter sandbo
       signals: "self-only",
       posixIpc: "denied",
       fileWrites: "scratch-directory-only",
-      fileReads: "unrestricted",
+      fileReads: "allowlist-only",
       environment: "fixed-sanitized",
       time: "supervisor-kill",
       output: "supervisor-kill",
       memory: { mechanism: "sampled-rss", sampleIntervalMs: 25 },
       activeContentScreen: "uncompressed-bytes-only",
     });
+  });
+
+  it("denies reading files outside the allowlist and allows a declared install root", async () => {
+    const secretDir = path.join(root, "home");
+    fs.mkdirSync(secretDir);
+    const secret = path.join(secretDir, ".gitconfig");
+    fs.writeFileSync(secret, "SECRET-TOKEN-4242");
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+    const script = `printf '%s' "$(<${secret})"`;
+
+    const denied = await sandbox.run(sh(script));
+    expect(denied.outcome).toBe("failed");
+    expect(JSON.stringify(denied)).not.toContain("SECRET-TOKEN-4242");
+
+    // Control: the same read succeeds once its directory is a declared install root.
+    const allowed = await sandbox.run(sh(script, { installRoots: [secretDir] }));
+    expect(allowed.outcome).toBe("completed");
+    if (allowed.outcome !== "completed") return;
+    expect(DECODER.decode(allowed.stdout)).toBe("SECRET-TOKEN-4242");
+  });
+
+  it("denies listing directories outside the allowlist", async () => {
+    const dir = path.join(root, "listed");
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "visible-name"), "x");
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+    const result = await sandbox.run(sh(`for f in ${dir}/*; do printf '%s' "$f"; done; ls_ok=$(compgen -G '${dir}/*'); [ -z "$ls_ok" ]`));
+    expect(JSON.stringify(result)).not.toContain("visible-name");
+  });
+
+  it("still reads the scratch directory it writes", async () => {
+    const sandbox = createDarwinConverterSandbox({ scratchRoot: scratchRoot() });
+    const result = await sandbox.run(sh(`echo hi > t.txt; printf '%s' "$(<t.txt)"`));
+    expect(result.outcome).toBe("completed");
+    if (result.outcome !== "completed") return;
+    expect(DECODER.decode(result.stdout)).toBe("hi");
+  });
+
+  it("refuses install roots that are relative or the filesystem root", async () => {
+    const sandbox = hostNeutralSandbox();
+    const results = await Promise.all([
+      sandbox.run(request({ installRoots: ["relative/dir"] })),
+      sandbox.run(request({ installRoots: ["/"] })),
+    ]);
+    expect(results.map((r) => r.outcome === "refused" ? r.reason : r.outcome))
+      .toEqual(["invalid_request", "invalid_request"]);
   });
 
   it("denies network connections", async () => {
