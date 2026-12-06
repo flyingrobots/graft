@@ -7,7 +7,7 @@
 // See docs/design/SURFACE_g2-10-base-receipt-envelope.md.
 
 import * as crypto from "node:crypto";
-import { objectOnlyReceiptFields, OpenedResourceTable, FileObjectHandle } from "../operations/opened-resource.js";
+import { objectOnlyReceiptFields, OpenedResourceTable, FileObjectHandle, OpenedRoot } from "../operations/opened-resource.js";
 import type { OpenedRootScope, FileObjectScope } from "../operations/opened-resource.js";
 import type { WorkspaceResolution } from "./repository-discovery.js";
 import type { SessionGrantRegistry } from "./session-auth.js";
@@ -49,6 +49,8 @@ export interface BaseReceipt {
   readonly visibilityContext: VisibilityContext | null;
   readonly policy: { readonly decision: "allowed"; readonly rule: string; readonly grantId: string };
   readonly runtime: ReceiptRuntime;
+  /** Posture: no host path, credential or parent root is carried. */
+  readonly redaction: "host-paths-redacted";
   readonly resolution: ReceiptResolution;
 }
 
@@ -113,7 +115,13 @@ export class ReceiptIssuer {
       incarnation: null,
       policy: { decision: "allowed", rule: request.rule, grantId },
       runtime: this.options.runtime,
+      redaction: "host-paths-redacted",
     };
+  }
+
+  /** True only when this grant holds the opened root (an object ID or foreign root does not count). */
+  private holdsRoot(grantId: string, rootId: string): boolean {
+    return this.options.opened.resolve(grantId, rootId) instanceof OpenedRoot;
   }
 
   /** A view receipt exists only for a caller holding a capability on that exact view. */
@@ -162,7 +170,9 @@ export class ReceiptIssuer {
     if (!auth.ok) return auth;
     const grantId = auth.grant.grantId;
     switch (resolution.kind) {
-      case "object-only-operation":
+      case "object-only-operation": {
+        const held = this.options.opened.resolve(grantId, resolution.receipt.resourceScope.objectId);
+        if (!(held instanceof FileObjectHandle)) return NOT_GRANTED;
         return {
           ok: true,
           receipt: this.build(request, grantId, {
@@ -173,7 +183,9 @@ export class ReceiptIssuer {
             resolution: { kind: "object-only-operation" },
           }),
         };
+      }
       case "scoped-directory-workspace":
+        if (!this.holdsRoot(grantId, resolution.rootId)) return NOT_GRANTED;
         return {
           ok: true,
           receipt: this.build(request, grantId, {
@@ -185,7 +197,7 @@ export class ReceiptIssuer {
           }),
         };
       case "authorized-discovered-git-workspace":
-        if (request.rootId === undefined) return NOT_GRANTED;
+        if (request.rootId === undefined || !this.holdsRoot(grantId, request.rootId)) return NOT_GRANTED;
         return {
           ok: true,
           receipt: this.build(request, grantId, {

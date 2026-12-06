@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import { SessionGrantRegistry } from "../../../src/daemon/session-auth.js";
 import { ResourceCapabilityStore } from "../../../src/daemon/resource-capabilities.js";
 import { WorkspaceViewRegistry, deriveWorkspaceViewId } from "../../../src/daemon/workspace-views.js";
-import { OpenedResourceTable } from "../../../src/operations/opened-resource.js";
+import { OpenedResourceTable, objectOnlyReceiptFields } from "../../../src/operations/opened-resource.js";
 import { ReceiptIssuer, type ReceiptRuntime } from "../../../src/daemon/receipt-envelope.js";
 
 const WS = "ws_4ryqae2e6yt3ihteu43qq35fzu";
@@ -51,6 +51,7 @@ describe("view receipts", () => {
     expect(r.policy).toEqual({ decision: "allowed", rule: "bounded-source-read", grantId: g.grantId });
     expect(r.runtime).toBe("daemon");
     expect(r.workspace).toEqual({ id: WS, root: null, rootDisclosure: "redacted" });
+    expect(r.redaction).toBe("host-paths-redacted");
     expect(r.workspaceView).toEqual({ id: viewId, root: "docs/" });
     expect(r.resolution).toEqual({ kind: "workspace-view" });
   });
@@ -135,27 +136,29 @@ describe("object and resolution receipts", () => {
   });
 
   it("describes a scoped directory outcome without a workspace or locator", () => {
-    const { issuer, grant } = setup();
+    const { issuer, grant, opened } = setup();
     const g = grant([]);
+    const rootId = opened.openRoot(g.grantId, { openBeneath: () => Promise.reject(new Error("unused")) }).rootId;
     const result = issuer.forResolution(
       g.credential,
-      { kind: "scoped-directory-workspace", rootId: "root_1", reason: "no-repository-in-grant" },
+      { kind: "scoped-directory-workspace", rootId, reason: "no-repository-in-grant" },
       { operationId: "o", rule: "r" },
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.receipt.resourceScope).toEqual({ kind: "opened-root", rootId: "root_1" });
+    expect(result.receipt.resourceScope).toEqual({ kind: "opened-root", rootId });
     expect(result.receipt.workspace).toBeNull();
     expect(result.receipt.resolution).toEqual({ kind: "scoped-directory-workspace", reason: "no-repository-in-grant" });
   });
 
   it("does not disclose a discovered locator", () => {
-    const { issuer, grant } = setup();
+    const { issuer, grant, opened } = setup();
     const g = grant([]);
+    const rootId = opened.openRoot(g.grantId, { openBeneath: () => Promise.reject(new Error("unused")) }).rootId;
     const result = issuer.forResolution(
       g.credential,
       { kind: "authorized-discovered-git-workspace", locator: { above: 2 } },
-      { operationId: "o", rule: "r", rootId: "root_1" },
+      { operationId: "o", rule: "r", rootId },
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -172,6 +175,36 @@ describe("object and resolution receipts", () => {
       { kind: "authorized-discovered-git-workspace", locator: { above: 1 } },
       { operationId: "o", rule: "r" },
     )).toEqual({ ok: false, reason: "not-granted" });
+  });
+
+  it("refuses an object-only resolution naming an object the grant does not hold", () => {
+    const { issuer, grant, opened } = setup();
+    const g = grant([]);
+    const stranger = grant([]);
+    const read = { readBytes: () => Promise.resolve(new Uint8Array()) };
+    const mine = opened.openObject(g.grantId, read);
+    const theirs = opened.openObject(stranger.grantId, read);
+    const req = { operationId: "o", rule: "r" };
+    const res = (h: typeof mine) => issuer.forResolution(g.credential,
+      { kind: "object-only-operation", receipt: objectOnlyReceiptFields(h) }, req);
+    expect(res(mine).ok).toBe(true);
+    expect(res(theirs)).toEqual({ ok: false, reason: "not-granted" });
+  });
+
+  it("gives the same not-granted for an unheld, foreign or unknown opened root", () => {
+    const { issuer, grant, opened } = setup();
+    const g = grant([]);
+    const stranger = grant([]);
+    const foreign = opened.openRoot(stranger.grantId, { openBeneath: () => Promise.reject(new Error("unused")) }).rootId;
+    const object = opened.openObject(g.grantId, { readBytes: () => Promise.resolve(new Uint8Array()) }).objectId;
+    const req = { operationId: "o", rule: "r" };
+    for (const rootId of [foreign, "root_missing", object]) {
+      expect(issuer.forResolution(g.credential,
+        { kind: "scoped-directory-workspace", rootId, reason: "no-repository-in-grant" }, req)).toEqual({ ok: false, reason: "not-granted" });
+      expect(issuer.forResolution(g.credential,
+        { kind: "authorized-discovered-git-workspace", locator: { above: 1 } }, { ...req, rootId }))
+        .toEqual({ ok: false, reason: "not-granted" });
+    }
   });
 
   it("discloses only the declared workspace ID for a host declaration", () => {

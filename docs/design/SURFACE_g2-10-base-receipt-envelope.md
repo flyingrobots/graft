@@ -22,7 +22,7 @@ never discloses more than the caller's grant allows.
 - Envelope fields: `schemaVersion: 1`, `receiptId` (`rct_` + 128 random bits,
   unguessable), `operationId` (caller supplied), `resourceScope`,
   `workspace`, `workspaceView`, `incarnation`, `visibilityContext`, `policy`
-  (`decision`, `rule`, `grantId`), `runtime`, `redaction`, `resolution`.
+  (`decision`, `rule`, `grantId`), `runtime`, `redaction` (always `"host-paths-redacted"`), `resolution`.
 - `forView`: `resourceScope` is `workspace-view`. The visibility context comes
   from the live `WorkspaceViewRegistry.open`. The workspace ID is disclosed (it
   is part of the contract vector); the workspace root never is: `root: null`,
@@ -35,6 +35,13 @@ never discloses more than the caller's grant allows.
   directory outcome is an `opened-root` scope with no workspace and the
   reason; a discovered workspace discloses no locator; a host declaration
   discloses the declared workspace ID only, under a `declared-workspace` scope.
+- `forResolution` checks that the authenticated grant holds the opened root
+  (or object) a receipt names, via `OpenedResourceTable.resolve`; a miss,
+  a foreign holder and an unknown ID all give the same `not-granted`. A
+  `host-declared-workspace` ID is host-trusted: the host, not the client,
+  makes that declaration, and no table here can verify it.
+- `operationId` and `rule` are caller strings copied verbatim; callers must
+  not put credentials in them (no length or charset bound yet).
 - `runtime` is supplied by the host (`daemon`, `in-process`,
   `in-process-fallback`). Receipts carry the grant ID, never the credential.
 - Receipts are in-memory values; retention and `explain-operation` are later
