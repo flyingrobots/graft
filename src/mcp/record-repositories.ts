@@ -62,6 +62,7 @@ function build<K, D extends JsonObject>(store: RecordStore, spec: Spec<K>): Muta
 
 export interface ViewKey { readonly workspaceId: string; readonly viewId: string }
 export interface HistoryBindingKey { readonly workspaceId: string; readonly historyBindingId: string }
+export interface HistoryStoreKey { readonly historyStoreId: string }
 export interface ObservationKey { readonly workspaceId: string; readonly observationId: string }
 export interface OperationKey { readonly operationId: string }
 export interface ReceiptKey { readonly receiptId: string }
@@ -73,6 +74,8 @@ export interface ExclusionRegistry extends JsonObject {
 export interface RecordRepositories {
   readonly views: MutableRepository<ViewKey, JsonObject>;
   readonly historyBindings: MutableRepository<HistoryBindingKey, JsonObject>;
+  /** Global one-owner claims on physical history stores, keyed by store ID alone. */
+  readonly historyStoreClaims: MutableRepository<HistoryStoreKey, JsonObject>;
   readonly observations: MutableRepository<ObservationKey, JsonObject>;
   readonly operations: MutableRepository<OperationKey, JsonObject>;
   /** Append-only consent receipts: create and get only. */
@@ -160,6 +163,10 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
       path: (k) =>
         `workspaces/${typedId("workspace", k.workspaceId)}/history-bindings/${typedId("historyBinding", k.historyBindingId)}.json`,
       identity: (k) => ({ workspaceId: k.workspaceId, historyBindingId: k.historyBindingId }),
+    }),
+    historyStoreClaims: build<HistoryStoreKey, JsonObject>(store, {
+      path: (k) => `history-stores/${typedId("historyStore", k.historyStoreId)}.json`,
+      identity: (k) => ({ historyStoreId: k.historyStoreId }),
     }),
     observations: build<ObservationKey, JsonObject>(store, {
       path: (k) =>
