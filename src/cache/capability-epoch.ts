@@ -201,9 +201,13 @@ export function createEpochCache(options: { readonly cache: PolicyCache; readonl
       if (ctx.visibilityContext.grantEpoch < floor.minEpoch) return { status: "miss", reason: "stale-epoch" };
       const got = await cache.get(ctx, kind, artifactId);
       if (got.status !== "hit") return got;
+      // Re-read after the await: a raise completing meanwhile must still revoke this artifact.
+      const fresh = await readFloor(store, target);
+      if (fresh.status === "quarantined") return fresh;
+      if (ctx.visibilityContext.grantEpoch < fresh.minEpoch) return { status: "miss", reason: "stale-epoch" };
       const produced = producedEpoch(got.payload);
       if (produced === undefined) return { status: "miss", reason: "epoch-unrecorded" };
-      if (produced.epoch < floor.minEpoch) return { status: "miss", reason: "stale-epoch" };
+      if (produced.epoch < fresh.minEpoch) return { status: "miss", reason: "stale-epoch" };
       return { status: "hit", envelope: got.envelope, payload: produced.payload };
     },
 

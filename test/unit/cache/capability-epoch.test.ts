@@ -178,10 +178,13 @@ describe("capability-epoch invalidation", () => {
     expect(await epochCache().get(atEpoch(w.docs, 3), "outlines", env.artifactId)).toEqual({ status: "miss", reason: "stale-epoch" });
   });
 
-  it("misses a get that was past the floor check when the floor rose", async () => {
+  it.each([
+    ["the artifact was produced below the raised floor", 2, 5],
+    ["the requesting grant epoch is below the raised floor", 5, 2],
+  ])("misses a get past the floor check when the floor rose and %s", async (_name, producedAt, requestAt) => {
     const w = await workspace();
-    const env = envelopeFor(atEpoch(w.docs, 2));
-    expect(await epochCache().put(atEpoch(w.docs, 2), "outlines", env, { secret: "revoked" })).toEqual({ status: "created" });
+    const env = envelopeFor(atEpoch(w.docs, producedAt));
+    expect(await epochCache().put(atEpoch(w.docs, producedAt), "outlines", env, { secret: "revoked" })).toEqual({ status: "created" });
     let reachedGet!: () => void;
     let release!: () => void;
     const atGet = new Promise<void>((r) => { reachedGet = r; });
@@ -191,7 +194,7 @@ describe("capability-epoch invalidation", () => {
       get: async (...args) => { reachedGet(); await gate; return real.get(...args); },
       put: real.put.bind(real),
     };
-    const racing = epochCache(latched).get(atEpoch(w.docs, 2), "outlines", env.artifactId);
+    const racing = epochCache(latched).get(atEpoch(w.docs, requestAt), "outlines", env.artifactId);
     await atGet;
     expect((await epochCache().raiseFloor(target(w, w.docsView), 3)).status).toBe("raised");
     release();
