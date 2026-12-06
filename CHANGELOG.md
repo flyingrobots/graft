@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Generated package registration (internal, B1' T4)**: the native host links
+  Echo `d1701c13`, installs a Wesley-generated package through
+  `TrustedRuntimeHost::register_contract_package` at startup (the only use of
+  `native_rule_bootstrap`, in `package.rs`), and reports the package identity
+  in `hello`. `scripts/generate-echo-host-package.ts --reproduce` regenerates
+  from two clean builds of the pinned generator and requires identical bytes.
+  A package that fails verification stops the host before any frame. The
+  structural schema itself does not lower at this pin, so T4 installs a small
+  host package with no operations.
+
 - **Native host skeleton (internal, B1' T3)**: `native/graft-echo-host`, a Rust
   binary that speaks `graft-echo-host/1` over stdin and stdout and passes the
   framing, envelope, limits, occurrence, stage, compatibility, diagnostics and

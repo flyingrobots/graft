@@ -11,7 +11,6 @@ use std::collections::{HashMap, HashSet};
 
 pub const BINARY: &str = concat!("graft-echo-host ", env!("CARGO_PKG_VERSION"));
 pub const ECHO_PIN: &str = "d1701c13";
-pub const PACKAGE: &str = "unregistered";
 const BASE_CONTEXT: &str = "main";
 
 #[derive(Clone)]
@@ -59,7 +58,7 @@ impl Default for Config {
             indexer: false,
             binary: BINARY.to_string(),
             echo_pin: ECHO_PIN.to_string(),
-            package: PACKAGE.to_string(),
+            package: String::new(),
             faults: Faults::default(),
             effects_file: None,
         }
