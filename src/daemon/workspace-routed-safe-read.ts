@@ -86,7 +86,7 @@ type Current =
  * that is missing, quarantined (the incarnation read fails closed on a
  * quarantined sibling), invalid or replaced yields no incarnation.
  */
-async function currentIncarnation(deps: WorkspaceRoutedSafeReadDeps, workspaceId: string): Promise<Current> {
+export async function currentIncarnation(deps: WorkspaceRoutedSafeReadDeps, workspaceId: string): Promise<Current> {
   const workspace = await deps.workspaces.get(workspaceId);
   if (workspace.status !== "ok") return { ok: false, reason: "workspace-unavailable" };
   const incarnationId = workspace.data.incarnationId;
