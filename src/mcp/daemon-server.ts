@@ -11,6 +11,7 @@ import { graftRootPath } from "../adapters/graft-root.js";
 import { nodeFs } from "../adapters/node-fs.js";
 import { nodeGit } from "../adapters/node-git.js";
 import { ensureGitVersionSupportsGraft } from "../git/version-guard.js";
+import { verifySocketRestricted } from "../daemon/session-auth.js";
 import { DaemonControlPlane, type DaemonStatusView } from "./daemon-control-plane.js";
 import { DaemonJobScheduler } from "./daemon-job-scheduler.js";
 import { resolveDaemonSchedulerConfig } from "./daemon-scheduler-config.js";
@@ -165,6 +166,12 @@ export async function startDaemonServer(options: StartDaemonServerOptions = {}):
       activeHttpServer.listen(socketPath);
     });
     await tightenSocketPermissions(socketPath);
+    if (process.platform !== "win32" && !isNamedPipePath(socketPath)) {
+      const restriction = await verifySocketRestricted(socketPath);
+      if (!restriction.ok) {
+        throw new Error(`Daemon socket ${socketPath} is not restricted to the daemon user (${restriction.reason}).`);
+      }
+    }
 
     const warpPool = new InMemoryWarpPool({
       graphRoot,
