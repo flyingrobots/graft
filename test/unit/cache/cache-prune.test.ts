@@ -113,7 +113,6 @@ describe("exact cache prune", () => {
     it("refuses an empty selection and an unattachable incarnation", async () => {
       expect(await pruner().plan({ workspaceId: WS, incarnationId: INC, select: {} })).toMatchObject({ status: "refused", reason: "EMPTY_TARGET_SET" });
       await createIncarnationRecords({ root: home }).transition(WS, INC, "suspect", { expectedGeneration: 1, reason: "moved" });
-      await seed().catch(() => undefined);
       expect(await pruner().plan({ workspaceId: WS, incarnationId: INC, select: {} })).toMatchObject({ status: "refused", reason: "incarnation-not-attachable" });
     });
 
@@ -197,7 +196,7 @@ describe("exact cache prune", () => {
       const p = pruner();
       const reviewed = await plan(p);
       fs.rmSync(path.join(dirOf("outlines"), `${b}.json`));
-      expect(await p.commit({ plan: reviewed, idempotencyKey: "k" })).toMatchObject({ status: "refused", reason: "OPERATION_PLAN_STALE", changed: ["targets", "precondition:generations"] });
+      expect(await p.commit({ plan: reviewed, idempotencyKey: "k" })).toMatchObject({ status: "refused", reason: "OPERATION_PLAN_STALE", changed: ["precondition:generations", "targets"] });
       expect(listing("outlines")).toEqual([`${a}.json`]);
     });
 
@@ -230,20 +229,27 @@ describe("exact cache prune", () => {
       await seed();
       const p = pruner();
       const good = await plan(p);
+      const T = "cache/outlines/art_00000000000000000000000000000000";
       const mk = (over: Record<string, unknown>): OperationPlan => {
         const r = buildOperationPlan({
           operation: "prune", workspaceId: WS, incarnationId: INC, createdAt: T0.toISOString(), expiresAt: "2026-12-06T01:00:00.000Z",
-          preconditions: {}, effects: { targets: ["cache/outlines/art_00000000000000000000000000000000"], writeTargets: [], targetRepoMutation: false, retainedArtifacts: [] },
+          preconditions: { incarnationAttachable: true, fenceGeneration: 0, generations: { [T]: 1 } },
+          effects: { targets: [T], writeTargets: [T], targetRepoMutation: false, retainedArtifacts: [] },
           residualRecords: [], approval: {}, ...over,
         });
         if (!r.ok) throw new Error(r.reason);
         return r.plan;
       };
+      // The control: the same shape is accepted past the shape check (it is then stale, not malformed).
+      expect(await p.commit({ plan: mk({}), idempotencyKey: "ctl" })).toMatchObject({ status: "refused", reason: "OPERATION_PLAN_STALE" });
       for (const bad of [
         mk({ operation: "track" }),
-        mk({ workspaceId: generateTypedId("workspace") }),
-        mk({ effects: { targets: ["../../escape"], writeTargets: [], targetRepoMutation: false, retainedArtifacts: [] } }),
-        mk({ effects: { targets: ["cache/outlines/art_00000000000000000000000000000000"], writeTargets: [], targetRepoMutation: true, retainedArtifacts: [] } }),
+        mk({ workspaceId: "ws_abc" }),
+        mk({ effects: { targets: ["../../escape"], writeTargets: ["../../escape"], targetRepoMutation: false, retainedArtifacts: [] } }),
+        mk({ effects: { targets: [T], writeTargets: [T], targetRepoMutation: true, retainedArtifacts: [] } }),
+        mk({ effects: { targets: [T], writeTargets: [], targetRepoMutation: false, retainedArtifacts: [] } }),
+        mk({ preconditions: {} }),
+        mk({ preconditions: { incarnationAttachable: true, fenceGeneration: 0, generations: {} } }),
       ]) {
         expect(await p.commit({ plan: bad, idempotencyKey: "x" })).toMatchObject({ status: "refused", reason: "PLAN_NOT_CACHE_PRUNE" });
       }
@@ -259,7 +265,7 @@ describe("exact cache prune", () => {
       fs.writeFileSync(fencePath, JSON.stringify({
         schemaVersion: 1, generation: 1,
         data: { workspaceId: WS, incarnationId: INC_OTHER, lastOperationId: "mut_x" },
-      }));
+      }), { mode: 0o600 });
       expect(await p.commit({ plan: reviewed, idempotencyKey: "k" })).toMatchObject({ status: "refused", reason: "FENCE_UNREADABLE" });
       expect(listing("outlines")).toHaveLength(1);
       // The bad record was moved aside; a missing fence with a quarantined copy must not read as fresh.
