@@ -36,6 +36,7 @@ export function buildHost(hooks: boolean): string {
 function argsFor(options: HostOptions, effectsFile: string): string[] {
   const args = ["--hold-output", "--control-fd", "3", "--effects-file", effectsFile];
   if (options.indexer === true) args.push("--indexer");
+  if (options.walDir !== undefined) args.push("--wal-dir", options.walDir);
   const limits = options.limits ?? {};
   if (limits.maxFrameBytes !== undefined) args.push("--max-frame-bytes", String(limits.maxFrameBytes));
   if (limits.maxRequestsInFlight !== undefined) args.push("--max-requests-in-flight", String(limits.maxRequestsInFlight));

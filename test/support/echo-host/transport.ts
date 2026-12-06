@@ -41,6 +41,11 @@ export interface HostOptions {
   /** True when the session is the daemon's committed-history indexer path. */
   readonly indexer?: boolean;
   readonly faults?: FaultPlan;
+  /**
+   * Directory of the namespace WAL. The native host stores occurrences there;
+   * the fake has no WAL and ignores it. Absent means a WAL in memory.
+   */
+  readonly walDir?: string;
 }
 
 export interface HostCapabilities {
