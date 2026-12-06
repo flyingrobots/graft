@@ -63,6 +63,31 @@ export type HistoryQueryResult =
   | { readonly status: "corrupt"; readonly binding: HistoryBinding }
   | { readonly status: "quarantined"; readonly quarantinePath: string; readonly reason: string };
 
+export type StoreOwnerResult =
+  | { readonly status: "free" }
+  | { readonly status: "bound"; readonly historyBindingId: string; readonly workspaceId: string }
+  | { readonly status: "quarantined"; readonly quarantinePath: string; readonly reason: string };
+
+/** A physical history store is already owned by another logical binding. */
+export class HistoryStoreBoundError extends Error {
+  public constructor(public readonly historyStoreId: string, public readonly ownerBindingId: string) {
+    super(`History store ${historyStoreId} is already bound to ${ownerBindingId}; one binding owns one store`);
+    this.name = "HistoryStoreBoundError";
+  }
+}
+
+interface StoreClaim extends JsonObject {
+  readonly historyStoreId: string;
+  readonly historyBindingId: string;
+  readonly workspaceId: string;
+  readonly state: "claimed" | "released";
+}
+
+function isClaim(v: unknown): v is StoreClaim {
+  return isObject(v) && isTyped(v["historyStoreId"], "historyStore") && isTyped(v["historyBindingId"], "historyBinding")
+    && isTyped(v["workspaceId"], "workspace") && (v["state"] === "claimed" || v["state"] === "released");
+}
+
 export interface HistoryUpdate {
   readonly watermark: HistoryWatermark;
   readonly coverage: HistoryCoverage;
@@ -156,6 +181,8 @@ function isBinding(v: unknown): v is HistoryBinding {
 export interface HistoryBindingService {
   activate(input: HistoryBindingInput): Promise<void>;
   query(key: HistoryBindingKey): Promise<HistoryQueryResult>;
+  /** Which binding owns a physical store, if any. */
+  storeOwner(historyStoreId: string): Promise<StoreOwnerResult>;
   update(key: HistoryBindingKey, update: HistoryUpdate): Promise<void>;
   pause(key: HistoryBindingKey): Promise<void>;
   resume(key: HistoryBindingKey, options?: { readonly authorityExpiresAt?: string }): Promise<void>;
@@ -168,6 +195,34 @@ export function createHistoryBindingService(
   clock: () => Date = () => new Date(),
 ): HistoryBindingService {
   const repo = repos.historyBindings;
+  const claims = {
+    get: async (k: { historyStoreId: string }): Promise<RecordReadResult<StoreClaim>> => {
+      const r = await repos.historyStoreClaims.get(k);
+      if (r.status !== "ok") return r;
+      return isClaim(r.data)
+        ? { status: "ok", generation: r.generation, data: r.data }
+        : { status: "quarantined", quarantinePath: `history-stores/${k.historyStoreId}.json`, reason: "claim violates the store model" };
+    },
+    create: (k: { historyStoreId: string }, d: StoreClaim) => repos.historyStoreClaims.create(k, d),
+    update: (k: { historyStoreId: string }, d: StoreClaim, g: number) => repos.historyStoreClaims.update(k, d, g),
+  };
+
+  /** Release a claim this activation wrote, so a failed activation does not strand the store. */
+  async function release(k: { historyStoreId: string }, claim: StoreClaim, generation: number): Promise<void> {
+    try {
+      await claims.update(k, { ...claim, state: "released" }, generation);
+    } catch {
+      // Best effort: an unreleased claim only blocks other bindings and is healed by a retry of this one.
+    }
+  }
+
+  /** True when the binding now exists on this store, so its claim must stay held. */
+  async function bindingHoldsStore(k: HistoryBindingKey, historyStoreId: string): Promise<boolean> {
+    const current = await repo.get(k);
+    if (current.status === "absent") return false;
+    if (current.status !== "ok") return true; // unreadable: fail closed, keep the claim
+    return current.data["historyStoreId"] === historyStoreId;
+  }
 
   const expired = (b: HistoryBinding): boolean =>
     b.authorityExpiresAt !== undefined && Date.parse(b.authorityExpiresAt) <= clock().getTime();
@@ -229,11 +284,57 @@ export function createHistoryBindingService(
     async activate(input) {
       const problem = inputProblem(input);
       if (problem !== undefined) throw new Error(`Invalid history binding: ${problem}`);
+      const key = { workspaceId: input.workspaceId, historyBindingId: input.historyBindingId };
+      const storeKey = { historyStoreId: input.historyStoreId };
+      // One logical binding = one store: an existing binding never claims another store.
+      const existing = await repo.get(key);
+      if (existing.status !== "absent") {
+        throw new RecordGenerationConflictError(
+          `history-bindings/${input.historyBindingId}.json`, 0, existing.status === "ok" ? existing.generation : -1);
+      }
+      const claim: StoreClaim = {
+        historyStoreId: input.historyStoreId,
+        historyBindingId: input.historyBindingId,
+        workspaceId: input.workspaceId,
+        state: "claimed",
+      };
+      // Claim the physical store first; the create/CAS write lets exactly one claimer win.
+      let fresh: number | undefined;
+      for (let attempt = 0; fresh === undefined; attempt += 1) {
+        if (attempt >= RETRIES) throw new Error("History store claim is too contended");
+        const current = await claims.get(storeKey);
+        if (current.status === "quarantined") throw new Error(`History store claim is quarantined: ${current.reason}`);
+        try {
+          if (current.status === "absent") {
+            fresh = (await claims.create(storeKey, claim)).generation;
+          } else if (current.data.state === "released") {
+            fresh = (await claims.update(storeKey, claim, current.generation)).generation;
+          } else if (current.data.historyBindingId === input.historyBindingId
+            && current.data.workspaceId === input.workspaceId) {
+            break; // our own claim from an interrupted activation: finish it
+          } else {
+            throw new HistoryStoreBoundError(input.historyStoreId, current.data.historyBindingId);
+          }
+        } catch (error: unknown) {
+          if (!(error instanceof RecordGenerationConflictError)) throw error;
+        }
+      }
       const record: HistoryBinding = { ...input, schemaVersion: 1, lifecycle: "active", availability: "readable" };
-      await repo.create(
-        { workspaceId: input.workspaceId, historyBindingId: input.historyBindingId },
-        strip(record),
-      );
+      try {
+        await repo.create(key, strip(record));
+      } catch (error: unknown) {
+        if (fresh !== undefined && !(await bindingHoldsStore(key, input.historyStoreId))) {
+          await release(storeKey, claim, fresh);
+        }
+        throw error;
+      }
+    },
+
+    async storeOwner(historyStoreId) {
+      const current = await claims.get({ historyStoreId });
+      if (current.status === "quarantined") return current;
+      if (current.status === "absent" || current.data.state === "released") return { status: "free" };
+      return { status: "bound", historyBindingId: current.data.historyBindingId, workspaceId: current.data.workspaceId };
     },
 
     async query(key) {

@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { generateTypedId } from "../../../src/identity/id-codec.js";
-import { createHistoryBindingService, type HistoryBindingInput } from "../../../src/mcp/history-binding.js";
+import { HistoryStoreBoundError, createHistoryBindingService, type HistoryBindingInput } from "../../../src/mcp/history-binding.js";
 import { createRecordRepositories } from "../../../src/mcp/record-repositories.js";
 import { RecordGenerationConflictError, createRecordStore } from "../../../src/mcp/record-store.js";
 
@@ -217,5 +217,135 @@ describe("history binding model", () => {
     await open().svc.activate(input());
     const outside = fs.readdirSync(root).filter((n) => n !== "home");
     expect(outside).toEqual([]);
+  });
+
+  describe("one binding per physical store", () => {
+    const other = () => generateTypedId("historyBinding");
+    const keyOf = (workspaceId: string, historyBindingId: string) => ({ workspaceId, historyBindingId });
+
+    it("refuses a second binding on a claimed store, in the same or another workspace, and writes nothing", async () => {
+      const { svc, repos } = open();
+      const first = input();
+      await svc.activate(first);
+      const sameWs = other();
+      await expect(svc.activate(input({ historyBindingId: sameWs, historyStoreId: first.historyStoreId })))
+        .rejects.toBeInstanceOf(HistoryStoreBoundError);
+      const otherWs = generateTypedId("workspace");
+      const otherBinding = other();
+      await expect(open().svc.activate(input({
+        workspaceId: otherWs, historyBindingId: otherBinding, historyStoreId: first.historyStoreId,
+      }))).rejects.toBeInstanceOf(HistoryStoreBoundError);
+      expect((await repos.historyBindings.get(keyOf(ws, sameWs))).status).toBe("absent");
+      expect((await repos.historyBindings.get(keyOf(otherWs, otherBinding))).status).toBe("absent");
+      expect(await open().svc.storeOwner(first.historyStoreId)).toEqual({
+        status: "bound", historyBindingId: hb, workspaceId: ws,
+      });
+    });
+
+    it("lets exactly one of many racing bindings win a store, across restarts", async () => {
+      const store = generateTypedId("historyStore");
+      const ids = Array.from({ length: 6 }, other);
+      const results = await Promise.allSettled(ids.map((id) =>
+        open().svc.activate(input({ historyBindingId: id, historyStoreId: store }))));
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      for (const r of results) {
+        if (r.status === "rejected") expect(r.reason).toBeInstanceOf(HistoryStoreBoundError);
+      }
+      const fresh = open();
+      const owner = await fresh.svc.storeOwner(store);
+      expect(owner.status).toBe("bound");
+      const present = await Promise.all(ids.map(async (id) => (await fresh.repos.historyBindings.get(keyOf(ws, id))).status));
+      expect(present.filter((s) => s === "ok")).toHaveLength(1);
+    });
+
+    it("keeps one store per binding and releases the loser's store when one binding id races two stores", async () => {
+      const stores = [generateTypedId("historyStore"), generateTypedId("historyStore")];
+      const results = await Promise.allSettled(stores.map((s) =>
+        open().svc.activate(input({ historyStoreId: s }))));
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      const winner = await open().svc.query(key);
+      expect(winner.status).toBe("readable");
+      const owners = await Promise.all(stores.map((s) => open().svc.storeOwner(s)));
+      expect(owners.filter((o) => o.status === "bound")).toHaveLength(1);
+      const freeStore = stores.find((_, i) => owners[i]!.status === "free")!;
+      await open().svc.activate(input({ historyBindingId: other(), historyStoreId: freeStore }));
+      expect((await open().svc.storeOwner(freeStore)).status).toBe("bound");
+    });
+
+    it("refuses a rebinding to a different store without claiming it", async () => {
+      const { svc } = open();
+      await svc.activate(input());
+      const second = generateTypedId("historyStore");
+      await expect(svc.activate(input({ historyStoreId: second }))).rejects.toBeInstanceOf(RecordGenerationConflictError);
+      expect(await svc.storeOwner(second)).toEqual({ status: "free" });
+    });
+
+    it("heals a claim left by a crash for the same binding and blocks other bindings meanwhile", async () => {
+      const { svc, repos } = open();
+      const wanted = input();
+      await repos.historyStoreClaims.create(
+        { historyStoreId: wanted.historyStoreId },
+        { historyStoreId: wanted.historyStoreId, historyBindingId: hb, workspaceId: ws, state: "claimed" },
+      );
+      await expect(svc.activate(input({ historyBindingId: other(), historyStoreId: wanted.historyStoreId })))
+        .rejects.toBeInstanceOf(HistoryStoreBoundError);
+      await open().svc.activate(wanted);
+      expect((await open().svc.query(key)).status).toBe("readable");
+    });
+
+    it("keeps the claim when a slow first activation loses to a healing retry of the same binding", async () => {
+      const { repos } = open();
+      const wanted = input();
+      let started!: () => void;
+      const reached = new Promise<void>((r) => { started = r; });
+      let proceed!: () => void;
+      const gate = new Promise<void>((r) => { proceed = r; });
+      const slow = {
+        ...repos,
+        historyBindings: {
+          ...repos.historyBindings,
+          create: async (...args: Parameters<typeof repos.historyBindings.create>) => {
+            started();
+            await gate;
+            return repos.historyBindings.create(...args);
+          },
+        },
+      };
+      const first = createHistoryBindingService(slow, () => new Date(nowMs)).activate(wanted);
+      const firstOutcome = first.then(() => "ok", () => "failed");
+      await reached;
+      await open().svc.activate(wanted);
+      proceed();
+      expect(await firstOutcome).toBe("failed");
+      expect((await open().svc.query(key)).status).toBe("readable");
+      expect(await open().svc.storeOwner(wanted.historyStoreId))
+        .toEqual({ status: "bound", historyBindingId: hb, workspaceId: ws });
+      await expect(open().svc.activate(input({ historyBindingId: other(), historyStoreId: wanted.historyStoreId })))
+        .rejects.toBeInstanceOf(HistoryStoreBoundError);
+    });
+
+    it("does not heal another workspace's claim even for the same binding id", async () => {
+      const { svc, repos } = open();
+      const wanted = input();
+      const otherWs = generateTypedId("workspace");
+      await repos.historyStoreClaims.create(
+        { historyStoreId: wanted.historyStoreId },
+        { historyStoreId: wanted.historyStoreId, historyBindingId: hb, workspaceId: otherWs, state: "claimed" },
+      );
+      await expect(svc.activate(wanted)).rejects.toBeInstanceOf(HistoryStoreBoundError);
+      expect(await svc.query(key)).toEqual({ status: "absent" });
+      expect(await svc.storeOwner(wanted.historyStoreId))
+        .toEqual({ status: "bound", historyBindingId: hb, workspaceId: otherWs });
+    });
+
+    it("fails closed on a corrupt claim", async () => {
+      const { svc } = open();
+      const wanted = input();
+      const dir = path.join(storeRoot, "history-stores");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${wanted.historyStoreId}.json`), "{not json");
+      await expect(svc.activate(wanted)).rejects.toThrow();
+      expect((await svc.query(key)).status).toBe("absent");
+    });
   });
 });
