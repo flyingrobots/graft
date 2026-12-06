@@ -20,7 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `expectedGeneration` fence, and startup reconcile now recognizes resume
   operations. Internal modules only; no public tool or CLI yet.
 
-||||||| 2296df64
 - **History availability and corruption posture (internal, G6.9)**: a history
   binding record that breaks the binding model is now moved aside to a
   quarantine copy on read, and binding reads and creates fail closed on a
