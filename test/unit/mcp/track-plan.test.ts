@@ -78,6 +78,33 @@ describe("buildTrackPlan disclosure", () => {
     expect(plan.preconditions["estimate"]).toEqual({ files: 4, bytes: 855 });
   });
 
+  it("anchors every ignore category at any depth", () => {
+    const nested: FileEntry[] = [
+      { path: "pkg/.git/HEAD", bytes: 1 },
+      { path: "pkg/dist/x.js", bytes: 2 },
+      { path: "pkg/node_modules/y.js", bytes: 4 },
+      { path: "pkg/src/ok.ts", bytes: 8 },
+      { path: "pkg/.github/ci.yml", bytes: 16 },
+      { path: "pkg/distribution/z.ts", bytes: 32 },
+    ];
+    const plan = ok({ entries: nested, scope: { root: ".", include: [], exclude: [] }, graftignore: [] });
+    expect(plan.preconditions["ignored"]).toEqual({
+      generated: { files: 1, bytes: 2 },
+      vcs: { files: 1, bytes: 1 },
+      vendor: { files: 1, bytes: 4 },
+    });
+    expect(plan.preconditions["estimate"]).toEqual({ files: 3, bytes: 56 });
+  });
+
+  it("matches categories relative to the scope root", () => {
+    const plan = ok({
+      entries: [{ path: "docs/dist/a.md", bytes: 3 }, { path: "docs/keep.md", bytes: 5 }, { path: "dist/o.js", bytes: 7 }],
+      scope: { root: "docs", include: [], exclude: [] }, graftignore: [],
+    });
+    expect(plan.preconditions["ignored"]).toEqual({ generated: { files: 1, bytes: 3 } });
+    expect(plan.preconditions["estimate"]).toEqual({ files: 1, bytes: 5 });
+  });
+
   it("applies the scope root and exclude globs", () => {
     const plan = ok({ scope: { root: "docs", include: [], exclude: ["sub/**"] }, graftignore: [] });
     expect(plan.preconditions["estimate"]).toEqual({ files: 2, bytes: 105 });
@@ -98,6 +125,10 @@ describe("buildTrackPlan identity", () => {
     expect(ok({ maintenanceMode: "durable-grant", grantId: "grant_docs" }).planDigest).not.toBe(base);
     expect(ok({ scope: { root: ".", include: ["docs/a.md"], exclude: [] } }).planDigest).not.toBe(base);
     expect(ok({ entries: [...entries, { path: "docs/c.md", bytes: 1 }] }).planDigest).not.toBe(base);
+    expect(ok({ grantEpoch: 8 }).planDigest).not.toBe(base);
+    expect(ok({ maxFileBytes: 60 }).planDigest).not.toBe(base);
+    expect(ok({ graftignore: ["docs/sub/**"] }).planDigest).not.toBe(base);
+    expect(ok({ graftignore: [] }).planDigest).not.toBe(base);
   });
 
   it("yields one digest across concurrent builds", async () => {
@@ -141,6 +172,31 @@ describe("buildTrackPlan denials", () => {
     expect(reason({ entries: [] })).toBe("NOTHING_TO_TRACK");
     expect(reason({ scope: { root: ".", include: ["nothing/**"], exclude: [] } })).toBe("NOTHING_TO_TRACK");
   });
+  it("accepts the numeric boundaries", () => {
+    const edge = [{ path: "docs/a.md", bytes: 0 }, { path: "docs/b.md", bytes: 5 }, { path: "docs/c.md", bytes: 6 }];
+    const plan = ok({ entries: edge, grantEpoch: 0, maxFileBytes: 5, graftignore: [] });
+    expect(plan.preconditions["grantEpoch"]).toBe(0);
+    expect(plan.preconditions["estimate"]).toEqual({ files: 2, bytes: 5 });
+    expect(plan.preconditions["ignored"]).toEqual({ large: { files: 1, bytes: 6 } });
+    expect(ok({ entries: [{ path: "docs/a.md", bytes: 0 }], maxFileBytes: 0, graftignore: [] }).preconditions["estimate"])
+      .toEqual({ files: 1, bytes: 0 });
+  });
+  it("discloses the graftignore patterns even when they match nothing", () => {
+    expect(ok({ graftignore: ["zzz/**"] }).preconditions["graftignore"]).toEqual(["zzz/**"]);
+    expect(ok({ graftignore: ["zzz/**"] }).planDigest).not.toBe(ok({ graftignore: ["yyy/**"] }).planDigest);
+  });
+  it("refuses non-canonical entry paths", () => {
+    for (const p of ["./docs/a.md", "docs//a.md", "docs/./a.md", "docs/a.md/", "docs\\a.md", ""]) {
+      expect(reason({ entries: [{ path: p, bytes: 1 }, ...entries] }), p).toBe("MALFORMED_INPUT");
+    }
+  });
+  it("refuses bad numeric fields and entry sizes", () => {
+    expect(buildTrackPlan(input({ grantEpoch: -1 }))).toMatchObject({ ok: false, reason: "MALFORMED_INPUT", detail: "grantEpoch" });
+    expect(buildTrackPlan(input({ maxFileBytes: 1.5 }))).toMatchObject({ ok: false, reason: "MALFORMED_INPUT", detail: "maxFileBytes" });
+    expect(reason({ entries: [{ path: "docs/a.md", bytes: -1 }] })).toBe("MALFORMED_INPUT");
+    expect(reason({ entries: [{ path: "docs/a.md", bytes: 1 }, { path: "docs/a.md", bytes: 1 }] })).toBe("MALFORMED_INPUT");
+    expect(buildTrackPlan(input({ graftignore: ["../x"] }))).toMatchObject({ ok: false, reason: "INVALID_SCOPE", detail: "graftignore" });
+  });
   it("refuses a non-object input", () => {
     expect(buildTrackPlan(null as never)).toMatchObject({ ok: false, reason: "MALFORMED_INPUT" });
   });
@@ -181,6 +237,20 @@ describe("scanWorkspaceFiles", () => {
     const r = scanWorkspaceFiles(root, { maxEntries: 1 });
     expect(r.truncated).toBe(true);
     expect(r.entries.length).toBe(1);
+  });
+
+  it("does not count .git or node_modules entries toward the entry limit", () => {
+    fs.mkdirSync(path.join(root, ".git"));
+    fs.mkdirSync(path.join(root, "node_modules/p"), { recursive: true });
+    for (const f of [".git/a", ".git/b", "node_modules/p/i.js", "node_modules/j.js"]) fs.writeFileSync(path.join(root, f), "x");
+    const r = scanWorkspaceFiles(root, { maxEntries: 2 });
+    expect(r.truncated).toBe(false);
+    expect(r.entries.map((e) => e.path)).toEqual([".git/a", ".git/b", "docs/a.md", "docs/sub/b.md", "node_modules/j.js", "node_modules/p/i.js"]);
+    expect(scanWorkspaceFiles(root, { maxEntries: 1 }).truncated).toBe(true);
+  });
+
+  it("allows files exactly at the depth limit", () => {
+    expect(scanWorkspaceFiles(root, { maxDepth: 2 }).truncated).toBe(false);
   });
 
   it("reports truncation at the depth limit", () => {

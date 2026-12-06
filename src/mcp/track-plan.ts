@@ -61,9 +61,9 @@ const fail = (reason: TrackPlanRejection, detail?: string): TrackPlanResult =>
 
 const MATCH = { dot: true } as const;
 const CATEGORY_PATTERNS: readonly (readonly [string, string])[] = [
-  ["vcs", "{.git,.hg,.svn}/**"],
+  ["vcs", "**/{.git,.hg,.svn}/**"],
   ["vendor", "**/{node_modules,vendor}/**"],
-  ["generated", "{dist,build,out,coverage,target}/**"],
+  ["generated", "**/{dist,build,out,coverage,target}/**"],
 ];
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -77,8 +77,10 @@ const isRelative = (v: unknown): v is string =>
 const isGlobs = (v: unknown): v is readonly string[] => Array.isArray(v) && v.every(isRelative);
 const isCanonicalTime = (v: unknown): v is string =>
   typeof v === "string" && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v;
+const isCanonicalPath = (v: unknown): v is string =>
+  isRelative(v) && v.split("/").every((seg) => seg !== "" && seg !== ".");
 const isEntry = (e: unknown): e is FileEntry =>
-  isObject(e) && isRelative(e["path"]) && typeof e["bytes"] === "number" && Number.isSafeInteger(e["bytes"]) && e["bytes"] >= 0;
+  isObject(e) && isCanonicalPath(e["path"]) && typeof e["bytes"] === "number" && Number.isSafeInteger(e["bytes"]) && e["bytes"] >= 0;
 const GRANT_ID = /^[a-z][a-z0-9_]{2,127}$/;
 
 function normalizeRoot(root: string): string {
@@ -195,15 +197,16 @@ export interface ScanResult {
   readonly truncated: boolean;
 }
 
-/** Bounded walk: never follows symlinks, skips special files, sorted by byte order. */
+/** Bounded walk (files under .git or node_modules are listed but not counted toward maxEntries): never follows symlinks, skips special files, sorted by byte order. */
 export function scanWorkspaceFiles(root: string, limits: ScanLimits = {}): ScanResult {
   const maxEntries = limits.maxEntries ?? 200_000;
   const maxDepth = limits.maxDepth ?? 64;
   const entries: FileEntry[] = [];
   const state = { truncated: false };
+  let counted = 0;
   const halted = (): boolean => state.truncated;
 
-  const walk = (dir: string, rel: string, depth: number): void => {
+  const walk = (dir: string, rel: string, depth: number, bulk: boolean): void => {
     if (halted()) return;
     if (depth > maxDepth) { state.truncated = true; return; }
     const names = fs.readdirSync(dir).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
@@ -212,13 +215,16 @@ export function scanWorkspaceFiles(root: string, limits: ScanLimits = {}): ScanR
       const abs = `${dir}/${name}`;
       const relPath = rel === "" ? name : `${rel}/${name}`;
       const st = fs.lstatSync(abs);
-      if (st.isDirectory()) walk(abs, relPath, depth + 1);
+      if (st.isDirectory()) walk(abs, relPath, depth + 1, bulk || name === ".git" || name === "node_modules");
       else if (st.isFile()) {
-        if (entries.length >= maxEntries) { state.truncated = true; return; }
+        if (!bulk) {
+          if (counted >= maxEntries) { state.truncated = true; return; }
+          counted += 1;
+        }
         entries.push({ path: relPath, bytes: st.size });
       }
     }
   };
-  walk(root, "", 0);
+  walk(root, "", 0, false);
   return { entries, truncated: state.truncated };
 }
