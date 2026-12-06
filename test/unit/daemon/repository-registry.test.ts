@@ -254,6 +254,41 @@ describe("RepositoryRegistry", () => {
     expect(new RepositoryRegistry({ stateDir }).list()).toHaveLength(repos.length);
   }, 60_000);
 
+  it("never vacates the lock path and admits no third writer while a stale lock is mid-takeover", async () => {
+    const repoA = makeRepo("a");
+    const repoB = makeRepo("b");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const lock = path.join(stateDir, "repository-registry.lock");
+    fs.writeFileSync(lock, "dead-owner", { mode: 0o600 });
+    fs.utimesSync(lock, new Date(0), new Date(0));
+    const observations: { vacant: boolean; thirdOutcome: string }[] = [];
+    let ran = false;
+    const taker = new RepositoryRegistry({
+      stateDir,
+      lockHooks: {
+        afterClaim: async () => {
+          if (ran) return;
+          ran = true;
+          const vacant = !fs.existsSync(lock);
+          const third = new RepositoryRegistry({ stateDir, lockWaitMs: 100 });
+          let thirdOutcome = "acquired";
+          try {
+            await third.register(repoB);
+          } catch (error) {
+            thirdOutcome = error instanceof Error ? error.message : "other";
+          }
+          observations.push({ vacant, thirdOutcome });
+        },
+      },
+    });
+    await taker.register(repoA);
+    expect(observations).toHaveLength(1);
+    expect(observations[0]?.vacant).toBe(false);
+    expect(observations[0]?.thirdOutcome).toMatch(/lock/iu);
+    expect(taker.list().map((e) => e.commonDir)).toEqual([path.join(repoA, ".git")]);
+    expect(fs.existsSync(lock)).toBe(false);
+  });
+
   it("fails closed on a corrupt registry and leaves it untouched", () => {
     const repo = makeRepo("a");
     fs.mkdirSync(stateDir, { recursive: true });
