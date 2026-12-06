@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Pause and resume (internal, G6.8)**: `createPauseResumeService` pauses a
+  managed history binding at any time and keeps its history readable and
+  frozen with the stored watermark. `resume` runs through the mutation journal
+  and needs a current `track` plan that cites the binding and the record
+  generation it was built against, an intact maintenance registration, and
+  valid consent at the moment of resume (re-fenced after the write). A pause or
+  update after the plan was built makes it stale, and a pause that lands before
+  the binding write wins. `HistoryBindingService.resume` takes an optional
+  `expectedGeneration` fence, and startup reconcile now recognizes resume
+  operations. Internal modules only; no public tool or CLI yet.
+
 - **Migration completion (internal, G8.9)**: the managed store format is now
   major 2. The real v1 to v2 step stamps `store/identity.json` with the
   identity version workspace IDs were derived with; fresh stores are stamped

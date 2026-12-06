@@ -186,7 +186,10 @@ export interface HistoryBindingService {
   storeOwner(historyStoreId: string): Promise<StoreOwnerResult>;
   update(key: HistoryBindingKey, update: HistoryUpdate): Promise<void>;
   pause(key: HistoryBindingKey, reason?: "operator" | "consent-revoked"): Promise<void>;
-  resume(key: HistoryBindingKey, options?: { readonly authorityExpiresAt?: string }): Promise<void>;
+  resume(
+    key: HistoryBindingKey,
+    options?: { readonly authorityExpiresAt?: string; readonly expectedGeneration?: number },
+  ): Promise<void>;
   markUnavailable(key: HistoryBindingKey): Promise<void>;
   markCorrupt(key: HistoryBindingKey): Promise<void>;
 }
@@ -269,11 +272,17 @@ export function createHistoryBindingService(
   async function mutate(
     key: HistoryBindingKey,
     change: (current: HistoryBinding) => HistoryBinding | undefined,
+    expectedGeneration?: number,
   ): Promise<void> {
     for (let attempt = 0; attempt < RETRIES; attempt += 1) {
       const current = await read(key);
       if (current.status === "absent") throw new Error("History binding does not exist");
       if (current.status === "quarantined") throw new Error(`History binding is quarantined: ${current.reason}`);
+      // A caller-supplied generation is a fence: a change since it was read is a lost race, never retried.
+      if (expectedGeneration !== undefined && current.generation !== expectedGeneration) {
+        throw new RecordGenerationConflictError(
+          `history-bindings/${key.historyBindingId}.json`, expectedGeneration, current.generation);
+      }
       const binding = current.data;
       const next = change(binding);
       if (next === undefined) return;
@@ -433,7 +442,7 @@ export function createHistoryBindingService(
         if (b.lifecycle === "active" && renewed === b) return undefined;
         const { pauseReason: _dropped, ...rest } = renewed;
         return { ...rest, lifecycle: "active" } as HistoryBinding;
-      });
+      }, options?.expectedGeneration);
       const after = await read(key);
       if (after.status === "ok") await fenceConsent(key, after.data.consentAuthorityRecordId, after.data);
     },

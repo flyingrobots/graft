@@ -89,9 +89,13 @@ describe("pause and resume", () => {
     expect(done.status).toBe("committed");
     await o.pr.pause(keyOf(a));
     const { bindingGeneration } = await o.pr.status(keyOf(a));
-    return { a, o, bindingGeneration, resume: (key: string, p?: OperationPlan) => ({
-      ...keyOf(a), idempotencyKey: key, plan: p ?? plan(keyOf(a), bindingGeneration),
-    }) };
+    // One plan per key: a retried key presents the same plan, as a real caller would.
+    const plans = new Map<string, OperationPlan>();
+    return { a, o, bindingGeneration, resume: (key: string, p?: OperationPlan) => {
+      const chosen = p ?? plans.get(key) ?? plan(keyOf(a), bindingGeneration);
+      plans.set(key, chosen);
+      return { ...keyOf(a), idempotencyKey: key, plan: chosen };
+    } };
   };
 
   it("pauses to a frozen readable history that survives a restart", async () => {
@@ -143,7 +147,7 @@ describe("pause and resume", () => {
     expect(fs.readFileSync(bindingFile(p.a), "utf8")).toBe(before);
   });
 
-  it("recheck consent on resume: a revoked authority refuses and the binding stays paused", async () => {
+  it("rechecks consent on resume: a revoked authority refuses and the binding stays paused", async () => {
     const p = await paused();
     await p.o.consent.revoke({ workspaceId: ws, consentAuthorityRecordId: p.a.binding.consentAuthorityRecordId });
     const gen = (await open().pr.status(keyOf(p.a))).bindingGeneration;
@@ -154,7 +158,7 @@ describe("pause and resume", () => {
 
   it("refuses to resume when the consent authority record is missing", async () => {
     const p = await paused();
-    const dir = path.join(home, "workspaces", ws, "consent-authorities");
+    const dir = path.join(home, "workspaces", ws, "consent-authority");
     fs.rmSync(dir, { recursive: true, force: true });
     const res = await open().pr.resume(p.resume("missing"));
     expect(res).toMatchObject({ status: "refused", reason: "APPLY_FAILED" });
@@ -188,6 +192,17 @@ describe("pause and resume", () => {
     await expect(open().pr.resume(p.resume("s", tampered))).rejects.toThrow();
   });
 
+  it("refuses inherited plan preconditions and non-string ids", async () => {
+    const p = await paused();
+    const base = plan(keyOf(p.a), p.bindingGeneration);
+    const inherited = Object.create({ historyBindingId: p.a.binding.historyBindingId, bindingGeneration: p.bindingGeneration }) as typeof base.preconditions;
+    await expect(open().pr.resume(p.resume("inh", { ...base, preconditions: inherited }))).rejects.toThrow(/cite/);
+    await expect(open().pr.resume({ ...p.resume("ids"), historyBindingId: 7 as never })).rejects.toThrow(/Malformed/);
+    await expect(open().pr.resume({ ...p.resume("ids2"), workspaceId: {} as never })).rejects.toThrow(/Malformed/);
+    await expect(open().pr.pause({ workspaceId: ws, historyBindingId: ["x"] as never })).rejects.toThrow(/Malformed/);
+    expect((await open().pr.status(keyOf(p.a))).maintaining).toBe(false);
+  });
+
   it("applies one resume under concurrent callers of one key", async () => {
     const p = await paused();
     const results = await Promise.all(Array.from({ length: 6 }, () => open().pr.resume(p.resume("same"))));
@@ -199,24 +214,27 @@ describe("pause and resume", () => {
   it("lets a pause that lands between the consent check and the write win", async () => {
     const p = await paused();
     let fired = 0;
-    const racing = open({ afterConsentCheck: async () => {
+    const racing = open({ onConsentCheck: async ({ phase, call }) => {
       fired += 1;
-      if (fired === 1) await open().pr.pause(keyOf(p.a), "operator");
+      // A stronger pause lands after the first consent check passed: the write must lose.
+      if (phase === "after" && call === 1) await p.o.bindings.pause(keyOf(p.a), "consent-revoked");
     } });
     const res = await racing.pr.resume(p.resume("race"));
-    expect(res).toMatchObject({ status: "refused" });
+    expect(fired).toBeGreaterThan(0);
+    expect(res).toMatchObject({ status: "refused", reason: "APPLY_FAILED" });
     expect(await open().pr.status(keyOf(p.a))).toMatchObject({ binding: { frozen: true }, maintaining: false });
   });
 
   it("re-pauses when consent is revoked between the write and the end of resume", async () => {
     const p = await paused();
-    let fired = 0;
-    const racing = open({ afterConsentCheck: async () => {
-      fired += 1;
-      if (fired === 2) await p.o.consent.revoke({ workspaceId: ws, consentAuthorityRecordId: p.a.binding.consentAuthorityRecordId });
+    let revoked = false;
+    const racing = open({ onConsentCheck: async ({ phase, call }) => {
+      if (phase === "before" && call === 2) revoked = true;
+      if (phase === "before" && call === 2) await p.o.consent.revoke({ workspaceId: ws, consentAuthorityRecordId: p.a.binding.consentAuthorityRecordId });
     } });
     const res = await racing.pr.resume(p.resume("late-revoke"));
-    expect(res.status).toBe("refused");
+    expect(revoked).toBe(true);
+    expect(res).toMatchObject({ status: "refused", reason: "APPLY_FAILED" });
     expect(await open().pr.status(keyOf(p.a))).toMatchObject({ binding: { frozen: true }, maintaining: false });
   });
 
