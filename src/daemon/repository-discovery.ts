@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // © James Ross Ω FLYING•ROBOTS <https://github.com/flyingrobots>
 
-import type { FileObjectHandle, ObjectOnlyReceiptFields } from "../operations/opened-resource.js";
+import { checkRootRelativePath } from "../contracts/workspace-scope.js";
+import {
+  OpenedResourceRefusal,
+  objectOnlyReceiptFields,
+  type FileObjectHandle,
+  type ObjectOnlyReceiptFields,
+} from "../operations/opened-resource.js";
 
 export type GitMarker =
   | { readonly kind: "git-dir" }
@@ -35,19 +41,78 @@ export type WorkspaceResolution =
   | { readonly kind: "object-only-operation"; readonly receipt: ObjectOnlyReceiptFields }
   | { readonly kind: "host-declared-workspace"; readonly workspaceId: string };
 
-export function resolveWorkspace(
-  _input: { readonly grant: DirectoryGrant | ObjectGrant; readonly startPath?: string },
-  _probe: DiscoveryProbe,
-): Promise<WorkspaceResolution> {
-  return Promise.reject(new Error("not implemented"));
+/** Candidates nearest-first: the requested directory up to the root, then granted levels above it. */
+function candidatesFor(startPath: string | undefined, above: number): DiscoveryCandidate[] {
+  const out: DiscoveryCandidate[] = [];
+  if (startPath !== undefined) {
+    const rejection = checkRootRelativePath(startPath);
+    if (rejection !== null) {
+      throw new OpenedResourceRefusal(
+        "PATH_OUTSIDE_ROOT",
+        `start path is not a valid root-relative path (${rejection})`,
+      );
+    }
+    const segments = startPath.split("/");
+    for (let length = segments.length; length > 0; length--) {
+      out.push({ within: "root", path: segments.slice(0, length).join("/") });
+    }
+  }
+  out.push({ within: "root", path: "" });
+  for (let level = 1; level <= above; level++) out.push({ above: level });
+  return out;
 }
 
-export class HostDeclarationTable {
-  constructor(_ids: { next(): string }) {}
-  declare(_holder: string, _workspaceId: string): string {
-    throw new Error("not implemented");
+/**
+ * Resolves an authorization to one workspace outcome. The probe is asked only
+ * about candidates the grant authorizes, nearest first, and the first marker
+ * decides. Nothing here consults a registry or the daemon's cwd.
+ */
+export async function resolveWorkspace(
+  input: { readonly grant: DirectoryGrant | ObjectGrant; readonly startPath?: string },
+  probe: DiscoveryProbe,
+): Promise<WorkspaceResolution> {
+  const { grant } = input;
+  if (grant.kind === "file-object") {
+    return { kind: "object-only-operation", receipt: objectOnlyReceiptFields(grant.handle) };
   }
-  resolve(_holder: string, _declarationId: string): WorkspaceResolution | null {
-    throw new Error("not implemented");
+  const above = Math.max(0, Math.floor(grant.metadataAbove ?? 0));
+  for (const candidate of candidatesFor(input.startPath, above)) {
+    const marker = await probe.markerAt(candidate);
+    if (marker === null) continue;
+    if (marker.kind === "git-file" && marker.commonDir === "external" && grant.commonDirAccess !== true) {
+      return {
+        kind: "scoped-directory-workspace",
+        rootId: grant.rootId,
+        reason: "linked-worktree-common-dir-unauthorized",
+      };
+    }
+    return { kind: "authorized-discovered-git-workspace", locator: candidate };
+  }
+  return { kind: "scoped-directory-workspace", rootId: grant.rootId, reason: "no-repository-in-grant" };
+}
+
+/**
+ * Workspaces the host declared, per holder. A declaration id resolves only for
+ * its holder; a bare workspace id resolves to nothing. In memory by design: a
+ * restart drops every declaration and the host must declare again.
+ */
+export class HostDeclarationTable {
+  private readonly entries = new Map<string, { holder: string; workspaceId: string }>();
+
+  constructor(private readonly ids: { next(): string }) {}
+
+  declare(holder: string, workspaceId: string): string {
+    const id = this.ids.next();
+    if (this.entries.has(id)) {
+      throw new OpenedResourceRefusal("DUPLICATE_HANDLE_ID", "id port reissued a live declaration id");
+    }
+    this.entries.set(id, { holder, workspaceId });
+    return id;
+  }
+
+  resolve(holder: string, declarationId: string): WorkspaceResolution | null {
+    const entry = this.entries.get(declarationId);
+    if (entry?.holder !== holder) return null;
+    return { kind: "host-declared-workspace", workspaceId: entry.workspaceId };
   }
 }
