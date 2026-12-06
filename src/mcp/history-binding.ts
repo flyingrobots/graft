@@ -221,7 +221,7 @@ export function createHistoryBindingService(
     const current = await repo.get(k);
     if (current.status === "absent") return false;
     if (current.status !== "ok") return true; // unreadable: fail closed, keep the claim
-    return current.data.historyStoreId === historyStoreId;
+    return current.data["historyStoreId"] === historyStoreId;
   }
 
   const expired = (b: HistoryBinding): boolean =>
