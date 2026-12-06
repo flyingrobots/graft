@@ -136,7 +136,14 @@ describe("managed provider-store initialization", () => {
     await svc().initialize(input());
     fs.writeFileSync(manifest(), "{not json");
     expect((await svc().validate(ref)).status).toBe("quarantined");
+    expect((await svc().validate(ref)).status).toBe("quarantined");
     await expect(svc().initialize(input())).rejects.toThrow();
+  });
+
+  it.runIf(posix)("a provider directory readable by others is invalid", async () => {
+    await svc().initialize(input());
+    fs.chmodSync(path.join(storeDir(), "provider"), 0o755);
+    expect((await svc().validate(ref)).status).toBe("invalid");
   });
 
   it.runIf(posix)("refuses a symlinked path component", async () => {
