@@ -1,8 +1,12 @@
-//! The protocol state machine. It owns no history: a `submit` is admitted and
-//! committed in memory so the framing, envelope, limits, occurrence and stage
-//! behaviour can be exercised. Durable occurrences arrive in T6.
+//! The protocol state machine. Echo owns the history: a `submit` becomes one
+//! generated mutation whose acceptance is appended to the namespace WAL with
+//! the occurrence binding (B1' T6), so `admitted` is sent only after the WAL
+//! acknowledged it and `committed` only after the scheduler applied it. The
+//! occurrence index here is rebuilt from the WAL after a restart by T7.
 
 use crate::frame::{Line, LineReader};
+use crate::generated::contract::__echo_wesley_generated::RecordOccurrenceVars;
+use crate::package::{Registered, Settlement};
 use crate::protocol::{
     has_unsafe_integer, recover_request_id, request_id, valid_request, KINDS, PROTOCOL,
 };
@@ -49,6 +53,8 @@ pub struct Config {
     pub package: String,
     pub faults: Faults,
     pub effects_file: Option<String>,
+    /// Directory of the namespace WAL; absent means a WAL in memory.
+    pub wal_dir: Option<String>,
 }
 
 impl Default for Config {
@@ -61,6 +67,7 @@ impl Default for Config {
             package: String::new(),
             faults: Faults::default(),
             effects_file: None,
+            wal_dir: None,
         }
     }
 }
@@ -69,6 +76,7 @@ impl Default for Config {
 enum Stage {
     Admitted,
     Committed,
+    Rejected,
     Deferred,
     Indeterminate,
 }
@@ -78,6 +86,7 @@ impl Stage {
         match self {
             Stage::Admitted => "admitted",
             Stage::Committed => "committed",
+            Stage::Rejected => "refused",
             Stage::Deferred => "deferred",
             Stage::Indeterminate => "indeterminate",
         }
@@ -93,10 +102,12 @@ struct Record {
 struct Held {
     request_id: u64,
     occurrence_id: String,
+    submission: warp_core::Hash,
 }
 
 pub struct Host {
     config: Config,
+    registered: Registered,
     reader: LineReader,
     queue: Vec<Vec<u8>>,
     occurrences: HashMap<String, Record>,
@@ -120,10 +131,11 @@ struct Frame {
 }
 
 impl Host {
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Config, registered: Registered) -> Self {
         let reader = LineReader::new(config.limits.max_frame_bytes);
         Self {
             config,
+            registered,
             reader,
             queue: Vec::new(),
             occurrences: HashMap::new(),
@@ -247,12 +259,18 @@ impl Host {
         } else {
             record.stage
         };
-        let body = json!({ "known": true });
+        self.terminal(id, occurrence_id, stage, json!({ "known": true }));
+    }
+
+    /// The final frame for an occurrence at `stage`, with the field its stage requires.
+    fn terminal(&mut self, id: u64, occurrence_id: String, stage: Stage, body: Value) {
         self.emit(Frame {
             request_id: id,
             stage: stage.name(),
             last: true,
             occurrence: Some(occurrence_id),
+            code: (stage == Stage::Rejected).then_some("rejected"),
+            reason: (stage == Stage::Deferred).then_some("deferred by fault plan"),
             body: Some(body),
             ..Frame::default()
         });
@@ -273,14 +291,7 @@ impl Host {
             } else {
                 existing.stage
             };
-            self.emit(Frame {
-                request_id: id,
-                stage: stage.name(),
-                last: true,
-                occurrence: Some(occurrence_id),
-                body: Some(json!({})),
-                ..Frame::default()
-            });
+            self.terminal(id, occurrence_id, stage, json!({}));
             return;
         }
         if !self.config.indexer && context == BASE_CONTEXT {
@@ -313,6 +324,36 @@ impl Host {
             self.refuse(id, "exhausted", Some("responseBytes"), Some(occurrence_id));
             return;
         }
+        let vars = RecordOccurrenceVars {
+            occurrenceId: occurrence_id.clone(),
+            repository: text(occurrence, "repository"),
+            context,
+            operation: operation.clone(),
+            basis: occurrence
+                .get("basis")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            inputDigest: text(occurrence, "inputDigest"),
+        };
+        let finish = |stage: &'static str| Frame {
+            last: true,
+            ..progress(stage)
+        };
+        let submission = match self.registered.admit(&vars) {
+            Ok(submission) => submission,
+            Err(_) => {
+                // Whether the WAL holds the record is unknown: never guessed.
+                self.occurrences.insert(
+                    occurrence_id.clone(),
+                    Record {
+                        binding: key,
+                        stage: Stage::Indeterminate,
+                    },
+                );
+                self.emit(finish("indeterminate"));
+                return;
+            }
+        };
         self.occurrences.insert(
             occurrence_id.clone(),
             Record {
@@ -321,15 +362,12 @@ impl Host {
             },
         );
         self.emit(progress("admitted"));
-        let finish = |stage: &'static str| Frame {
-            last: true,
-            ..progress(stage)
-        };
         if faults.held.contains(&operation) {
             self.in_flight.insert(id);
             self.held.push(Held {
                 request_id: id,
                 occurrence_id,
+                submission,
             });
         } else if faults.deferred.contains(&operation) {
             self.set_stage(&occurrence_id, Stage::Deferred);
@@ -341,9 +379,22 @@ impl Host {
             self.set_stage(&occurrence_id, Stage::Indeterminate);
             self.emit(finish("indeterminate"));
         } else {
-            self.commit(&occurrence_id);
-            self.emit(finish("committed"));
+            self.settle(id, occurrence_id, submission);
         }
+    }
+
+    /// Ticks an admitted submission and reports the decision as the final frame.
+    fn settle(&mut self, id: u64, occurrence_id: String, submission: warp_core::Hash) {
+        let stage = match self.registered.settle(submission) {
+            Settlement::Applied => {
+                self.count_effect();
+                Stage::Committed
+            }
+            Settlement::Rejected => Stage::Rejected,
+            Settlement::Undecided => Stage::Indeterminate,
+        };
+        self.set_stage(&occurrence_id, stage);
+        self.terminal(id, occurrence_id, stage, json!({}));
     }
 
     fn set_stage(&mut self, occurrence_id: &str, stage: Stage) {
@@ -352,8 +403,7 @@ impl Host {
         }
     }
 
-    fn commit(&mut self, occurrence_id: &str) {
-        self.set_stage(occurrence_id, Stage::Committed);
+    fn count_effect(&mut self) {
         self.effects += 1;
         if let Some(path) = &self.config.effects_file {
             // Written before the terminal frame is queued, so a client that has
@@ -369,16 +419,8 @@ impl Host {
             if !self.occurrences.contains_key(&held.occurrence_id) {
                 continue;
             }
-            self.commit(&held.occurrence_id);
             self.in_flight.remove(&held.request_id);
-            self.emit(Frame {
-                request_id: held.request_id,
-                stage: "committed",
-                last: true,
-                occurrence: Some(held.occurrence_id),
-                body: Some(json!({})),
-                ..Frame::default()
-            });
+            self.settle(held.request_id, held.occurrence_id, held.submission);
         }
     }
 

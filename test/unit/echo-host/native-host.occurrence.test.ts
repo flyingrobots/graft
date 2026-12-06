@@ -54,7 +54,7 @@ function defineSuite(): void {
       const t = await start({ indexer: true, walDir: dir, faults: { held: ["slow"] } });
       const binding = { ...marker(1), operation: "slow" };
       t.write(encodeLine(submit(1, binding)));
-      const frames = await drain(t);
+      const frames = await drain(t, 1000);
       expect(frames.map((f) => f["stage"])).toEqual(["received", "admitted"]);
       expect(walContains(dir, binding.id)).toBe(true);
       expect(walContains(dir, binding.inputDigest)).toBe(true);
@@ -65,12 +65,12 @@ function defineSuite(): void {
       const t = await start({ indexer: true, walDir: dir, faults: { held: ["slow"] } });
       const binding = { ...marker(2), operation: "slow" };
       t.write(encodeLine(submit(1, binding)));
-      await drain(t);
+      await drain(t, 1000);
       t.write(encodeLine(status(2, binding.id)));
       expect((await untilFinal(t)).at(-1)).toMatchObject({ stage: "indeterminate" });
       expect(t.effectCount()).toBe(0);
       t.release();
-      expect(await drain(t)).toMatchObject([{ requestId: 1, stage: "committed", final: true }]);
+      expect(await drain(t, 1000)).toMatchObject([{ requestId: 1, stage: "committed", final: true }]);
       t.write(encodeLine(status(3, binding.id)));
       expect((await untilFinal(t)).at(-1)).toMatchObject({ stage: "committed" });
       expect(t.effectCount()).toBe(1);
@@ -89,7 +89,7 @@ function defineSuite(): void {
       }
       for (const line of lines) t.write(line);
       const outcomes = new Map<number, Frame>();
-      for (let n = 0; n < lines.length; n += 1) {
+      for (const _line of lines) {
         const frames = await untilFinal(t, 2000);
         const last = frames.at(-1) ?? {};
         outcomes.set(Number(last["requestId"]), last);

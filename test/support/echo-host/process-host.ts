@@ -9,7 +9,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.
 export const HOST_CRATE = path.join(root, "native", "graft-echo-host");
 
 /** The package identity the release expects: name, version and the generated artifact hash. */
-export const EXPECTED_PACKAGE = "graft-host-package@0.1.0+f3e20d305e52759f96af30554348d159691c7b171233e2e60097564e2452723e";
+export const EXPECTED_PACKAGE = "graft-host-package@0.1.0+1664404780b51088364e92b422c86a2e80d0fa87fbc246173f4d8fd2209067b2";
 
 /** What the native host reports in `hello`; the release expects exactly this. */
 export const NATIVE_IDENTITY: HostIdentity = {

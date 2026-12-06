@@ -7,10 +7,19 @@
 
 use echo_registry_api::ContractArtifactVerificationPolicy;
 use warp_core::{
-    make_node_id, make_type_id, ContractPackageIdentity, EngineBuilder, GraphStore,
-    InstalledContractPackage, NodeRecord, SchedulerKind, TrustedRuntimeHost, WorldlineRuntime,
+    make_head_id, make_intent_kind, make_node_id, make_type_id, AtomPayload, AttachmentKey,
+    AttachmentValue, ContractMutationHandler, ContractPackageIdentity, EngineBuilder,
+    ExecutionGraphView, Footprint, GraphStore, GraphView, InboxPolicy, IngressEnvelope,
+    IngressTarget, InstalledContractPackage, IntentOutcome, NodeId, NodeKey, NodeRecord,
+    PlaybackMode, SchedulerKind, TickDelta, TrustedRuntimeHost, TrustedRuntimeWalConfig, WarpOp,
+    WorldlineId, WorldlineRuntime, WorldlineState, WriterHead, WriterHeadKey,
 };
 
+use crate::generated::contract::__echo_wesley_generated::{
+    encode_record_occurrence_vars, pack_record_occurrence_intent, record_occurrence_contract_rule,
+    record_occurrence_contract_runtime_ingress_footprint, record_occurrence_contract_vars,
+    RecordOccurrenceVars,
+};
 use crate::generated::contract::{
     CODEC_ID, CONTRACT_HOST_HELPER_API_VERSION, ECHO_CONTRACT_ABI_VERSION,
     GENERATED_RUST_ARTIFACT_HASH, REGISTRY, REGISTRY_VERSION, SCHEMA_SHA256,
@@ -25,18 +34,132 @@ const PACKAGE_VERSION: &str = "0.1.0";
 #[derive(Debug, PartialEq, Eq)]
 pub struct RegistrationRefused;
 
+/// Where the namespace WAL lives.
+pub enum Storage {
+    /// Nothing survives the process.
+    Memory,
+    /// A filesystem WAL under this directory (created if absent).
+    Directory(std::path::PathBuf),
+}
+
+/// How an admitted occurrence ended in Echo.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Settlement {
+    /// The scheduler tick applied the mutation.
+    Applied,
+    /// The tick decided the mutation and did not apply it.
+    Rejected,
+    /// Echo gave no decision (a scheduler or WAL error).
+    Undecided,
+}
+
+/// An occurrence's mutation was not made durable. It may still be.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AdmissionFailed;
+
 /// The installed package, owning the runtime host it was registered into.
 pub struct Registered {
-    #[allow(dead_code)]
     host: TrustedRuntimeHost,
     identity: String,
+    worldline: WorldlineId,
 }
+
+type Submission = warp_core::Hash;
 
 impl Registered {
     /// `name@version+artifact-hash`, taken from the record Echo kept.
     pub fn identity(&self) -> &str {
         &self.identity
     }
+
+    /// Makes the occurrence's generated mutation durable. Echo returns only
+    /// after the WAL acknowledged the acceptance transaction that holds the
+    /// binding, so a returned submission is `admitted`.
+    pub fn admit(&mut self, vars: &RecordOccurrenceVars) -> Result<Submission, AdmissionFailed> {
+        let bytes = pack_record_occurrence_intent(vars).map_err(|_| AdmissionFailed)?;
+        let envelope = IngressEnvelope::local_intent(
+            IngressTarget::DefaultWriter {
+                worldline_id: self.worldline,
+            },
+            make_intent_kind("echo.intent/eint-v1"),
+            bytes,
+        );
+        let handle = self
+            .host
+            .app()
+            .submit_intent_with_runtime_wal_ack(envelope)
+            .map_err(|_| AdmissionFailed)?;
+        Ok(handle.submission_id)
+    }
+
+    /// Stages an admitted submission and ticks it to a decision.
+    pub fn settle(&mut self, submission: Submission) -> Settlement {
+        if self
+            .host
+            .admit_installed_contract_submission(submission)
+            .is_err()
+            || self.host.run_until_idle(8).is_err()
+        {
+            return Settlement::Undecided;
+        }
+        match self.host.app().observe_intent_outcome(&submission) {
+            IntentOutcome::Applied { .. } => Settlement::Applied,
+            IntentOutcome::Rejected { .. } => Settlement::Rejected,
+            _ => Settlement::Undecided,
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The node that holds one occurrence record. It is derived from the ingress
+/// event, so each submission writes its own node.
+fn occurrence_node(scope: &NodeId) -> NodeId {
+    make_node_id(&format!(
+        "graft.echo-host.occurrence.{}",
+        hex(scope.as_bytes())
+    ))
+}
+
+fn occurrence_footprint(view: GraphView<'_>, scope: &NodeId) -> Footprint {
+    let mut footprint = record_occurrence_contract_runtime_ingress_footprint(view, scope);
+    let warp_id = view.warp_id();
+    let node = occurrence_node(scope);
+    footprint.n_write.insert_with_warp(warp_id, node);
+    footprint.a_write.insert(AttachmentKey::node_alpha(NodeKey {
+        warp_id,
+        local_id: node,
+    }));
+    footprint
+}
+
+/// Writes the occurrence record with the effect, in the same tick commit.
+fn record_occurrence(view: &mut ExecutionGraphView<'_, '_>, scope: &NodeId, delta: &mut TickDelta) {
+    let Some(vars) = record_occurrence_contract_vars(view, scope) else {
+        return;
+    };
+    let Ok(payload) = encode_record_occurrence_vars(&vars) else {
+        return;
+    };
+    let warp_id = view.warp_id();
+    let key = NodeKey {
+        warp_id,
+        local_id: occurrence_node(scope),
+    };
+    let ty = make_type_id("graft.echo-host.occurrence");
+    delta.push(WarpOp::UpsertNode {
+        node: key,
+        record: NodeRecord { ty },
+    });
+    delta.push(WarpOp::SetAttachment {
+        key: AttachmentKey::node_alpha(key),
+        value: Some(AttachmentValue::Atom(AtomPayload::new(
+            ty,
+            bytes::Bytes::from(payload),
+        ))),
+    });
 }
 
 fn installed_package(schema_sha256: &'static str) -> InstalledContractPackage<'static> {
@@ -57,7 +180,10 @@ fn installed_package(schema_sha256: &'static str) -> InstalledContractPackage<'s
             footprint_certificates: &[],
             require_mutation_footprint_certificates: false,
         },
-        mutation_handlers: vec![],
+        mutation_handlers: vec![ContractMutationHandler {
+            op_id: crate::generated::contract::OP_RECORD_OCCURRENCE,
+            rule: record_occurrence_contract_rule(record_occurrence, occurrence_footprint),
+        }],
         inverse_handlers: vec![],
         query_observers: vec![],
     }
@@ -67,7 +193,7 @@ fn installed_package(schema_sha256: &'static str) -> InstalledContractPackage<'s
 /// digest the registry does not carry, so Echo's artifact verification must
 /// refuse it (test hook only). Echo does not check the identity's hash string
 /// against the registry, so that is not the field to corrupt.
-pub fn register(corrupt: bool) -> Result<Registered, RegistrationRefused> {
+pub fn register(corrupt: bool, storage: Storage) -> Result<Registered, RegistrationRefused> {
     let schema: &'static str = if corrupt {
         "0000000000000000000000000000000000000000000000000000000000000000"
     } else {
@@ -85,7 +211,32 @@ pub fn register(corrupt: bool) -> Result<Registered, RegistrationRefused> {
         .scheduler(SchedulerKind::Radix)
         .workers(1)
         .build();
-    let mut host = TrustedRuntimeHost::new(WorldlineRuntime::new(), engine)
+    let worldline = WorldlineId::from_bytes(make_node_id("graft.echo-host.worldline.main").0);
+    let mut runtime = WorldlineRuntime::new();
+    runtime
+        .register_worldline(worldline, WorldlineState::empty())
+        .map_err(|_| RegistrationRefused)?;
+    runtime
+        .register_writer_head(WriterHead::with_routing(
+            WriterHeadKey {
+                worldline_id: worldline,
+                head_id: make_head_id("default"),
+            },
+            PlaybackMode::Play,
+            InboxPolicy::AcceptAll,
+            None,
+            true,
+        ))
+        .map_err(|_| RegistrationRefused)?;
+    let mut host = TrustedRuntimeHost::new(runtime, engine).map_err(|_| RegistrationRefused)?;
+    let wal = match storage {
+        Storage::Memory => TrustedRuntimeWalConfig::in_memory(),
+        Storage::Directory(root) => {
+            std::fs::create_dir_all(&root).map_err(|_| RegistrationRefused)?;
+            TrustedRuntimeWalConfig::filesystem(root)
+        }
+    };
+    host.enable_runtime_wal(wal)
         .map_err(|_| RegistrationRefused)?;
     let record = host
         .register_contract_package(installed_package(schema))
@@ -96,6 +247,7 @@ pub fn register(corrupt: bool) -> Result<Registered, RegistrationRefused> {
             record.package_name, record.package_version, record.artifact_hash_hex
         ),
         host,
+        worldline,
     })
 }
 
@@ -105,7 +257,7 @@ mod tests {
 
     #[test]
     fn the_generated_package_registers_and_reports_its_identity() {
-        let registered = register(false).expect("registers");
+        let registered = register(false, Storage::Memory).expect("registers");
         assert_eq!(
             registered.identity(),
             format!("{PACKAGE_NAME}@{PACKAGE_VERSION}+{GENERATED_RUST_ARTIFACT_HASH}")
@@ -114,6 +266,9 @@ mod tests {
 
     #[test]
     fn a_package_whose_schema_digest_does_not_verify_is_refused() {
-        assert!(matches!(register(true), Err(RegistrationRefused)));
+        assert!(matches!(
+            register(true, Storage::Memory),
+            Err(RegistrationRefused)
+        ));
     }
 }

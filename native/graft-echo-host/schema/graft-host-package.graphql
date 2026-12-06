@@ -1,12 +1,27 @@
-# Graft host package (B1' T4)
+# Graft host package (B1' T4, T6)
 #
-# The smallest package the pinned generator can lower to an installable
-# registry: one object and one query. The host installs no observer for it, so
-# it serves no mutations and no reads. Real operations arrive with T6.
+# One object, one query and one mutation. The host installs no observer, so it
+# serves no reads. The mutation carries an occurrence binding: the WAL append
+# that admits it holds the binding (B1' T6).
 type HostPackage {
   packageId: ID!
 }
 
+type OccurrenceRecord {
+  occurrenceId: ID!
+}
+
 type Query {
   hostPackage: HostPackage!
+}
+
+type Mutation {
+  recordOccurrence(
+    occurrenceId: ID!
+    repository: ID!
+    context: ID!
+    operation: ID!
+    basis: String
+    inputDigest: String!
+  ): OccurrenceRecord!
 }
