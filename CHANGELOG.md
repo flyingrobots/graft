@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Exact cache prune (internal, G5.6)**: `createCachePruner` plans a prune of
+  incarnation cache artifacts without deleting anything, then commits the
+  reviewed plan through the mutation journal so the commit deletes exactly the
+  reviewed set. A target that vanished or changed generation, a moved fence, an
+  expired plan or a plan that is not a well-formed prune refuses with no
+  deletion, and an artifact created after planning is never deleted. A retried
+  commit replays the stored result, concurrent commits of one key delete once,
+  and a restart mid-commit rolls forward to the reviewed set, aborts, or
+  quarantines. Quarantined artifacts and a quarantined fence fail closed.
+  `artifactPath` and `storedGuard` are now exported from the incarnation
+  cache. Not wired to a tool or CLI yet.
 - **Repo-local initialize and bind (internal, G9.5)**: `createRepoLocalInitService`
   turns an approved G9.4 repo-local plan into a portable `.graft/manifest.json`
   (store ID and provider only, no workspace ID or host path), the provider
