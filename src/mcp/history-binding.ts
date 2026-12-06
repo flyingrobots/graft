@@ -137,14 +137,14 @@ function isOptCommit(v: unknown): boolean {
 function isOptIso(v: unknown): boolean {
   return v === undefined || isIso(v);
 }
-function isWatermark(v: unknown): v is HistoryWatermark {
+export function isWatermark(v: unknown): v is HistoryWatermark {
   return isObject(v) && isIso(v["observedAt"]) && isOptCommit(v["commit"])
     && (v["sequence"] === undefined || (Number.isSafeInteger(v["sequence"]) && (v["sequence"] as number) >= 0));
 }
 function isPoint(v: unknown): boolean {
   return v === undefined || (isObject(v) && isOptCommit(v["commit"]) && isOptIso(v["observedAt"]));
 }
-function isCoverage(v: unknown): v is HistoryCoverage {
+export function isCoverage(v: unknown): v is HistoryCoverage {
   return isObject(v)
     && (v["basis"] === "git-history" || v["basis"] === "observed-events" || v["basis"] === "hybrid")
     && (v["continuity"] === "continuous" || v["continuity"] === "gapped" || v["continuity"] === "unknown")

@@ -39,6 +39,10 @@ export interface ActivationService {
   status(key: { readonly workspaceId: string; readonly historyBindingId: string }): Promise<ActivationStatus>;
 }
 
+export function maintenanceRegistrationPath(workspaceId: string, historyBindingId: string): string {
+  return `workspaces/${workspaceId}/maintenance/${historyBindingId}.json`;
+}
+
 /** Subject of a resume operation; the shared probe recognizes it by `operation`. */
 export interface ResumeSubject {
   readonly operation: "resume";
@@ -107,8 +111,7 @@ export function createActivationService(options: { readonly root: string; readon
 
   const bindingPath = (workspaceId: string, historyBindingId: string): string =>
     `workspaces/${workspaceId}/history-bindings/${historyBindingId}.json`;
-  const maintenancePath = (workspaceId: string, historyBindingId: string): string =>
-    `workspaces/${workspaceId}/maintenance/${historyBindingId}.json`;
+  const maintenancePath = maintenanceRegistrationPath;
 
   /** Binding record read that never treats a quarantined record as absent. */
   function readBinding(workspaceId: string, historyBindingId: string) {
