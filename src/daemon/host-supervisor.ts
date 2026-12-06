@@ -1,0 +1,322 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { createOwnerTokenLock, type OwnerTokenLock } from "../mcp/owner-token-lock.js";
+import type { RegistryEntry, RepositoryRegistry } from "./repository-registry.js";
+
+/**
+ * Daemon supervision of native Echo hosts (B1' T9, parent packet section
+ * Ownership). One host child process per registration; requests route by
+ * registration; a second daemon on an owned registration refuses.
+ *
+ * Exclusivity here is the daemon-level claim only. The proof that the host
+ * alone owns the WAL lease (daemon death, upgrade handover, unsupported
+ * storage) is T10.
+ */
+
+export class HostOwnedError extends Error {
+  constructor(readonly ownerPid: number, readonly hostPid: number) {
+    super(`The repository's host is owned by daemon pid ${String(ownerPid)} (host pid ${String(hostPid)})`);
+  }
+}
+export class HostOwnerCorruptError extends Error {}
+export class HostNotRunningError extends Error {}
+
+/** What a host's `hello` must report; any difference refuses the host (threat model E6, M5). */
+export interface ExpectedHostIdentity {
+  readonly protocol: string;
+  readonly binary: string;
+  readonly echoPin: string;
+  readonly package: string;
+}
+
+/** The host answered `hello` with another identity; the daemon refuses it with `protocol-mismatch` and runs no fallback. */
+export class HostIdentityMismatchError extends Error {
+  readonly code = "protocol-mismatch";
+  constructor(readonly fields: readonly string[]) {
+    super(`The host's hello identity does not match the release (protocol-mismatch: ${fields.join(", ")})`);
+  }
+}
+
+export interface HostInfo {
+  readonly repositoryId: string;
+  readonly namespace: string;
+  readonly hostPid: number;
+}
+
+export interface HostRequest {
+  readonly protocol: string;
+  readonly kind: string;
+  readonly body?: unknown;
+  readonly occurrence?: unknown;
+}
+
+export type HostFrame = Record<string, unknown>;
+
+export interface HostSupervisorOptions {
+  readonly registry: RepositoryRegistry;
+  readonly stateDir: string;
+  /** Path of the graft-echo-host binary. */
+  readonly binary: string;
+  /** The identity the host must report in `hello`, fixed or per registration. A mismatch refuses the host. */
+  readonly expectedIdentity: ExpectedHostIdentity | ((entry: RegistryEntry) => ExpectedHostIdentity);
+  /** Extra launch arguments for one registration's host. */
+  readonly hostArgs?: (entry: RegistryEntry) => readonly string[];
+  /** How long a host may take to exit after its stdin closes before it is killed; default 5 s. */
+  readonly stopGraceMs?: number;
+  /** How long one request may wait for its final frame; default 30 s. */
+  readonly requestTimeoutMs?: number;
+}
+
+const OWNER_FORMAT = "graft.host-owner/1";
+const OWNER_KEYS = ["daemonId", "daemonPid", "format", "hostPid"];
+const CLAIM_WAIT_MS = 30_000;
+const CLAIM_STALE_MS = 60_000;
+const MAX_LINE_CHARS = 4 * 1024 * 1024;
+const HANDSHAKE = { protocol: "graft-echo-host/1", kind: "hello", body: { client: "graft" } } as const;
+
+interface OwnerRecord {
+  readonly daemonId: string;
+  readonly daemonPid: number;
+  readonly hostPid: number;
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function isPid(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
+function parseOwner(raw: string): OwnerRecord {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new HostOwnerCorruptError("Host owner record is not valid JSON");
+  }
+  const r = data as Record<string, unknown> | null;
+  if (
+    r === null || typeof r !== "object" || Array.isArray(r) ||
+    Object.keys(r).sort().join() !== OWNER_KEYS.join() ||
+    r["format"] !== OWNER_FORMAT || typeof r["daemonId"] !== "string" || !isPid(r["daemonPid"]) || !isPid(r["hostPid"])
+  ) {
+    throw new HostOwnerCorruptError("Host owner record has an unknown shape");
+  }
+  return { daemonId: r["daemonId"], daemonPid: r["daemonPid"], hostPid: r["hostPid"] };
+}
+
+class RunningHost {
+  readonly pending = new Map<number, { resolve: (f: HostFrame) => void; reject: (e: Error) => void }>();
+  private nextId = 1;
+  private partial = "";
+  private overflowed = false;
+  gone = false;
+  readonly exited: Promise<void>;
+
+  constructor(readonly entry: RegistryEntry, readonly child: ChildProcess, readonly hostPid: number, private readonly timeoutMs: number) {
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => { this.onData(chunk); });
+    child.stdin?.on("error", () => undefined);
+    // A post-spawn child error must not become an uncaught daemon exception; exit settles the host.
+    child.on("error", () => undefined);
+    this.exited = new Promise<void>((resolve) => {
+      child.on("exit", () => {
+        this.gone = true;
+        for (const waiter of this.pending.values()) waiter.reject(new HostNotRunningError("The host exited"));
+        this.pending.clear();
+        resolve();
+      });
+    });
+  }
+
+  private onData(chunk: string): void {
+    if (this.overflowed) {
+      const at = chunk.indexOf("\n");
+      if (at < 0) return;
+      this.overflowed = false;
+      chunk = chunk.slice(at + 1);
+    }
+    this.partial += chunk;
+    if (!this.partial.includes("\n") && this.partial.length > MAX_LINE_CHARS) {
+      // An unterminated line past the cap is dropped, never buffered without bound.
+      this.partial = "";
+      this.overflowed = true;
+      return;
+    }
+    for (let at = this.partial.indexOf("\n"); at >= 0; at = this.partial.indexOf("\n")) {
+      const line = this.partial.slice(0, at);
+      this.partial = this.partial.slice(at + 1);
+      let frame: unknown;
+      try {
+        frame = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (frame === null || typeof frame !== "object") continue;
+      const f = frame as HostFrame;
+      const id = f["requestId"];
+      if (typeof id !== "number" || f["final"] !== true) continue;
+      const waiter = this.pending.get(id);
+      if (waiter === undefined) continue;
+      this.pending.delete(id);
+      waiter.resolve(f);
+    }
+  }
+
+  send(request: HostRequest): Promise<HostFrame> {
+    if (this.gone) return Promise.reject(new HostNotRunningError("The host exited"));
+    const requestId = this.nextId++;
+    return new Promise<HostFrame>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(requestId);
+        reject(new Error("The host did not answer in time"));
+      }, this.timeoutMs);
+      this.pending.set(requestId, {
+        resolve: (f) => { clearTimeout(timer); resolve(f); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.child.stdin?.write(`${JSON.stringify({ ...request, requestId })}\n`);
+    });
+  }
+}
+
+export class HostSupervisor {
+  private readonly daemonId = randomUUID();
+  private readonly hosts = new Map<string, RunningHost>();
+  private readonly starting = new Map<string, Promise<HostInfo>>();
+  private readonly lock: OwnerTokenLock = createOwnerTokenLock({ staleLockMs: CLAIM_STALE_MS, lockWaitMs: CLAIM_WAIT_MS });
+  private stopped = false;
+
+  constructor(private readonly options: HostSupervisorOptions) {}
+
+  list(): readonly HostInfo[] {
+    return [...this.hosts.values()].filter((h) => !h.gone).map((h) => info(h));
+  }
+
+  async start(target: string): Promise<HostInfo> {
+    if (this.stopped) throw new Error("The host supervisor is stopped");
+    const entry = await this.options.registry.register(target);
+    const running = this.hosts.get(entry.repositoryId);
+    if (running !== undefined && !running.gone) return info(running);
+    const inflight = this.starting.get(entry.repositoryId);
+    if (inflight !== undefined) return inflight;
+    const attempt = this.claimAndSpawn(entry).finally(() => { this.starting.delete(entry.repositoryId); });
+    this.starting.set(entry.repositoryId, attempt);
+    return attempt;
+  }
+
+  async request(target: string, request: HostRequest): Promise<HostFrame> {
+    const entry = this.options.registry.lookup(target);
+    const host = entry === null ? undefined : this.hosts.get(entry.repositoryId);
+    if (host === undefined || host.gone) throw new HostNotRunningError("No host is running for this repository");
+    return host.send(request);
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    await Promise.allSettled([...this.starting.values()]);
+    const hosts = [...this.hosts.values()];
+    this.hosts.clear();
+    await Promise.all(hosts.map(async (host) => {
+      await this.terminate(host);
+      this.releaseOwner(host.entry);
+    }));
+  }
+
+  private ownerPath(entry: RegistryEntry): string {
+    return path.join(this.options.stateDir, "hosts", `${entry.namespace}.owner`);
+  }
+
+  private async claimAndSpawn(entry: RegistryEntry): Promise<HostInfo> {
+    const dir = path.join(this.options.stateDir, "hosts");
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const lockPath = path.join(dir, `${entry.namespace}.claim`);
+    const token = await this.lock.acquire(lockPath);
+    try {
+      this.assertNotOwnedByAnother(entry);
+      const host = await this.spawnHost(entry);
+      this.writeOwner(entry, host.hostPid);
+      if (this.stopped) {
+        await this.terminate(host);
+        this.releaseOwner(entry);
+        throw new Error("The host supervisor is stopped");
+      }
+      this.hosts.set(entry.repositoryId, host);
+      return info(host);
+    } finally {
+      await this.lock.release(lockPath, token);
+    }
+  }
+
+  private assertNotOwnedByAnother(entry: RegistryEntry): void {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(this.ownerPath(entry), "utf-8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    const owner = parseOwner(raw);
+    if (owner.daemonId === this.daemonId) return;
+    if (alive(owner.daemonPid) || alive(owner.hostPid)) throw new HostOwnedError(owner.daemonPid, owner.hostPid);
+  }
+
+  private async spawnHost(entry: RegistryEntry): Promise<RunningHost> {
+    const child = spawn(this.options.binary, [...(this.options.hostArgs?.(entry) ?? [])], { stdio: ["pipe", "pipe", "inherit"] });
+    await new Promise<void>((resolve, reject) => {
+      child.once("spawn", resolve);
+      child.once("error", reject);
+    });
+    const host = new RunningHost(entry, child, child.pid ?? -1, this.options.requestTimeoutMs ?? 30_000);
+    try {
+      const frame = await host.send(HANDSHAKE);
+      if (frame["stage"] !== "settled") throw new Error("The host refused its handshake");
+      const expected = typeof this.options.expectedIdentity === "function" ? this.options.expectedIdentity(entry) : this.options.expectedIdentity;
+      const body = (typeof frame["body"] === "object" && frame["body"] !== null ? frame["body"] : {}) as Record<string, unknown>;
+      const mismatched = (["protocol", "binary", "echoPin", "package"] as const).filter((f) => body[f] !== expected[f]);
+      if (mismatched.length > 0) throw new HostIdentityMismatchError(mismatched);
+    } catch (error) {
+      await this.terminate(host);
+      throw error;
+    }
+    return host;
+  }
+
+  private async terminate(host: RunningHost): Promise<void> {
+    if (host.gone) return;
+    host.child.stdin?.end();
+    const grace = this.options.stopGraceMs ?? 5_000;
+    const timer = setTimeout(() => { host.child.kill("SIGKILL"); }, grace);
+    await host.exited;
+    clearTimeout(timer);
+  }
+
+  private writeOwner(entry: RegistryEntry, hostPid: number): void {
+    const file = this.ownerPath(entry);
+    const tmp = `${file}.${String(process.pid)}.tmp`;
+    const record = { format: OWNER_FORMAT, daemonId: this.daemonId, daemonPid: process.pid, hostPid };
+    fs.writeFileSync(tmp, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  }
+
+  private releaseOwner(entry: RegistryEntry): void {
+    try {
+      const owner = parseOwner(fs.readFileSync(this.ownerPath(entry), "utf-8"));
+      if (owner.daemonId === this.daemonId) fs.rmSync(this.ownerPath(entry), { force: true });
+    } catch {
+      // absent or not ours: nothing of ours to remove
+    }
+  }
+}
+
+function info(host: RunningHost): HostInfo {
+  return { repositoryId: host.entry.repositoryId, namespace: host.entry.namespace, hostPid: host.hostPid };
+}
