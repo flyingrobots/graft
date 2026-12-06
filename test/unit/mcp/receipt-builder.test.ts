@@ -144,4 +144,48 @@ describe("buildReceiptResult (unit)", () => {
     expect(shellReceipt.burden.kind).toBe("shell");
     expect(shellReceipt.burden.nonRead).toBe(true);
   });
+
+  describe("returnedBytes is the UTF-8 byte length of the response text", () => {
+    function build(payload: string, fileBytes: number) {
+      return buildReceiptResult("safe_read", { payload, actual: { bytes: fileBytes } }, {
+        sessionId: "s1",
+        traceId: "t1",
+        seq: 1,
+        latencyMs: 1,
+        metrics: emptyMetrics(),
+        tripwires: [],
+        codec,
+      });
+    }
+
+    function expectExact(payload: string, fileBytes: number): void {
+      const { result, receipt, textBytes } = build(payload, fileBytes);
+      const text = result.content[0]!.text;
+      const bytes = Buffer.byteLength(text, "utf8");
+      expect(receipt.returnedBytes).toBe(bytes);
+      expect(textBytes).toBe(bytes);
+      expect(receipt.cumulative.bytesReturned).toBe(bytes);
+      const decoded = JSON.parse(text) as { _receipt: { returnedBytes: number } };
+      expect(decoded._receipt.returnedBytes).toBe(bytes);
+    }
+
+    it("holds for ASCII payloads across the 3, 4 and 5 digit size boundaries", () => {
+      for (let n = 0; n < 9000; n += 1) {
+        if (n > 40 && n < 800 && n % 7 !== 0) continue;
+        expectExact("a".repeat(n), 5000);
+      }
+    });
+
+    it("holds for multi-byte UTF-8 payloads, counting bytes not characters", () => {
+      for (let n = 300; n < 420; n++) {
+        const payload = "é€".repeat(n) + "😀";
+        expect(Buffer.byteLength(payload, "utf8")).toBeGreaterThan(payload.length);
+        expectExact(payload, 777);
+      }
+    });
+
+    it("holds when fileBytes is absent from the ratio", () => {
+      for (let n = 900; n < 1300; n++) expectExact("é".repeat(n), 0);
+    });
+  });
 });
