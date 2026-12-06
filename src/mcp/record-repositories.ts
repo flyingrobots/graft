@@ -74,6 +74,8 @@ export interface ExclusionRegistry extends JsonObject {
 export interface RecordRepositories {
   readonly views: MutableRepository<ViewKey, JsonObject>;
   readonly historyBindings: MutableRepository<HistoryBindingKey, JsonObject>;
+  /** IDs of the history bindings recorded for a workspace, from the directory listing (sorted). */
+  historyBindingIds(workspaceId: string): Promise<readonly string[]>;
   /** Global one-owner claims on physical history stores, keyed by store ID alone. */
   readonly historyStoreClaims: MutableRepository<HistoryStoreKey, JsonObject>;
   readonly observations: MutableRepository<ObservationKey, JsonObject>;
@@ -164,6 +166,12 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
         `workspaces/${typedId("workspace", k.workspaceId)}/history-bindings/${typedId("historyBinding", k.historyBindingId)}.json`,
       identity: (k) => ({ workspaceId: k.workspaceId, historyBindingId: k.historyBindingId }),
     }),
+    historyBindingIds: async (workspaceId) => {
+      const names = await store.listNames(`workspaces/${typedId("workspace", workspaceId)}/history-bindings`);
+      return names.filter((n) => n.endsWith(".json")).map((n) => n.slice(0, -5)).filter((id) => {
+        try { decodeTypedId(id, "historyBinding"); return true; } catch { return false; }
+      }).sort();
+    },
     historyStoreClaims: build<HistoryStoreKey, JsonObject>(store, {
       path: (k) => `history-stores/${typedId("historyStore", k.historyStoreId)}.json`,
       identity: (k) => ({ historyStoreId: k.historyStoreId }),
