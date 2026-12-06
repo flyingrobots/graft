@@ -17,7 +17,7 @@ const base = (over: Partial<OperationPlanInput> = {}): OperationPlanInput => ({
   preconditions: { trackingScopeId: "ts_docs", grantEpoch: 7, historyStorage: "graft-managed" },
   effects: {
     targets: ["hb_b/provider", "hb_a/provider"],
-    writeTargets: ["store/x"],
+    writeTargets: ["hb_a/provider"],
     targetRepoMutation: false,
     retainedArtifacts: [],
   },
@@ -36,7 +36,7 @@ describe("buildOperationPlan identity", () => {
   it("is invariant under target and key ordering", () => {
     const a = built();
     const b = built({
-      effects: { retainedArtifacts: [], targetRepoMutation: false, writeTargets: ["store/x"], targets: ["hb_a/provider", "hb_b/provider", "hb_a/provider"] },
+      effects: { retainedArtifacts: [], targetRepoMutation: false, writeTargets: ["hb_a/provider"], targets: ["hb_a/provider", "hb_b/provider", "hb_a/provider"] },
       preconditions: { historyStorage: "graft-managed", grantEpoch: 7, trackingScopeId: "ts_docs" },
     });
     expect(b.planDigest).toBe(a.planDigest);
@@ -52,8 +52,10 @@ describe("buildOperationPlan identity", () => {
     ["incarnation", { incarnationId: "wi_other" }],
     ["expiry", { expiresAt: "2026-06-19T02:00:00.000Z" }],
     ["precondition", { preconditions: { trackingScopeId: "ts_docs", grantEpoch: 8, historyStorage: "graft-managed" } }],
-    ["target set", { effects: { targets: ["hb_a/provider"], writeTargets: ["store/x"], targetRepoMutation: false, retainedArtifacts: [] } }],
-    ["target mutation", { effects: { targets: ["hb_a/provider", "hb_b/provider"], writeTargets: ["store/x"], targetRepoMutation: true, retainedArtifacts: [] } }],
+    ["target set", { effects: { targets: ["hb_a/provider"], writeTargets: ["hb_a/provider"], targetRepoMutation: false, retainedArtifacts: [] } }],
+    ["target mutation", { effects: { targets: ["hb_a/provider", "hb_b/provider"], writeTargets: ["hb_a/provider"], targetRepoMutation: true, retainedArtifacts: [] } }],
+    ["write targets", { effects: { targets: ["hb_a/provider", "hb_b/provider"], writeTargets: ["hb_b/provider"], targetRepoMutation: false, retainedArtifacts: [] } }],
+    ["retained artifacts", { effects: { targets: ["hb_a/provider", "hb_b/provider"], writeTargets: ["hb_a/provider"], targetRepoMutation: false, retainedArtifacts: ["art_1"] } }],
     ["residuals", { residualRecords: [{ kind: "consent-audit", retentionDays: 90, containsAbsolutePaths: false }] }],
   ] as const)("digest changes with %s", (_name, over) => {
     expect(built(over as Partial<OperationPlanInput>).planDigest).not.toBe(built().planDigest);
@@ -76,7 +78,7 @@ describe("serialize and parse", () => {
 
   it("refuses a plan whose body was altered after digesting", () => {
     const plan = built();
-    const forged = { ...plan, effects: { ...plan.effects, targets: ["hb_evil/provider"] } };
+    const forged = { ...plan, effects: { ...plan.effects, targets: ["hb_evil/provider"], writeTargets: ["hb_evil/provider"] } };
     const r = parseOperationPlan(serializeOperationPlan(forged));
     expect(r).toEqual({ ok: false, reason: "OPERATION_PLAN_STALE", detail: "digest-mismatch" });
   });
@@ -144,4 +146,44 @@ describe("input validation", () => {
       expect(buildOperationPlan(base({ operation, residualRecords: [] })).ok).toBe(true);
     },
   );
+});
+
+describe("residual record canonicalisation", () => {
+  const x = { kind: "audit", retentionDays: 30, containsAbsolutePaths: false };
+  const y = { kind: "audit", retentionDays: 30, containsAbsolutePaths: true };
+  const z = { kind: "backup", retentionDays: 5, containsAbsolutePaths: false };
+
+  it("is order-independent, including ties on kind and retention", () => {
+    expect(built({ residualRecords: [x, y] }).planDigest).toBe(built({ residualRecords: [y, x] }).planDigest);
+    expect(built({ residualRecords: [z, x, y] }).planDigest).toBe(built({ residualRecords: [x, y, z] }).planDigest);
+    expect(built({ residualRecords: [z, x] }).residualRecords).toEqual([x, z]);
+  });
+
+  it("deduplicates identical records", () => {
+    expect(built({ residualRecords: [x, x] }).planDigest).toBe(built({ residualRecords: [x] }).planDigest);
+  });
+});
+
+describe("strict plan shape", () => {
+  it("refuses unknown keys on parse rather than dropping them", () => {
+    const plan = built();
+    const top = parseOperationPlan(serializeOperationPlan({ ...plan, extra: 1 } as never));
+    expect(top.ok).toBe(false);
+    const eff = parseOperationPlan(serializeOperationPlan({ ...plan, effects: { ...plan.effects, extra: 1 } } as never));
+    expect(eff.ok).toBe(false);
+    if (!top.ok) expect(top.reason).toBe("MALFORMED_PLAN");
+  });
+
+  it("requires writeTargets to be a subset of targets", () => {
+    const r = buildOperationPlan(base({ effects: { targets: ["hb_a/provider"], writeTargets: ["z"], targetRepoMutation: false, retainedArtifacts: [] } }));
+    expect(r).toEqual({ ok: false, reason: "MALFORMED_PLAN", detail: "write-targets-not-subset" });
+  });
+
+  it("returns MALFORMED_PLAN for cyclic preconditions", () => {
+    const cyc: Record<string, unknown> = {};
+    cyc["self"] = cyc;
+    const r = buildOperationPlan({ ...base(), preconditions: cyc });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toBe("MALFORMED_PLAN");
+  });
 });

@@ -46,3 +46,19 @@ input order and re-parsed yields one digest).
 Digest is invariant under input ordering and parse round-trip; changes with any
 covered field (and not with approval); targets mismatch, expiry and tampering
 are refused; destructive plans without residual disclosure are rejected.
+
+## Entry-point and shape rules
+
+- `parseOperationPlan` is the only entry point for a plan that crossed a
+  process or storage boundary. `checkPlanFresh` and `verifyPlanTargets` trust
+  the `OperationPlan` object they receive and do not re-check the digest, so
+  callers (G5.2, G5.3) must obtain plans from `buildOperationPlan` or
+  `parseOperationPlan` only.
+- Parse refuses unknown top-level and `effects` keys (`MALFORMED_PLAN`), so a
+  plan is byte-identical on re-serialization or refused.
+- `writeTargets` must be a subset of `targets`: approval binds to the reviewed
+  target set, and a write outside it is `MALFORMED_PLAN`.
+- Residual records are sorted on the full record and deduplicated; the digest
+  does not depend on their input order or repetition.
+- Preconditions and approval are depth-bounded; a cyclic or too deep value is
+  `MALFORMED_PLAN`, never a thrown error.

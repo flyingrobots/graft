@@ -73,12 +73,16 @@ function sortedUnique(values: readonly string[]): string[] {
   return [...new Set(values)].sort((a, b) => Buffer.compare(utf8(a), utf8(b)));
 }
 
-function isCbor(value: unknown): value is CborValue {
+const MAX_CBOR_DEPTH = 64;
+
+/** Depth-bounded, so a cyclic or hostile structure is rejected instead of overflowing the stack. */
+function isCbor(value: unknown, depth = 0): value is CborValue {
+  if (depth > MAX_CBOR_DEPTH) return false;
   if (value === null || typeof value === "boolean" || typeof value === "string") return true;
   if (typeof value === "number") return Number.isSafeInteger(value);
-  if (Array.isArray(value)) return value.every(isCbor);
+  if (Array.isArray(value)) return value.every((v) => isCbor(v, depth + 1));
   if (typeof value === "object") {
-    return Object.getPrototypeOf(value) === Object.prototype && Object.values(value).every(isCbor);
+    return Object.getPrototypeOf(value) === Object.prototype && Object.values(value).every((v) => isCbor(v, depth + 1));
   }
   return false;
 }
@@ -128,6 +132,8 @@ export function buildOperationPlan(input: unknown): BuildResult {
   }
   if ([...targets, ...writeTargets, ...retainedArtifacts].some((s) => s === "")) return fail("MALFORMED_PLAN", "empty-string");
   if (targets.length === 0) return fail("EMPTY_TARGET_SET");
+  const targetSet = new Set(targets);
+  if (writeTargets.some((t) => !targetSet.has(t))) return fail("MALFORMED_PLAN", "write-targets-not-subset");
 
   if (residualRecords === undefined) {
     if (DESTRUCTIVE.has(operation)) return fail("RESIDUAL_DISCLOSURE_REQUIRED");
@@ -142,7 +148,10 @@ export function buildOperationPlan(input: unknown): BuildResult {
     }
     residualOut.push({ kind: r["kind"], retentionDays: r["retentionDays"] as number, containsAbsolutePaths: r["containsAbsolutePaths"] });
   }
-  residualOut.sort((a, b) => Buffer.compare(utf8(`${a.kind}\0${String(a.retentionDays)}`), utf8(`${b.kind}\0${String(b.retentionDays)}`)));
+  const residualKey = (r: ResidualRecord): string => `${r.kind}\0${String(r.retentionDays)}\0${r.containsAbsolutePaths ? "1" : "0"}`;
+  const residualSorted = [...new Map(residualOut.map((r) => [residualKey(r), r])).entries()]
+    .sort(([a], [b]) => Buffer.compare(utf8(a), utf8(b)))
+    .map(([, r]) => r);
 
   const body = {
     operation: operation as OperationKind,
@@ -157,7 +166,7 @@ export function buildOperationPlan(input: unknown): BuildResult {
       targetRepoMutation,
       retainedArtifacts: sortedUnique(retainedArtifacts),
     },
-    residualRecords: residualOut,
+    residualRecords: residualSorted,
   };
   const planDigest = computeDigest(body);
   return { ok: true, plan: { ...body, approval: approval as Record<string, CborValue>, planId: planIdFor(planDigest), planDigest } };
@@ -168,6 +177,14 @@ export function serializeOperationPlan(plan: OperationPlan): Uint8Array {
   return encodeCanonicalCbor(plan as unknown as CborValue);
 }
 
+const PLAN_KEYS = [
+  "operation", "workspaceId", "incarnationId", "createdAt", "expiresAt", "preconditions", "effects",
+  "residualRecords", "approval", "planId", "planDigest",
+];
+const EFFECT_KEYS = ["targets", "writeTargets", "targetRepoMutation", "retainedArtifacts"];
+const hasOnlyKeys = (o: Record<string, unknown>, keys: readonly string[]): boolean =>
+  Object.keys(o).every((k) => keys.includes(k));
+
 /** Decode, rebuild from the fields, and require the claimed digest and ID to match. */
 export function parseOperationPlan(bytes: Uint8Array): BuildResult {
   let decoded: CborValue;
@@ -177,6 +194,10 @@ export function parseOperationPlan(bytes: Uint8Array): BuildResult {
     return fail("MALFORMED_PLAN", "cbor");
   }
   if (!isRecord(decoded)) return fail("MALFORMED_PLAN");
+  const effects = decoded["effects"];
+  if (!hasOnlyKeys(decoded, PLAN_KEYS) || !isRecord(effects) || !hasOnlyKeys(effects, EFFECT_KEYS)) {
+    return fail("MALFORMED_PLAN", "unknown-key");
+  }
   const rebuilt = buildOperationPlan(decoded);
   if (!rebuilt.ok) return rebuilt;
   if (decoded["planDigest"] !== rebuilt.plan.planDigest || decoded["planId"] !== rebuilt.plan.planId) {
