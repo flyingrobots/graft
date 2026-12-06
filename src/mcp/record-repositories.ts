@@ -64,6 +64,7 @@ export interface ViewKey { readonly workspaceId: string; readonly viewId: string
 export interface HistoryBindingKey { readonly workspaceId: string; readonly historyBindingId: string }
 export interface HistoryStoreKey { readonly historyStoreId: string }
 export interface ObservationKey { readonly workspaceId: string; readonly observationId: string }
+export interface ConsentAuthorityKey { readonly workspaceId: string; readonly consentAuthorityRecordId: string }
 export interface OperationKey { readonly operationId: string }
 export interface ReceiptKey { readonly receiptId: string }
 
@@ -78,6 +79,8 @@ export interface RecordRepositories {
   readonly historyStoreClaims: MutableRepository<HistoryStoreKey, JsonObject>;
   readonly observations: MutableRepository<ObservationKey, JsonObject>;
   readonly operations: MutableRepository<OperationKey, JsonObject>;
+  /** Binding-authoritative consent, separate from the append-only audit receipts. */
+  readonly consentAuthorities: MutableRepository<ConsentAuthorityKey, JsonObject>;
   /** Append-only consent receipts: create and get only. */
   readonly receipts: KeyedRepository<ReceiptKey, JsonObject>;
   readonly exclusions: {
@@ -172,6 +175,11 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
       path: (k) =>
         `workspaces/${typedId("workspace", k.workspaceId)}/observations/${freeId("observation", k.observationId)}.json`,
       identity: (k) => ({ workspaceId: k.workspaceId, observationId: k.observationId }),
+    }),
+    consentAuthorities: build<ConsentAuthorityKey, JsonObject>(store, {
+      path: (k) =>
+        `workspaces/${typedId("workspace", k.workspaceId)}/consent-authority/${typedId("consentAuthority", k.consentAuthorityRecordId)}.json`,
+      identity: (k) => ({ workspaceId: k.workspaceId, consentAuthorityRecordId: k.consentAuthorityRecordId }),
     }),
     operations: build<OperationKey, JsonObject>(store, {
       path: (k) => `operations/${typedId("operationPlan", k.operationId)}.json`,

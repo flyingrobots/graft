@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { generateTypedId } from "../../../src/identity/id-codec.js";
-import { createConsentAuthority } from "../../../src/mcp/consent-authority.js";
+import { createConsentAuthority, type AuditReceipt } from "../../../src/mcp/consent-authority.js";
 import { createHistoryBindingService, type HistoryBindingInput } from "../../../src/mcp/history-binding.js";
 import { createRecordRepositories } from "../../../src/mcp/record-repositories.js";
 import { createRecordStore } from "../../../src/mcp/record-store.js";
@@ -54,7 +54,7 @@ describe("consent authority records", () => {
     consentAuthorityRecordId,
   });
 
-  const receipt = (consentAuthorityRecordId: string, over: Record<string, unknown> = {}) => ({
+  const receipt = (consentAuthorityRecordId: string, over: Record<string, unknown> = {}): AuditReceipt => ({
     receiptId: "cr_" + generateTypedId("view").slice(3, 20).replace(/[^a-z0-9]/g, "x"),
     workspaceId: ws,
     consentAuthorityRecordId,
@@ -62,7 +62,7 @@ describe("consent authority records", () => {
     retentionDays: 90,
     containsAbsolutePaths: false,
     ...over,
-  });
+  }) as AuditReceipt;
 
   it("grants an authority that reopens granted after a restart", async () => {
     const g = grantInput();
