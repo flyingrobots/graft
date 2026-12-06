@@ -37,7 +37,8 @@ did not observe. Nothing is cached and nothing is written to the target.
   (`scopeAuthorizes`, fail closed on globs and excludes), the workspace root is
   bound for the grant, and the incarnation is read before and after (a change
   discards the result). Receipt rule `workspace-routed-map`; the receipt
-  carries `source: "current-snapshot"` so it cannot be read as historical.
+  names that rule, and the map result carries `source: "current-snapshot"` so
+  it cannot be read as historical.
 - The directory is workspace-root-relative; the empty string names the root.
 - Output shapes are closed: strict guards reject unknown fields, inherited
   fields and non-string ids.

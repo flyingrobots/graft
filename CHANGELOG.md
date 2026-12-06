@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Current-snapshot map through a workspace view (internal, G3.7)**:
+  `mapThroughWorkspaceView` maps a directory beneath a `workspace-read` view
+  with the gates of the routed `safe_read` (view scope, grant binding,
+  incarnation checked before and after) and a receipt under rule
+  `workspace-routed-map`. Directories are enumerated through the opened root by
+  the new optional `BeneathRootOpener.listBeneath`, implemented race-safely on
+  Linux and macOS; each directory carries a watermark over its identity and
+  entries, and every directory is enumerated again after the walk so a change
+  during it is reported as `unstable` rather than as a coherent snapshot.
+  Symlinks and special entries are skipped, never read; depth, entry and file
+  bounds report `truncated`. Nothing is cached or written to the target. The
+  result is marked `current-snapshot`; the durable cache stays with G4.
+  Internal modules only; no public tool.
+
 - **History availability and corruption posture (internal, G6.9)**: a history
   binding record that breaks the binding model is now moved aside to a
   quarantine copy on read, and binding reads and creates fail closed on a

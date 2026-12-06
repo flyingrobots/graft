@@ -397,7 +397,7 @@ async function darwinOpener(rootPath: string, options: OpenRootOptions, maxBytes
       // Node cannot read a directory by descriptor here, so the names were read by path:
       // the held directory must still be what that path names, and the root must be intact.
       const after = await stat(anchored).catch(() => null);
-      if (after === null || after.dev !== identity.dev || after.ino !== identity.ino || !(await rootIntact())) {
+      if (after?.dev !== identity.dev || after.ino !== identity.ino || !(await rootIntact())) {
         refuse("ROOT_CHANGED", "the directory was replaced during enumeration");
       }
       return listingOf(identity, dirents);
