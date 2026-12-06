@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createOwnerTokenLock } from "../../../src/mcp/owner-token-lock.js";
 import {
+  RecordQuarantinedError,
   RecordGenerationConflictError,
   createRecordStore,
 } from "../../../src/mcp/record-store.js";
@@ -33,6 +34,42 @@ describe("record store", () => {
     // Takeover claims are kept until the stale-bound sweep, by design.
     return fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => !n.includes(".lock.takeover-")).sort() : [];
   }
+
+  describe("failClosedOnQuarantine (opt-in)", () => {
+    function corrupt(): string {
+      fs.mkdirSync(path.join(storeRoot, "a"), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(path.join(storeRoot, "a", "rec.json"), "{bad", { mode: 0o600 });
+      return path.join(storeRoot, "a");
+    }
+
+    it("reads a missing record with a quarantine sibling as quarantined, not absent", async () => {
+      const dir = corrupt();
+      const store = createRecordStore({ root: storeRoot });
+      expect((await store.read("a/rec.json", isCounter)).status).toBe("quarantined");
+      expect((await store.read("a/rec.json", isCounter)).status).toBe("absent");
+      const again = await store.read("a/rec.json", isCounter, { failClosedOnQuarantine: true });
+      expect(again.status).toBe("quarantined");
+      expect(files(dir).some((n) => n.includes(".quarantine."))).toBe(true);
+    });
+
+    it("refuses a create under the lock while a quarantine sibling exists, and writes nothing", async () => {
+      const dir = corrupt();
+      const store = createRecordStore({ root: storeRoot });
+      await store.read("a/rec.json", isCounter);
+      const before = files(dir);
+      await expect(
+        store.write("a/rec.json", { n: 1 }, { expectedGeneration: 0, failClosedOnQuarantine: true }),
+      ).rejects.toBeInstanceOf(RecordQuarantinedError);
+      expect(files(dir)).toEqual(before);
+    });
+
+    it("still allows recreation after quarantine when not opted in", async () => {
+      corrupt();
+      const store = createRecordStore({ root: storeRoot });
+      await store.read("a/rec.json", isCounter);
+      expect(await store.write("a/rec.json", { n: 1 }, { expectedGeneration: 0 })).toEqual({ generation: 1 });
+    });
+  });
 
   it("creates a record and reopens it from a fresh store with its generation", async () => {
     const first = createRecordStore({ root: storeRoot });
