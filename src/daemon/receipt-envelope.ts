@@ -64,6 +64,11 @@ export interface ReceiptRequest {
   readonly rule: string;
   /** Opened-root ID for a resolution receipt that has no scope of its own. */
   readonly rootId?: string;
+  /**
+   * For a view receipt under a multi-root grant: which of the grant roots the
+   * view sits under. It must be one of the grant roots, else not-granted.
+   */
+  readonly grantRoot?: string;
 }
 
 export interface ReceiptIssuerOptions {
@@ -141,8 +146,11 @@ export class ReceiptIssuer {
     const auth = this.options.sessions.authenticate(credential);
     if (!auth.ok) return auth;
     // The view does not name its root, so a multi-root grant is ambiguous: fail closed.
-    const [grantRoot, ...rest] = auth.grant.roots;
-    if (grantRoot === undefined || rest.length > 0) return NOT_GRANTED;
+    const [first, ...rest] = auth.grant.roots;
+    const grantRoot = request.grantRoot === undefined
+      ? (rest.length > 0 ? undefined : first)
+      : auth.grant.roots.find((root) => root === request.grantRoot);
+    if (grantRoot === undefined) return NOT_GRANTED;
     return {
       ok: true,
       receipt: this.build(request, auth.grant.grantId, {
