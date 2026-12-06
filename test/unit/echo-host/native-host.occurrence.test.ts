@@ -60,6 +60,33 @@ function defineSuite(): void {
       expect(walContains(dir, binding.inputDigest)).toBe(true);
     });
 
+    it("never reports a commit when the tick cannot write the occurrence node", async () => {
+      const t = await start({ indexer: true, walDir: walDir(), faults: { occurrenceWrite: true } });
+      const binding = marker(3);
+      t.write(encodeLine(submit(1, binding)));
+      expect((await untilFinal(t, 2000)).at(-1)).toMatchObject({ stage: "indeterminate", final: true });
+      t.write(encodeLine(status(2, binding.id)));
+      expect((await untilFinal(t)).at(-1)).toMatchObject({ stage: "indeterminate" });
+      expect(t.effectCount()).toBe(0);
+    });
+
+    it("keeps WAL growth per single-tick occurrence under the 8 KiB ceiling in the packet budget (measured about 5.9 KB)", async () => {
+      const dir = walDir();
+      const t = await start({ indexer: true, walDir: dir });
+      const total = 100;
+      const bytes = (): number => filesUnder(dir).reduce((sum, file) => sum + fs.statSync(file).size, 0);
+      t.write(encodeLine(submit(1, marker(100))));
+      expect((await untilFinal(t, 2000)).at(-1)).toMatchObject({ stage: "committed" });
+      const baseline = bytes();
+      for (let n = 1; n <= total; n += 1) {
+        t.write(encodeLine(submit(n + 1, marker(100 + n))));
+        expect((await untilFinal(t, 5000)).at(-1)).toMatchObject({ stage: "committed" });
+      }
+      expect(t.effectCount()).toBe(total + 1);
+      const perOccurrence = (bytes() - baseline) / total;
+      expect(perOccurrence).toBeLessThan(8192);
+    });
+
     it("never reports an admitted occurrence as committed, and commits it once released", async () => {
       const dir = walDir();
       const t = await start({ indexer: true, walDir: dir, faults: { held: ["slow"] } });

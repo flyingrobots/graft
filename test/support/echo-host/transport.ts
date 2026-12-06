@@ -33,6 +33,8 @@ export interface FaultPlan {
   readonly indeterminate?: readonly string[];
   /** Produces a response larger than `maxResponseBytes`. */
   readonly oversizeResponse?: readonly string[];
+  /** The occurrence node cannot be written, so the tick must not report a commit. */
+  readonly occurrenceWrite?: boolean;
 }
 
 export interface HostOptions {

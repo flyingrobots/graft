@@ -100,6 +100,10 @@ fn parse_hook(flag: &str, args: &mut impl Iterator<Item = String>, options: &mut
         options.hold_output = true;
         return true;
     }
+    if flag == "--fault-occurrence-write" {
+        package::fail_occurrence_write(true);
+        return true;
+    }
     if flag == "--fault-corrupt-package" {
         options.corrupt_package = true;
         return true;

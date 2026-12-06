@@ -92,8 +92,35 @@ impl Registered {
         Ok(handle.submission_id)
     }
 
-    /// Stages an admitted submission and ticks it to a decision.
+    /// How many occurrence nodes the committed worldline state holds.
+    pub fn occurrence_nodes(&self) -> usize {
+        let ty = make_type_id("graft.echo-host.occurrence");
+        self.host
+            .runtime()
+            .worldlines()
+            .get(&self.worldline)
+            .map(|frontier| {
+                let state = frontier.state();
+                state
+                    .store(&state.root().warp_id)
+                    .map(|store| store.iter_nodes().filter(|(_, n)| n.ty == ty).count())
+                    .unwrap_or(0)
+            })
+            .unwrap_or(0)
+    }
+
+    /// Stages an admitted submission and ticks it to a decision. A tick that
+    /// applied but left no new occurrence node is not a commit.
     pub fn settle(&mut self, submission: Submission) -> Settlement {
+        let before = self.occurrence_nodes();
+        let decision = self.decide(submission);
+        if decision == Settlement::Applied && self.occurrence_nodes() <= before {
+            return Settlement::Undecided;
+        }
+        decision
+    }
+
+    fn decide(&mut self, submission: Submission) -> Settlement {
         if self
             .host
             .admit_installed_contract_submission(submission)
@@ -135,8 +162,36 @@ fn occurrence_footprint(view: GraphView<'_>, scope: &NodeId) -> Footprint {
     footprint
 }
 
+/// Test hook: makes `record_occurrence` unable to write its node.
+#[cfg(feature = "test-hooks")]
+static FAIL_OCCURRENCE_WRITE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "test-hooks")]
+pub fn fail_occurrence_write(on: bool) {
+    FAIL_OCCURRENCE_WRITE.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn write_is_forced_to_fail() -> bool {
+    #[cfg(feature = "test-hooks")]
+    {
+        FAIL_OCCURRENCE_WRITE.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    #[cfg(not(feature = "test-hooks"))]
+    {
+        false
+    }
+}
+
 /// Writes the occurrence record with the effect, in the same tick commit.
+///
+/// A rule executor has no error channel, so a record that cannot be written
+/// leaves no node. `Registered::settle` reads the committed state back and
+/// never reports such a tick as applied.
 fn record_occurrence(view: &mut ExecutionGraphView<'_, '_>, scope: &NodeId, delta: &mut TickDelta) {
+    if write_is_forced_to_fail() {
+        return;
+    }
     let Some(vars) = record_occurrence_contract_vars(view, scope) else {
         return;
     };
@@ -270,5 +325,40 @@ mod tests {
             register(true, Storage::Memory),
             Err(RegistrationRefused)
         ));
+    }
+
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn vars(n: u8) -> RecordOccurrenceVars {
+        RecordOccurrenceVars {
+            occurrenceId: format!("occ-unit-{n}"),
+            repository: "repo".into(),
+            context: "ctx".into(),
+            operation: "op".into(),
+            basis: None,
+            inputDigest: "d".repeat(64),
+        }
+    }
+
+    #[test]
+    fn an_applied_tick_commits_the_occurrence_node() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut r = register(false, Storage::Memory).expect("registers");
+        assert_eq!(r.occurrence_nodes(), 0);
+        let s = r.admit(&vars(1)).expect("admits");
+        assert_eq!(r.settle(s), Settlement::Applied);
+        assert_eq!(r.occurrence_nodes(), 1);
+    }
+
+    #[test]
+    fn a_tick_that_cannot_write_the_node_is_not_reported_applied() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut r = register(false, Storage::Memory).expect("registers");
+        let s = r.admit(&vars(2)).expect("admits");
+        fail_occurrence_write(true);
+        let settled = r.settle(s);
+        fail_occurrence_write(false);
+        assert_eq!(settled, Settlement::Undecided);
+        assert_eq!(r.occurrence_nodes(), 0);
     }
 }

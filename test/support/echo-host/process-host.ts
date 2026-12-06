@@ -55,6 +55,7 @@ function argsFor(options: HostOptions, effectsFile: string): string[] {
   ] as const) {
     for (const name of names ?? []) args.push(flag, name);
   }
+  if (faults.occurrenceWrite === true) args.push("--fault-occurrence-write");
   return args;
 }
 

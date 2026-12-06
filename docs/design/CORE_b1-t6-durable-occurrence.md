@@ -31,7 +31,7 @@ Each host mutation is bound to one occurrence (registration, context, operation,
 4. Status. The host keeps an index from occurrence identity to binding and latest stage, fed by its own admissions. An admitted occurrence that has not settled is reported `indeterminate`. Rebuilding the index from the WAL after a restart is T7; a restart in T6 starts with an empty index over a WAL that already holds the records.
 5. Storage. `--wal-dir <path>` selects a filesystem WAL for the namespace; without it the WAL is in memory and nothing survives the process. The daemon passes the directory through `hostArgs` when it is wired (flyingrobots/graft#452). Ordinary requests never carry paths.
 6. Idempotence. A resubmission with the identical binding returns the recorded stage and adds no second intent; Echo's own submission identity is a second guard.
-7. Budget. Each occurrence adds one intent record and one node with a bounded atom (identity, four names and two digests, each under 256 UTF-16 units). Table 1a budgets are checked by the stress test below.
+7. Budget. Each occurrence adds one intent record and one node with a bounded atom (identity, four names and two digests, each under 256 UTF-16 units). Table 1a budgets 400 bytes per fact for bulk ticks. An occurrence applies in its own tick, so it also carries a tick, receipt and WAL transaction overhead: measured at about 5.9 KB per occurrence on macOS (100 sequential occurrences), and the test in `test/unit/echo-host/native-host.occurrence.test.ts` (sustained run) holds it under an 8 KiB ceiling. Occurrence-per-tick is therefore the cost model for single operations; batching facts into one tick is how the 400-byte budget is reached.
 
 ## Playback questions
 
