@@ -2,7 +2,19 @@
 //! protocol frames; diagnostics go to stderr and name outcomes only.
 
 mod frame;
+#[allow(
+    clippy::all,
+    dead_code,
+    non_snake_case,
+    unused_imports,
+    unused_variables
+)]
+mod generated {
+    #[rustfmt::skip]
+    pub mod contract;
+}
 mod host;
+mod package;
 mod protocol;
 
 use host::{Config, Host};
@@ -30,6 +42,8 @@ struct Options {
     hold_output: bool,
     #[allow(dead_code)]
     control_fd: Option<i32>,
+    #[allow(dead_code)]
+    corrupt_package: bool,
 }
 
 fn usage(message: &str) -> ! {
@@ -49,6 +63,7 @@ fn parse_args() -> Options {
         config: Config::default(),
         hold_output: false,
         control_fd: None,
+        corrupt_package: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -79,6 +94,10 @@ fn parse_args() -> Options {
 fn parse_hook(flag: &str, args: &mut impl Iterator<Item = String>, options: &mut Options) -> bool {
     if flag == "--hold-output" {
         options.hold_output = true;
+        return true;
+    }
+    if flag == "--fault-corrupt-package" {
+        options.corrupt_package = true;
         return true;
     }
     let Some(value) = args.next() else {
@@ -142,7 +161,19 @@ fn spawn_control(fd: i32, sender: mpsc::Sender<Event>) {
 }
 
 fn main() {
-    let options = parse_args();
+    let mut options = parse_args();
+    // Registration comes before any frame is read: a package that does not
+    // verify means no host, never a degraded one.
+    let registered = match package::register(options.corrupt_package_flag()) {
+        Ok(registered) => registered,
+        Err(_) => {
+            eprintln!("graft-echo-host: package registration refused");
+            exit(3);
+        }
+    };
+    if options.config.package.is_empty() {
+        options.config.package = registered.identity().to_string();
+    }
     let mut host = Host::new(options.config.clone());
     let (sender, receiver) = mpsc::channel();
     let input = sender.clone();
@@ -209,6 +240,19 @@ fn run_ready(host: &mut Host, pending: &mut std::collections::VecDeque<Command>,
             Some(Command::Pull(_)) => flush(host),
             Some(Command::Release(_)) => host.release(),
             None => return,
+        }
+    }
+}
+
+impl Options {
+    fn corrupt_package_flag(&self) -> bool {
+        #[cfg(feature = "test-hooks")]
+        {
+            self.corrupt_package
+        }
+        #[cfg(not(feature = "test-hooks"))]
+        {
+            false
         }
     }
 }
