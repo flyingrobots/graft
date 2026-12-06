@@ -142,10 +142,10 @@ describe("RepositoryRegistry", () => {
     fs.symlinkSync(repo, alias);
     const script = `
       import { RepositoryRegistry } from ${JSON.stringify(path.resolve("src/daemon/repository-registry.ts"))};
-      const r = new RepositoryRegistry({ stateDir: process.argv[1] });
-      console.log(r.register(process.argv[2]).namespace);
+      const r = new RepositoryRegistry({ stateDir: process.argv[2] });
+      console.log(r.register(process.argv[3]).namespace);
     `;
-    const scriptFile = path.join(root, "worker.ts");
+    const scriptFile = path.join(root, "worker.mts");
     fs.writeFileSync(scriptFile, script);
     const { spawn } = await import("node:child_process");
     const tsx = path.resolve("node_modules/.bin/tsx");
@@ -154,7 +154,10 @@ describe("RepositoryRegistry", () => {
         const child = spawn(tsx, [scriptFile, stateDir, target], { stdio: ["ignore", "pipe", "inherit"] });
         let out = "";
         child.stdout.on("data", (d: Buffer) => { out += d.toString(); });
-        child.on("exit", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`exit ${String(code)}`))));
+        child.on("exit", (code) => {
+          if (code === 0) resolve(out.trim());
+          else reject(new Error(`exit ${String(code)}`));
+        });
       });
     const results = await Promise.all([repo, alias, repo, alias, repo, alias].map(run));
     expect(new Set(results).size).toBe(1);

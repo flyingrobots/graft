@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Durable repository registry (internal, B1' T8)**: `RepositoryRegistry`
+  in `src/daemon/repository-registry.ts` maps each repository to exactly one
+  storage namespace, keyed by a registration id kept in the git common
+  directory rather than by path. Symlink aliases, subdirectories and linked
+  worktrees share a namespace, a relocated repository keeps it, independent
+  clones get separate ones, and a copied repository is refused. The registry
+  file `repository-registry.json` lives in the daemon state directory, is
+  written atomically under a lock, and a corrupt file fails closed. Unused by
+  host lifecycle (T9).
+
 - **Hardened repo-local reader (internal, G9.1)**: the repo-local store
   preflight now walks the whole store and refuses any symlink or special file
   (for example a symlinked `packed-refs`, `index`, `logs`, `objects/pack` or
