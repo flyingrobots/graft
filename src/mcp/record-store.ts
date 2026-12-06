@@ -46,6 +46,10 @@ export interface RecordStore {
     data: unknown,
     options: { readonly expectedGeneration: number; readonly failClosedOnQuarantine?: boolean },
   ): Promise<{ readonly generation: number }>;
+  /** Names of the entries in a store directory; an absent directory is empty. */
+  listNames(relDir: string): Promise<readonly string[]>;
+  /** Move a record aside under its lock, keeping the bytes. Absent records report absent. */
+  quarantine(relPath: string, reason: string): Promise<RecordReadResult<never>>;
 }
 
 /** A write was refused because the record is missing and a quarantined copy exists. */
@@ -270,6 +274,27 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
 
     async findQuarantine(relPath) {
       return quarantineSibling(resolveRecord(relPath).file);
+    },
+
+    async listNames(relDir: string): Promise<readonly string[]> {
+      const { file } = resolveRecord(relDir);
+      try {
+        return await fsp.readdir(file);
+      } catch (error: unknown) {
+        if (hasErrorCode(error, "ENOENT")) return [];
+        throw error;
+      }
+    },
+
+    async quarantine(relPath: string, reason: string): Promise<RecordReadResult<never>> {
+      const { file } = resolveRecord(relPath);
+      try {
+        await fsp.lstat(file);
+      } catch (error: unknown) {
+        if (hasErrorCode(error, "ENOENT")) return { status: "absent" };
+        throw error;
+      }
+      return withLock(file, () => quarantine(file, reason));
     },
 
     async write(relPath, data, { expectedGeneration, failClosedOnQuarantine }) {
