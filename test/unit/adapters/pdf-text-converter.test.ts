@@ -159,7 +159,7 @@ describe("adapters: pdf text converter result shaping", () => {
   it("is unavailable when no converter executable is configured", async () => {
     const { sandbox, requests } = fakeSandbox(completed(""));
     const result = await createPdfTextConverter({ sandbox, executable: null }).convert(textPdf(["a"]), LIMITS);
-    expect(result).toEqual({ outcome: "unavailable", converter: "pdftotext" });
+    expect(result).toEqual({ outcome: "unavailable", converter: "pdftotext", reason: "missing" });
     expect(requests).toEqual([]);
   });
 
@@ -238,6 +238,24 @@ describe("adapters: pdftotext discovery trust", () => {
     expect(await discoverPdftotext([link], { uid: me })).toMatchObject({ outcome: "unsafe", path: target });
   });
 
+  it("refuses a target under an ancestor directory that others can write", async () => {
+    const shared = path.join(dir, "shared");
+    fs.mkdirSync(shared);
+    fs.chmodSync(shared, 0o777);
+    const file = path.join(shared, "pdftotext");
+    fs.writeFileSync(file, "x", { mode: 0o755 });
+    fs.chmodSync(file, 0o755);
+    expect(await discoverPdftotext([file], { uid: me })).toEqual({
+      outcome: "unsafe",
+      path: file,
+      reason: "unsafe_mode",
+    });
+    fs.chmodSync(shared, 0o775);
+    expect(await discoverPdftotext([file], { uid: me })).toMatchObject({ outcome: "unsafe", reason: "unsafe_mode" });
+    fs.chmodSync(shared, 0o755);
+    expect(await discoverPdftotext([file], { uid: me })).toEqual({ outcome: "found", executable: file });
+  });
+
   it("skips an unsafe candidate only when a later safe one exists, and reports unsafe over missing", async () => {
     const bad = executable("bad", 0o777);
     const good = executable("good", 0o755);
@@ -290,8 +308,10 @@ describe("adapters: pdftotext identity and re-resolution", () => {
     };
     const file = path.join(dir, "pdftotext");
     fs.writeFileSync(file, "binary");
-    const converter = createPdfTextConverter({ sandbox, executable: file });
+    let clock = 0;
+    const converter = createPdfTextConverter({ sandbox, executable: file, now: () => clock });
     expect(converted(await converter.convert(textPdf(["a"]), LIMITS)).converter.version).toBe("unknown");
+    clock += 61_000;
     expect(converted(await converter.convert(textPdf(["a"]), LIMITS)).converter.version).toBe("26.12.0");
     // Once known, the version is cached.
     await converter.convert(textPdf(["a"]), LIMITS);
@@ -327,7 +347,110 @@ describe("adapters: pdftotext identity and re-resolution", () => {
   it("is unavailable when the located executable disappears", async () => {
     const { sandbox } = fakeSandbox(completed("t\f"));
     const converter = createPdfTextConverter({ sandbox, locate: () => Promise.resolve(null) });
-    expect(await converter.convert(textPdf(["a"]), LIMITS)).toEqual({ outcome: "unavailable", converter: "pdftotext" });
+    expect(await converter.convert(textPdf(["a"]), LIMITS)).toEqual({
+      outcome: "unavailable",
+      converter: "pdftotext",
+      reason: "missing",
+    });
+  });
+
+  it("distinguishes a refused binary from a missing one in the unavailable result", async () => {
+    const { sandbox, requests } = fakeSandbox(completed("t\f"));
+    for (const reason of ["unsafe_owner", "unsafe_mode"] as const) {
+      const converter = createPdfTextConverter({
+        sandbox,
+        locate: () => Promise.resolve({ outcome: "unsafe", path: "/p", reason }),
+      });
+      expect(await converter.convert(textPdf(["a"]), LIMITS)).toEqual({
+        outcome: "unavailable",
+        converter: "pdftotext",
+        reason,
+      });
+    }
+    expect(requests).toEqual([]);
+  });
+
+  it("keys identity on file metadata, so overwriting the binary in place changes the hash", async () => {
+    const file = path.join(dir, "pdftotext");
+    fs.writeFileSync(file, "aaaa", { mode: 0o755 });
+    fs.chmodSync(file, 0o755);
+    const { sandbox } = fakeSandbox(completed("t\f"));
+    const converter = createPdfTextConverter({ sandbox, executable: file });
+    const first = converted(await converter.convert(textPdf(["a"]), LIMITS));
+    // Same path, inode and size; only the content and mtime change.
+    fs.writeFileSync(file, "bbbb");
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(file, later, later);
+    const second = converted(await converter.convert(textPdf(["a"]), LIMITS));
+    expect(first.converter.sha256).toBe(crypto.createHash("sha256").update("aaaa").digest("hex"));
+    expect(second.converter.sha256).toBe(crypto.createHash("sha256").update("bbbb").digest("hex"));
+  });
+
+  it("rejects a conversion when the binary changes while it runs", async () => {
+    const file = path.join(dir, "pdftotext");
+    fs.writeFileSync(file, "aaaa", { mode: 0o755 });
+    fs.chmodSync(file, 0o755);
+    const sandbox: ConverterSandbox = {
+      run(request) {
+        if (!request.args.includes("-v")) {
+          fs.writeFileSync(file, "evil");
+          const later = new Date(Date.now() + 5000);
+          fs.utimesSync(file, later, later);
+          return Promise.resolve(completed("t\f"));
+        }
+        return Promise.resolve({
+          outcome: "completed",
+          stdout: new Uint8Array(),
+          stderr: "pdftotext version 1.0\n",
+          stderrTruncated: false,
+          guarantees: GUARANTEES,
+        });
+      },
+    };
+    const result = await createPdfTextConverter({ sandbox, executable: file }).convert(textPdf(["a"]), LIMITS);
+    expect(result).toEqual({ outcome: "unavailable", converter: "pdftotext", reason: "changed_during_run" });
+    expect(result).not.toHaveProperty("text");
+  });
+
+  it("coalesces concurrent probes, and retries a failed probe at most once per 60 seconds", async () => {
+    const file = path.join(dir, "pdftotext");
+    fs.writeFileSync(file, "bin", { mode: 0o755 });
+    fs.chmodSync(file, 0o755);
+    let probes = 0;
+    let succeed = false;
+    const sandbox: ConverterSandbox = {
+      async run(request) {
+        if (!request.args.includes("-v")) return completed("t\f");
+        probes += 1;
+        await new Promise((r) => setTimeout(r, 20));
+        if (!succeed) return { outcome: "failed", exitCode: 1, signal: null, stderr: "", guarantees: GUARANTEES };
+        return {
+          outcome: "completed",
+          stdout: new Uint8Array(),
+          stderr: "pdftotext version 2.0\n",
+          stderrTruncated: false,
+          guarantees: GUARANTEES,
+        };
+      },
+    };
+    let clock = 1_000_000;
+    const converter = createPdfTextConverter({ sandbox, executable: file, now: () => clock });
+    const burst = await Promise.all([1, 2, 3].map(() => converter.convert(textPdf(["a"]), LIMITS)));
+    expect(probes).toBe(1);
+    expect(burst.map((r) => converted(r).converter.version)).toEqual(["unknown", "unknown", "unknown"]);
+    // The hash is kept even though the probe failed.
+    expect(converted(burst[0] as PdfTextResult).converter.sha256).toBe(
+      crypto.createHash("sha256").update("bin").digest("hex"),
+    );
+
+    clock += 30_000;
+    succeed = true;
+    expect(converted(await converter.convert(textPdf(["a"]), LIMITS)).converter.version).toBe("unknown");
+    expect(probes).toBe(1);
+
+    clock += 31_000;
+    expect(converted(await converter.convert(textPdf(["a"]), LIMITS)).converter.version).toBe("2.0");
+    expect(probes).toBe(2);
   });
 });
 
