@@ -5,7 +5,6 @@ status: draft
 legend: CORE
 source_issue: flyingrobots/graft#313
 governing_decision: docs/adr/0001-structural-history-on-echo.md
-finalize_after: "P0-C (flyingrobots/graft#308)"
 ---
 
 # B1': the Graft Echo host
@@ -16,9 +15,7 @@ Background: [RFC 0001](../rfc/0001-structural-history-on-echo.md)
 Legend: CORE
 
 > [!IMPORTANT]
-> This packet cites the **ratified** edition of ADR 0001 (status accepted, ratified 2026-12-05), which lands on `main` through [flyingrobots/graft#326](https://github.com/flyingrobots/graft/pull/326). Until that merges, the ADR on this branch is the earlier unratified edition; where they differ, the ratified edition governs this packet.
->
-> This packet is a **draft**. ADR 0001 section 15 requires the production host design to be finalized only after the P0 gates settle. P0-A is decided and P0-B is rejected pending upstream work; P0-C ([flyingrobots/graft#308](https://github.com/flyingrobots/graft/issues/308)) has not run. Every numeric limit below is provisional until P0-C reports, and the task split is a proposal: none of the tasks is filed.
+> This packet is a **draft** awaiting maintainer approval. It cites ADR 0001 as ratified on 2026-12-05. P0-A is decided, P0-C has approved an operating envelope for Echo `d1701c13`, and P0-B is rejected pending upstream work. ADR 0001 section 15 finalizes the production host design once this packet is approved. The task split is a proposal: none of the tasks is filed.
 
 ## Contents
 
@@ -37,19 +34,35 @@ Legend: CORE
 
 ## Status of the inputs
 
-B1' depends on three P0 gates, and only one has a usable answer. Table 1 records each input as of 2026-12-05, so a reader can tell which parts of this packet rest on evidence and which on assumption.
+B1' depends on three P0 gates; two are settled and one waits on upstream work. Table 1 records each input as of 2026-12-05, so a reader can tell which parts of this packet rest on evidence and which on assumption.
 
 | Input | State | Effect on B1' |
 | --- | --- | --- |
 | P0-A, generated-package registration ([#306](https://github.com/flyingrobots/graft/issues/306)) | Decided yes, with the [section 8.1](../adr/0001-structural-history-on-echo.md#81-authorship) scope; reproducible registration on the chosen pin still to be shown | The host may enable `native_rule_bootstrap` only to install the generated package |
 | P0-B, governed graph read ([#307](https://github.com/flyingrobots/graft/issues/307)) | Reject at Echo `d1701c13`: installation refuses `graphReads` packages, and only outgoing-edge reads exist | Governed reads wait on [flyingrobots/echo#1439](https://github.com/flyingrobots/echo/issues/1439) (ruled: traversal in scope, with conditions) and [flyingrobots/echo#1440](https://github.com/flyingrobots/echo/issues/1440) (implementation, not started) |
-| P0-C, bulk and fork feasibility ([#308](https://github.com/flyingrobots/graft/issues/308)) | Not run | Frame, queue and batch limits and the fork-cost envelope are provisional |
+| P0-C, bulk and fork feasibility ([#308](https://github.com/flyingrobots/graft/issues/308)) | Approved: an operating envelope for Echo `d1701c13` (Table 1a) | Sets the host's batch, write-rate, recovery and sharding limits; strands stay lazy-only on this pin |
+| Strand count ([#325](https://github.com/flyingrobots/graft/issues/325)) | Decided: no strand-count limit; ADR 0001 amended | The host never caps strands by count; only typed exhaustion refuses |
 | Unbounded strands upstream | [echo#1404](https://github.com/flyingrobots/echo/issues/1404), [#1406](https://github.com/flyingrobots/echo/issues/1406), [#1407](https://github.com/flyingrobots/echo/issues/1407), [#1409](https://github.com/flyingrobots/echo/issues/1409); prerequisites [#1412](https://github.com/flyingrobots/echo/issues/1412), [#1418](https://github.com/flyingrobots/echo/issues/1418) | Typed resource-exhaustion refusal for strand allocation waits on these |
 | Legacy writer inventory ([report](../audit/2026-12-04_git-warp-sidecar-writer-inventory.md)) | Complete for the sidecar | Not a B1' input; it feeds B7. Listed so that no one reads it as a host prerequisite |
 
-_Table 1. Inputs to B1' on 2026-12-05. Only P0-A is settled; preparatory work can proceed, production host work waits for P0-C, and governed reads also wait for echo#1440._
+_Table 1. Inputs to B1' on 2026-12-05. P0-A and P0-C are settled; production host work waits only for this packet's approval, and governed reads also wait for echo#1440._
 
-The packet therefore designs the whole host, but only the protocol specification and its fake-backed conformance suite may start before the P0 gates settle; production host work waits for P0-C, and graph reads also wait for echo#1440.
+P0-C measured Echo `d1701c13` on an Apple M5 Pro shared machine and approved the envelope in Table 1a. The envelope describes what that pin supports; it is not a limit Graft imposes ([ADR section 5](../adr/0001-structural-history-on-echo.md#5-strands-retention-and-divergence)). It holds only at that pin and is re-measured when the pin moves.
+
+| Quantity | Envelope at Echo `d1701c13` |
+| --- | --- |
+| Facts per tick | 3,000 or fewer recommended; 30,000 hard |
+| State per WAL root | 100k nodes or fewer (about 0.5 GiB resident, about 110 MB of WAL, recovery within 6 s); larger repositories are sharded |
+| WAL growth | Budget 400 bytes per fact; Echo has no compaction yet |
+| Write rate | 100 operations per second or fewer per root, single writer (fsync-bound at about 110) |
+| Strands | Lazy only (D12); no eager per-context forks until [echo#1404](https://github.com/flyingrobots/echo/issues/1404), [#1406](https://github.com/flyingrobots/echo/issues/1406) and [#1407](https://github.com/flyingrobots/echo/issues/1407) land |
+| Recovery | Budget 65 µs per node; the host re-admits or reports `AcceptedPending` submissions |
+
+_Table 1a. The P0-C operating envelope, approved on 2026-12-05. The measurements use synthetic 64-byte facts, at most three repetitions, and no power-loss, concurrent-writer or multi-root tests._
+
+Two P0-C findings shape the host directly. A crash after WAL acknowledgement leaves the operation `AcceptedPending`, which Echo does not finish by itself, so the host re-admits or reports it (T7). Each retained fork clones the runtime and provenance, about 14 KB per source node, and the pin refuses the 65th fork recorded in a WAL root with an unrelated message; the host therefore allocates strands lazily and maps that refusal to a typed `exhausted` outcome rather than a count limit.
+
+The packet therefore designs the whole host. Only the protocol specification and its fake-backed conformance suite could land before P0-C settled; production host work waits for this packet's approval, and graph reads also wait for echo#1440.
 
 ## Hill
 
@@ -103,7 +116,7 @@ The response model gives every request exactly one terminal answer and every ref
 
 The first exchange is a `hello` in which the host reports its protocol version, its binary identity, the pinned Echo revision and the identity of the generated package it installed. TypeScript refuses to proceed if any of them differs from what the release expects ([ADR section 10](../adr/0001-structural-history-on-echo.md#10-distribution-and-compatibility)); there is no fallback. Stdout carries only protocol frames; diagnostics go to stderr and are subject to the confidentiality rules of [ADR section 6](../adr/0001-structural-history-on-echo.md#6-structural-observation-law).
 
-Limits are finite and declared in `hello`: maximum frame bytes, maximum requests in flight, maximum queued responses and maximum response bytes. When a limit is reached the host refuses with a typed `exhausted` outcome naming the limit; it never drops a frame silently. The values are provisional until P0-C.
+Limits are finite and declared in `hello`: maximum frame bytes, maximum requests in flight, maximum queued responses and maximum response bytes. When a limit is reached the host refuses with a typed `exhausted` outcome naming the limit; it never drops a frame silently. Batch and write-rate defaults stay inside Table 1a for the pinned Echo revision; frame and queue byte limits are set by T1 and checked by T2.
 
 ### Occurrence identity
 
@@ -213,13 +226,13 @@ Graph reads are not the only gate. [ADR section 11](../adr/0001-structural-histo
 
 | Wave | Starts when | Work |
 | --- | --- | --- |
-| Preparatory | Now | The protocol v1 specification and test vectors; the conformance suite against a TypeScript fake host |
-| Production host | P0-C settles and this packet is finalized | Native host skeleton, package registration, build check, occurrences and recovery, registry, host lifecycle, WAL lease, threat model, indexer role, read-only admission |
+| Preparatory | Now; the only tasks that could land before P0-C | The protocol v1 specification and test vectors; the conformance suite against a TypeScript fake host |
+| Production host | This packet is approved (P0-C has settled) | Native host skeleton, package registration, build check, occurrences and recovery, registry, host lifecycle, WAL lease, threat model, indexer role, read-only admission |
 | Governed reads | Additionally, echo#1440 lands and P0-B passes on its pin | Reference-count and dead-symbol queries, reading envelopes with real coverage, `StructuralReadingPort` backed by the host |
 
-_Table 6. When each part of B1' may start. Only the preparatory wave needs no P0 result; the production wave needs P0-C, and governed reads need echo#1440 as well._
+_Table 6. When each part of B1' may start. The preparatory wave needed no P0 result; the production wave needs the approved packet, and governed reads need echo#1440 as well._
 
-None of the production-host wave reads the graph, so once P0-C settles it does not wait for echo#1440. Its read surface is limited to what the installable subset already allows (node-atom reads) and to host status; it returns no structural answer, so no surface can mistake it for a governed graph read. When echo#1440 lands, P0-B is re-run on the new pin, and the read task is unblocked.
+None of the production-host wave reads the graph, so it does not wait for echo#1440. Its read surface is limited to what the installable subset already allows (node-atom reads) and to host status; it returns no structural answer, so no surface can mistake it for a governed graph read. When echo#1440 lands, P0-B is re-run on the new pin, and the read task is unblocked.
 
 ## Acceptance criteria
 
@@ -250,10 +263,10 @@ These questions check the design with a maintainer and with an agent before it i
 4. A read-only agent session connects. Does it cost a strand?
 5. Strand allocation hits real memory exhaustion. What does the agent receive, and what happens to existing strands?
 6. A release ships a host built against a different Echo pin. At what point does Graft refuse, and is there any fallback?
-7. Which parts of this packet change if P0-C finds fork cost grows with history?
+7. P0-C found that each fork clones the runtime and that the pin refuses the 65th fork in a WAL root. What does the 65th divergent context receive?
 8. A client sends a second request with an in-flight `requestId`. What happens to each request?
 
-_Answers are recorded in this section when the packet is finalized after P0-C._
+_Answers are recorded in this section when the packet is approved._
 
 ## Non-goals
 
@@ -269,7 +282,7 @@ B1' delivers a host that owns history safely; what the history says is later gat
 
 ## Proposed task split
 
-The tasks below each have one outcome, so Taskalisk can schedule and verify them independently. They are proposals for approval and are **not filed**. Table 8 lists them. "Packet" means this packet merged as a draft; "Final" means this packet finalized after P0-C ([#308](https://github.com/flyingrobots/graft/issues/308)) settles, which every production task requires under ADR sections [11](../adr/0001-structural-history-on-echo.md#11-verification-and-gate-settlement) and [15](../adr/0001-structural-history-on-echo.md#15-immediate-work).
+The tasks below each have one outcome, so Taskalisk can schedule and verify them independently. They are proposals for approval and are **not filed**. Table 8 lists them. "Packet" means this packet merged as a draft; "Final" means this packet approved now that P0-C ([#308](https://github.com/flyingrobots/graft/issues/308)) has settled, which every production task requires under ADR sections [11](../adr/0001-structural-history-on-echo.md#11-verification-and-gate-settlement) and [15](../adr/0001-structural-history-on-echo.md#15-immediate-work).
 
 | Id | Title | Outcome | Prerequisites |
 | --- | --- | --- | --- |
@@ -287,15 +300,15 @@ The tasks below each have one outcome, so Taskalisk can schedule and verify them
 | T11b | Enforce the host threat model | The endpoint is restricted to the owning user, and requests carrying WAL paths, package bytes or executable paths are refused. | T9, T11a |
 | T12 | Enforce the indexer role at host admission | Only the daemon's committed-history indexer path can mutate the base worldline; a client-supplied role is refused `unauthorized`. | T6, T9 |
 | T13a | Admit read-only sessions without strands | A read-only session never allocates a strand, and a divergent-context allocation is refused `unsupported`. | T12 |
-| T13b | Allocate strands lazily with typed exhaustion | Divergent contexts fork lazily at a published coordinate, keep it across reconnection, and are refused only as `exhausted`, with no count limit. | T13a; echo#1404, #1406, #1407, #1409, #1412, #1418; P0-C fork cost |
+| T13b | Allocate strands lazily with typed exhaustion | Divergent contexts fork lazily at a published coordinate, keep it across reconnection, and are refused only as `exhausted`, with no count limit. | T13a; echo#1404, #1406, #1407, #1409, #1412, #1418 |
 | T14 | Serve governed structural reads through the host | `StructuralReadingPort` answers reference-count and dead-symbol queries through installed `graphReads` packages with full reading envelopes. | T7, T12; echo#1440; P0-B re-run |
 
-_Table 8. Proposed B1' tasks. Only T1 and T2 may start now; every other task needs the finalized packet, T13b also needs the upstream strand work, and T14 needs echo#1440._
+_Table 8. Proposed B1' tasks. Only T1 and T2 could land before P0-C; every other task needs the approved packet, T13b also needs the upstream strand work, and T14 needs echo#1440._
 
 ```mermaid
 flowchart LR
     P[Packet] --> T1 --> T2 --> T3
-    F[Final: P0-C settled] --> T3
+    F[Final: packet approved] --> T3
     F --> T8
     F --> T11a
     T3 --> T4
@@ -315,22 +328,23 @@ flowchart LR
     U3[echo#1440 and P0-B re-run] --> T14
 ```
 
-_Figure 2. Dependencies among the proposed tasks. T1 and T2 run now as preparation; the finalized packet gates every production task, and the upstream blockers enter only at T13b and T14._
+_Figure 2. Dependencies among the proposed tasks. T1 and T2 run now as preparation; the approved packet gates every production task, and the upstream blockers enter only at T13b and T14._
 
-Filing these needs separate approval, and their Taskalisk edges are added once the upstream issues and P0-C are linked.
+Filing these needs separate approval, and their Taskalisk edges are added once the upstream issues are linked.
 
 ## Open questions resolved in this draft
 
-Writing the packet raised five questions that the inputs answer. Table 9 records each answer and its source so that a reviewer can check it.
+Writing the packet raised six questions that the inputs answer. Table 9 records each answer and its source so that a reviewer can check it.
 
 | Question | Resolution | Source |
 | --- | --- | --- |
 | What does "M03 scope" mean? | The RFC's item M03: a narrow `native_rule_bootstrap` exception, limited to installing the generated package | RFC 0001 M03; ADR section 8.1; #306 |
 | One runtime per repository, or per namespace? | Both: each registration maps to exactly one namespace and one host | ADR sections 4.1 and 4.2, D7 |
-| Is there a strand count limit, as the previous edition reported at 64? | No. Graft imposes none; only typed exhaustion refuses | ADR section 5 and D12 |
+| Is there a strand count limit, as the previous edition reported at 64? | No. Graft imposes none; only typed exhaustion refuses. The 64-fork ceiling P0-C measured is a property of the pin, reported as `exhausted` | ADR section 5 and D12; #325; #308 |
+| What limits does the host enforce on this pin? | The P0-C envelope in Table 1a, as defaults for Echo `d1701c13` | #308 |
 | Does the existing fake kernel transport serve as the conformance fake? | No. It models the earlier byte-level seam; a new fake implements this protocol | `src/adapters/fake-echo-kernel-transport.ts` |
-| Can B1' land before echo#1440? | Only partly. T1 and T2 start now; the production tasks start once P0-C settles; the gate stays open until T14 | P0-B findings on #307; ADR sections 8.3, 11 and 15 |
+| Can B1' land before echo#1440? | Only partly. T1 and T2 start now; the production tasks start once this packet is approved; the gate stays open until T14 | P0-B findings on #307; ADR sections 8.3, 11 and 15 |
 
 _Table 9. Resolved questions. Each answer cites the decision it rests on rather than a new choice._
 
-The remaining open question is P0-C: its measurements set the protocol limits and decide whether T13b's fork model holds, and the packet is finalized only after it reports.
+One decision remains open: maintainer approval of this packet, which finalizes it and unblocks T3 through T13a. T13b still waits on the upstream strand work and T14 on echo#1440.
