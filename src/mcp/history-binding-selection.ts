@@ -21,7 +21,7 @@ export interface BindingCandidate {
 export type BindingSelection =
   | { readonly status: "selected"; readonly rule: SelectionRule; readonly stale: boolean; readonly binding: HistoryBinding }
   | { readonly status: "ambiguous"; readonly code: "HISTORY_BINDING_AMBIGUOUS"; readonly candidates: readonly BindingCandidate[] }
-  | { readonly status: "unavailable"; readonly code: "HISTORY_UNAVAILABLE" }
+  | { readonly status: "unavailable"; readonly code: "HISTORY_UNAVAILABLE" | "HISTORY_CORRUPT" }
   | { readonly status: "none" };
 
 export interface BindingSelector {
@@ -31,17 +31,23 @@ export interface BindingSelector {
 const REQUEST_KEYS = new Set(["workspaceId", "historyBindingId", "trackingScopeId", "scope"]);
 
 const UNAVAILABLE: BindingSelection = { status: "unavailable", code: "HISTORY_UNAVAILABLE" };
+const CORRUPT: BindingSelection = { status: "unavailable", code: "HISTORY_CORRUPT" };
 const NONE: BindingSelection = { status: "none" };
 
-interface Entry { readonly binding: HistoryBinding; readonly usable: boolean; readonly frozen: boolean }
+interface Entry {
+  readonly binding: HistoryBinding;
+  readonly usable: boolean;
+  readonly frozen: boolean;
+  readonly corrupt: boolean;
+}
 
 function entryOf(result: HistoryQueryResult): Entry | "gone" | "quarantined" {
   switch (result.status) {
     case "absent": return "gone";
     case "quarantined": return "quarantined";
-    case "readable": return { binding: result.binding, usable: true, frozen: result.frozen };
-    case "unavailable":
-    case "corrupt": return { binding: result.binding, usable: false, frozen: true };
+    case "readable": return { binding: result.binding, usable: true, frozen: result.frozen, corrupt: false };
+    case "unavailable": return { binding: result.binding, usable: false, frozen: true, corrupt: false };
+    case "corrupt": return { binding: result.binding, usable: false, frozen: true, corrupt: true };
   }
 }
 
@@ -56,7 +62,7 @@ export function createBindingSelector(
 
   const chosen = (rule: SelectionRule, entry: Entry): BindingSelection => {
     if (!canSee(entry.binding)) return NONE;
-    if (!entry.usable) return UNAVAILABLE;
+    if (!entry.usable) return entry.corrupt ? CORRUPT : UNAVAILABLE;
     return { status: "selected", rule, stale: entry.frozen, binding: entry.binding };
   };
 
@@ -74,6 +80,10 @@ export function createBindingSelector(
       for (const key of Object.keys(request)) {
         if (!REQUEST_KEYS.has(key)) throw new Error(`Unknown selection field: ${key}`);
       }
+      // An inherited field is invisible to Object.keys but readable below: refuse it.
+      for (const key of REQUEST_KEYS) {
+        if (key in request && !Object.hasOwn(request, key)) throw new Error(`Inherited selection field: ${key}`);
+      }
       decodeTypedId(request.workspaceId, "workspace");
       if (request.historyBindingId === undefined && request.scope === undefined) {
         throw new Error("Selection needs an explicit binding or a scope");
@@ -90,7 +100,7 @@ export function createBindingSelector(
           workspaceId: request.workspaceId, historyBindingId: request.historyBindingId,
         }));
         if (entry === "gone") return NONE;
-        if (entry === "quarantined") return UNAVAILABLE;
+        if (entry === "quarantined") return CORRUPT;
         return chosen("explicit", entry);
       }
 
@@ -106,7 +116,7 @@ export function createBindingSelector(
       // Reading moves an untrusted record aside, so list again to see what was quarantined meanwhile.
       quarantined = quarantined || (await repos.historyBindingIds(request.workspaceId)).quarantined.length > 0;
       // A record that cannot be read could have changed the answer: fail closed.
-      if (quarantined) return UNAVAILABLE;
+      if (quarantined) return CORRUPT;
 
       // Rule 2: exact match, by tracking scope or by provably equivalent scope.
       const exact = entries.filter((e) =>

@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
+import { readRetentionCachePolicy, type CachePolicy } from "../cache/cache-policy.js";
 import { encodeCanonicalCbor, type CborValue } from "../echo/canonical-cbor.js";
 
 /** The identity version `deriveWorkspaceId` hashes; changing it changes every derived workspace ID. */
@@ -38,7 +39,7 @@ export interface WorkspaceRegistryPaths {
 }
 
 export interface WorkspaceRegistryRetention {
-  readonly cachePolicy: "derived-content";
+  readonly cachePolicy: CachePolicy;
   readonly workspaceBudgetBytes: number;
   readonly ttlDays: number;
 }
@@ -176,7 +177,7 @@ function isInstallationId(value: unknown): value is string {
 
 function isRetention(value: unknown): value is WorkspaceRegistryRetention {
   return isRecord(value)
-    && value["cachePolicy"] === "derived-content"
+    && readRetentionCachePolicy(value) !== undefined
     && typeof value["workspaceBudgetBytes"] === "number"
     && Number.isFinite(value["workspaceBudgetBytes"])
     && typeof value["ttlDays"] === "number"

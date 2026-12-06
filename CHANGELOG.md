@@ -20,6 +20,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `expectedGeneration` fence, and startup reconcile now recognizes resume
   operations. Internal modules only; no public tool or CLI yet.
 
+||||||| 2296df64
+- **History availability and corruption posture (internal, G6.9)**: a history
+  binding record that breaks the binding model is now moved aside to a
+  quarantine copy on read, and binding reads and creates fail closed on a
+  quarantine sibling, so a quarantined binding reads as quarantined (never as
+  "tracking required") and its ID cannot be re-activated, across restarts.
+  New `markReadable` recovers `unavailable` to `readable` without touching
+  lifecycle and refuses corruption; new `assess` applies a store health probe
+  (a throwing or unknown probe counts as `unavailable`, and a probe never
+  recovers a corrupt binding). Binding selection now returns
+  `HISTORY_CORRUPT` for corrupt and quarantined bindings and keeps
+  `HISTORY_UNAVAILABLE` for unavailable ones, and rejects inherited request
+  fields. Internal modules only; no public tool.
+
+- **Repo-local track plan (internal, G9.4)**: `buildRepoLocalTrackPlan` plans
+  repo-local portable history. It accepts only a scope the G9.3 guard proves is
+  the full worktree, requires a closed explicit consent object, and lists the
+  exact paths it would write (`.graft/manifest.json`,
+  `.graft/history/<binding>/provider`, and the managed binding record) with
+  `targetRepoMutation` true. Its approval scope is `enable_repo_local_history`,
+  so a managed tracking approval does not match. `authorizeRepoLocalTrackPlan`
+  requires a live grant holding `workspace-mutate-target` for the plan's
+  workspace. `buildTrackPlan` still refuses repo-local storage. Internal
+  modules only; nothing creates the manifest or binding yet (G9.5).
+
+- **Cache policy backend (internal, G4.3)**: a workspace's
+  `retention.cachePolicy` now decides durable derived caching through
+  `createPolicyCache`. `derived-content` stores outlines, documents and maps;
+  `metadata-only` and `no-store` write and serve nothing, including artifacts
+  stored earlier under a wider policy. An unregistered workspace or an unknown
+  policy resolves to `no-store`, a quarantined metadata record is reported
+  rather than defaulted, and an artifact with a sensitive input (`.env`,
+  `.pem`, `.key`, `credentials.*`) is never stored or served under any policy.
+  Raw reads have no cache kind and are never cached.
 - **Feature coverage requirements (internal, G7.4)**: every history feature
   (`dead-symbol`, `never-referenced`, `structural-churn`, `symbol-history`,
   `file-history`) declares the spatial and temporal coverage it needs.
@@ -493,6 +527,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   lane instead of a `(repoId, writerId)` key and worktree root.
 
 ### Fixed
+
+- **Rollback restore fence (internal, #473)**: `rollbackManagedStore` now
+  journals `rolling-back` before restoring records, and opens refuse while it
+  is in that state, so a crash mid-restore can no longer leave the store
+  reporting the newer major over older-shaped records; a retry finishes the
+  rollback. An opener stalled inside `apply` that loses its marker
+  compare-and-set to a rollback restores the journaled backups instead of
+  leaving migrated records behind.
 
 - **Docker test image git pin**: the `Dockerfile` installs `git~2.54` instead of
   `git=2.54.0-r0`. Alpine stopped serving `2.54.0-r0` after `2.54.1-r0` landed,
