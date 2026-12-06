@@ -28,6 +28,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   executor and now stamps its plans with an approval scope and audience so a
   host token can bind to them. Internal modules only; no public tool.
 
+- **Replacement detection (internal, G8.6)**: `createReplacementDetector`
+  compares a workspace's recorded incarnation evidence with what a caller
+  observes at the location and persists a confirmed, suspect, replaced or
+  unknown posture. Only a fingerprint mismatch is strong enough to say
+  `replaced` (reported as `WORKSPACE_REPLACED`); conflicting evidence is
+  `suspect`; missing or absent evidence is `unknown`. Only `confirmed` allows
+  durable cache or history attachment. Detection never raises trust, so
+  `suspect` and `replaced` stay put until an explicit reset or relink, and
+  concurrent detectors converge on the most cautious posture. A missing or
+  quarantined record blocks attachment and writes nothing. Observed evidence is
+  copied once as plain data and refuses unknown, inherited, accessor and
+  non-string fields. Internal modules only; no public tool.
+
+- **Historical rename boundaries (internal, G7.6)**: `truncateLineage` cuts a
+  rename or copy lineage at the first path that is not provably inside both
+  the request view and the binding's tracking scope, or that the current deny
+  policy refuses. Older segments are dropped even if visible again, so a hidden
+  hop is never bridged. The result is only the visible segments and a
+  `complete` or `partial` timeline: no hidden path, reason or omitted count.
+  Inputs are snapshotted as plain data (accessor, inherited, unknown and
+  non-string fields refused). Internal module only; tool adapters are G7.8.
+
+- **Session-bound maintenance (internal, G6.6)**: a history binding
+  registered `session-bound` is updated only while one authorized session
+  holds it. `createSessionMaintenance` opens a session (one live session per
+  binding; a different live session is refused, the same one renews), closes
+  it, and applies history updates only for the open, unexpired session, with
+  the authorization decided by compare-and-set on the session record so a
+  concurrent close wins. No session, a closed, expired or different session,
+  or a `durable-grant` registration refuses the update and leaves history
+  frozen but readable. Session, registration and binding records fail closed
+  on quarantine and must match their key. Internal modules only; no public
+  tool.
+
+- **Advisory reminder throttle (internal, G10.2)**: `createAdvisoryThrottle`
+  rate-limits G10.1 advisory guidance. An eligible outline or refusal reminds
+  once per session and governance reason, up to a per-session cap (default 5),
+  and the limit survives a restart because it lives in a managed record.
+  Concurrent callers get exactly one reminder. A quarantined state record
+  suppresses reminders (`STATE_QUARANTINED`) and is never recreated; other
+  state failures suppress them too (`STATE_UNAVAILABLE`). Nothing in advisory
+  mode blocks a read. The hooks are not wired to it yet. Internal module only.
+
 - **Indexer role at host admission (internal, B1' T12)**: `HostSupervisor`
   now launches every native host as the indexer itself and splits the two
   origins in front of the one connection. `request` is the session path and
