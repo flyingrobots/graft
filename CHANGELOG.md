@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Durable repository registry (internal, B1' T8)**: `RepositoryRegistry`
+  in `src/daemon/repository-registry.ts` maps each repository to exactly one
+  storage namespace, keyed by a registration id kept in the git common
+  directory rather than by path. Symlink aliases, subdirectories and linked
+  worktrees share a namespace, a relocated repository keeps it, independent
+  clones get separate ones, and a copied repository is refused. The registry
+  file `repository-registry.json` lives in the daemon state directory, is
+  written atomically under a lock, and a corrupt file fails closed. Unused by
+  host lifecycle (T9).
+
 - **Graft Echo host protocol v1 schema (internal, B1' T1)**: JSON Schema
   2020-12 (`schemas/graft-echo-host.v1.schema.json`) and JSON Lines vectors
   for `graft-echo-host/1`: the envelope, `hello` limits, response stages, and
