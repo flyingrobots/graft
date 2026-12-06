@@ -61,6 +61,7 @@ describe("scoped-directory fallback", () => {
     expect(narrow.kind).toBe("scoped-directory-workspace");
     expect(broad).toEqual({
       kind: "authorized-discovered-git-workspace",
+      rootId: docsGrant.rootId,
       locator: { above: 1 },
     });
   });
@@ -73,6 +74,7 @@ describe("authorized Git discovery", () => {
 
     expect(outcome).toEqual({
       kind: "authorized-discovered-git-workspace",
+      rootId: docsGrant.rootId,
       locator: { within: "root", path: "" },
     });
     expect(probe.asked).toEqual(["root:src/deep/dir", "root:src/deep", "root:src", "root:"]);
@@ -83,6 +85,7 @@ describe("authorized Git discovery", () => {
     const outcome = await resolveWorkspace({ grant: docsGrant, startPath: "vendor/lib/src" }, probe);
     expect(outcome).toEqual({
       kind: "authorized-discovered-git-workspace",
+      rootId: docsGrant.rootId,
       locator: { within: "root", path: "vendor/lib" },
     });
   });
@@ -94,7 +97,7 @@ describe("authorized Git discovery", () => {
     expect(probe.asked).not.toContain("above:2");
 
     const two = await resolveWorkspace({ grant: { ...docsGrant, metadataAbove: 2 } }, probe);
-    expect(two).toEqual({ kind: "authorized-discovered-git-workspace", locator: { above: 2 } });
+    expect(two).toEqual({ kind: "authorized-discovered-git-workspace", rootId: docsGrant.rootId, locator: { above: 2 } });
   });
 
   it("treats a submodule whose git dir is inside the grant as a repository", async () => {

@@ -107,8 +107,9 @@ function isTyped(v: unknown, kind: IdKind): boolean {
 function isIso(v: unknown): v is string {
   return typeof v === "string" && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v;
 }
+/** A root is workspace-relative; "" is the workspace root (a repository-wide binding). */
 function isRelativeRoot(v: unknown): boolean {
-  if (typeof v !== "string" || v === "" || v.startsWith("/") || v.includes("\\") || v.includes("\0")) return false;
+  if (typeof v !== "string" || v.startsWith("/") || v.includes("\\") || v.includes("\0")) return false;
   return !v.split("/").some((part) => part === "..");
 }
 function isGlobList(v: unknown): v is readonly string[] {
