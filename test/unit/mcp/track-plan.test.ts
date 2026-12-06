@@ -157,7 +157,7 @@ describe("scanWorkspaceFiles", () => {
     fs.writeFileSync(path.join(root, "docs/a.md"), "hello");
     fs.writeFileSync(path.join(root, "docs/sub/b.md"), "hi");
   });
-  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+  afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
 
   it("lists regular files with sizes, sorted, using forward slashes", () => {
     const r = scanWorkspaceFiles(root);
@@ -197,7 +197,7 @@ describe("scanWorkspaceFiles", () => {
 describe("track plan with the history binding", () => {
   let root: string;
   beforeEach(() => { root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graft-tp-store-"))); });
-  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+  afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
 
   it("survives serialization, writes nothing, and drives an activation that reopens", async () => {
     const storeRoot = path.join(root, "home");
