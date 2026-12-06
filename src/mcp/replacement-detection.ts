@@ -54,7 +54,7 @@ function copyEvidence(value: unknown): IncarnationEvidence {
   for (const key of Reflect.ownKeys(descriptors)) {
     const descriptor = descriptors[key as string];
     if (typeof key !== "string" || !(FIELDS as readonly string[]).includes(key)) throw new TypeError("Unknown evidence field");
-    if (descriptor === undefined || !("value" in descriptor) || typeof descriptor.value !== "string") {
+    if (descriptor === undefined || typeof descriptor.value !== "string") {
       throw new TypeError("Evidence fields must be string data properties");
     }
     out[key] = descriptor.value;
@@ -124,7 +124,6 @@ export function createReplacementDetector(options: ReplacementDetectorOptions): 
       if (current.status === "quarantined") return blocked("unknown", "incarnation record quarantined");
 
       const recordedStatus = current.data.incarnationStatus;
-      if (recordedStatus === "replaced") return present("replaced", "", workspaceId, incarnationId);
       const seen = classifyIncarnationEvidence(current.data.evidence, observed);
       const target: IncarnationStatus =
         recordedStatus === "unknown" && seen.status === "confirmed" ? "confirmed"

@@ -41,6 +41,10 @@ describe("classifyIncarnationEvidence", () => {
     expect(classifyIncarnationEvidence(RECORDED, null).status).toBe("unknown");
     expect(classifyIncarnationEvidence(RECORDED, { canonicalRoot: RECORDED.canonicalRoot }).status).toBe("unknown");
     expect(classifyIncarnationEvidence({ canonicalRoot: "/work/graft" }, { ...RECORDED }).status).toBe("unknown");
+    expect(classifyIncarnationEvidence({ canonicalRoot: "/work/graft" }, { canonicalRoot: "/work/graft" }).status).toBe("unknown");
+    expect(
+      classifyIncarnationEvidence({ canonicalRoot: "/w", repositoryFingerprint: "a" }, { canonicalRoot: "/w" }).status,
+    ).toBe("unknown");
   });
   it("is suspect when the fingerprint matches but another signal conflicts", () => {
     expect(classifyIncarnationEvidence(RECORDED, { ...RECORDED, gitCommonDir: "/elsewhere/.git" }).status).toBe("suspect");
