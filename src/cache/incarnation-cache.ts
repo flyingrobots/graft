@@ -70,13 +70,13 @@ function checkArtifactId(id: string): void {
   if (!ARTIFACT_ID.test(id)) throw new RangeError("Malformed artifact id");
 }
 
-function artifactPath(workspaceId: string, incarnationId: string, kind: CacheKind, artifactId: string): string {
+export function artifactPath(workspaceId: string, incarnationId: string, kind: CacheKind, artifactId: string): string {
   decodeTypedId(workspaceId, "workspace");
   decodeTypedId(incarnationId, "incarnation");
   return `workspaces/${workspaceId}/incarnations/${incarnationId}/cache/${kind}/${artifactId}.json`;
 }
 
-function storedGuard(workspaceId: string, incarnationId: string, artifactId: string) {
+export function storedGuard(workspaceId: string, incarnationId: string, artifactId: string) {
   return (value: unknown): value is StoredArtifact => {
     if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
     const keys = Object.keys(value);

@@ -21,6 +21,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   accessor properties, so a stateful getter cannot change an admitted kind.
   Internal modules only; no public tool.
 
+- **Exact cache prune (internal, G5.6)**: `createCachePruner` plans a prune of
+  incarnation cache artifacts without deleting anything, then commits the
+  reviewed plan through the mutation journal so the commit deletes exactly the
+  reviewed set. A target that vanished or changed generation, a moved fence, an
+  expired plan or a plan that is not a well-formed prune refuses with no
+  deletion, and an artifact created after planning is never deleted. A retried
+  commit replays the stored result, concurrent commits of one key delete once,
+  and a restart mid-commit rolls forward to the reviewed set, aborts, or
+  quarantines. Quarantined artifacts and a quarantined fence fail closed.
+  `artifactPath` and `storedGuard` are now exported from the incarnation
+  cache. Not wired to a tool or CLI yet.
+- **Repo-local initialize and bind (internal, G9.5)**: `createRepoLocalInitService`
+  turns an approved G9.4 repo-local plan into a portable `.graft/manifest.json`
+  (store ID and provider only, no workspace ID or host path), the provider
+  directory, and a local binding record, as one journaled, idempotent
+  operation. It checks the plan's exact write targets, then a live
+  `workspace-mutate-target` grant, before writing anything. The manifest is
+  published exclusively (a rival initializer cannot overwrite it), a different
+  or malformed manifest is never adopted, symlinked or foreign-owned target
+  directories are refused, and the binding record is written last so a crash
+  leaves a retryable state that `reconcile` resolves. Binding records are
+  read by key, fail closed on quarantine, and must match their key. Internal
+  module only; no public tool.
+
 - **Current-snapshot map through a workspace view (internal, G3.7)**:
   `mapThroughWorkspaceView` maps a directory beneath a `workspace-read` view
   with the gates of the routed `safe_read` (view scope, grant binding,
