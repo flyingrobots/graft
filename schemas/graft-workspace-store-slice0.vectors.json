@@ -302,7 +302,7 @@
         },
         "workspaceView": {
           "id": "wv_m7jeqxqjuui2cy76k4kl5l3ie4",
-          "root": "docs/"
+          "root": "/repo/docs"
         }
       },
       "forbiddenOutputFields": [

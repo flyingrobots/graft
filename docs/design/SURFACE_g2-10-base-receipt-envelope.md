@@ -22,7 +22,7 @@ never discloses more than the caller's grant allows.
 - Envelope fields: `schemaVersion: 1`, `receiptId` (`rct_` + 128 random bits,
   unguessable), `operationId` (caller supplied), `resourceScope`,
   `workspace`, `workspaceView`, `incarnation`, `visibilityContext`, `policy`
-  (`decision`, `rule`, `grantId`), `runtime`, `redaction` (always `"host-paths-redacted"`), `resolution`.
+  (`decision`, `rule`, `grantId`), `runtime`, `redaction` (always `"host-paths-redacted"`: host paths outside the grant are redacted; `workspaceView.root` is the absolute authorized view root, the grant root joined with the view root), `resolution`.
 - `forView`: `resourceScope` is `workspace-view`. The visibility context comes
   from the live `WorkspaceViewRegistry.open`. The workspace ID is disclosed (it
   is part of the contract vector); the workspace root never is: `root: null`,

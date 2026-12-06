@@ -8,8 +8,8 @@ import { ReceiptIssuer, type ReceiptRuntime } from "../../../src/daemon/receipt-
 
 const WS = "ws_4ryqae2e6yt3ihteu43qq35fzu";
 const DOCS = { root: "docs/", include: ["**/*"], exclude: [] };
-const GRANT_ROOT = "/work/docs";
-const PARENT_ROOT = "/work";
+const GRANT_ROOT = "/repo";
+const VIEW_ROOT = "/repo/docs";
 
 function setup(runtime: ReceiptRuntime = "daemon") {
   let now = 1_000_000;
@@ -53,7 +53,7 @@ describe("view receipts", () => {
     expect(r.runtime).toBe("daemon");
     expect(r.workspace).toEqual({ id: WS, root: null, rootDisclosure: "redacted" });
     expect(r.redaction).toBe("host-paths-redacted");
-    expect(r.workspaceView).toEqual({ id: viewId, root: "docs/" });
+    expect(r.workspaceView).toEqual({ id: viewId, root: VIEW_ROOT });
     expect(r.resolution).toEqual({ kind: "workspace-view" });
   });
 
@@ -70,12 +70,22 @@ describe("view receipts", () => {
     for (const vector of vectors.receiptRedactionVectors) {
       expect(result.receipt.workspace).toEqual(vector.output.workspace);
       expect(result.receipt.workspaceView).toEqual({ ...(vector.output.workspaceView as object), id: viewId });
+      expect(result.receipt.workspaceView?.root).toBe(VIEW_ROOT);
       const text = JSON.stringify(result.receipt);
       for (const field of vector.forbiddenOutputFields) expect(text).not.toContain(field);
     }
     const text = JSON.stringify(result.receipt);
-    for (const hostPath of [GRANT_ROOT, PARENT_ROOT, "/repo"]) expect(text).not.toContain(hostPath);
+    expect(text).not.toContain(`"${GRANT_ROOT}"`);
+    expect(text).not.toContain(`${GRANT_ROOT}/.git`);
     expect(text).not.toContain(g.credential);
+  });
+
+  it("discloses the absolute authorized view root, not the parent", () => {
+    const { issuer, viewId, grant } = setup();
+    const g = grant([viewId]);
+    const result = issuer.forView(g.credential, viewId, { operationId: "op_1", rule: "r" });
+    expect(result.ok && result.receipt.workspaceView?.root).toBe(VIEW_ROOT);
+    expect(result.ok && result.receipt.workspace?.root).toBeNull();
   });
 
   it("carries no path-bearing field beyond the contracted ones", () => {
@@ -86,7 +96,8 @@ describe("view receipts", () => {
     if (!result.ok) return;
     const pathKeys: string[] = [];
     const walk = (value: unknown, trail: string): void => {
-      if (typeof value === "string" && (value.startsWith("/") || value.includes("\\"))) pathKeys.push(trail);
+      const authorized = (v: string) => v === VIEW_ROOT || v.startsWith(`${VIEW_ROOT}/`);
+      if (typeof value === "string" && (value.startsWith("/") || value.includes("\\")) && !authorized(value)) pathKeys.push(trail);
       if (value !== null && typeof value === "object") {
         for (const [key, child] of Object.entries(value)) walk(child, `${trail}.${key}`);
       }

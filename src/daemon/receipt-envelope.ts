@@ -7,6 +7,7 @@
 // See docs/design/SURFACE_g2-10-base-receipt-envelope.md.
 
 import * as crypto from "node:crypto";
+import * as path from "node:path";
 import { objectOnlyReceiptFields, OpenedResourceTable, FileObjectHandle, OpenedRoot } from "../operations/opened-resource.js";
 import type { OpenedRootScope, FileObjectScope } from "../operations/opened-resource.js";
 import type { WorkspaceResolution } from "./repository-discovery.js";
@@ -50,6 +51,7 @@ export interface BaseReceipt {
   readonly policy: { readonly decision: "allowed"; readonly rule: string; readonly grantId: string };
   readonly runtime: ReceiptRuntime;
   /** Posture: no host path, credential or parent root is carried. */
+  /** Host paths outside the session grant are redacted; the authorized view root is disclosed as an absolute path. */
   readonly redaction: "host-paths-redacted";
   readonly resolution: ReceiptResolution;
 }
@@ -136,7 +138,7 @@ export class ReceiptIssuer {
       receipt: this.build(request, auth.grant.grantId, {
         resourceScope: { kind: "workspace-view", workspaceId: described.workspaceId, workspaceViewId: viewId },
         workspace: { id: described.workspaceId, root: null, rootDisclosure: "redacted" },
-        workspaceView: { id: viewId, root: described.root },
+        workspaceView: { id: viewId, root: path.join(auth.grant.roots[0] ?? "", described.root).replace(/\/+$/, "") },
         visibilityContext: described.visibilityContext,
         resolution: { kind: "workspace-view" },
       }),
