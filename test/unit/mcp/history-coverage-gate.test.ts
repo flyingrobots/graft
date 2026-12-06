@@ -128,6 +128,30 @@ describe("requireFeatureCoverage", () => {
     expect(typeof (r as unknown as { feature: unknown }).feature).toBe("string");
   });
 
+  it("projects a covered assessment to named fields and drops assessor extras", async () => {
+    await make(ALL);
+    const real = createSelectionAssessor(open().selector);
+    const noisy: SelectionAssessor = {
+      async assess(req) {
+        const a = await real.assess(req);
+        return { ...a, leaked: "x", coverage: { ...(a as { coverage: object }).coverage, secret: 1 } } as never;
+      },
+    };
+    const r = await gate("dead-symbol", ALL, {}, noisy);
+    expect(r.status).toBe("covered");
+    const assessment = (r as unknown as { assessment: Record<string, unknown> }).assessment;
+    expect(assessment).not.toHaveProperty("leaked");
+    expect(assessment["coverage"]).not.toHaveProperty("secret");
+    expect(Object.getPrototypeOf(assessment)).toBe(Object.prototype);
+    expect(assessment).toMatchObject({ satisfied: true, shortfalls: [], stale: false, scopeCompleteness: "complete", temporalCompleteness: "complete" });
+  });
+
+  it("marks an insufficient paused binding stale in the error", async () => {
+    const b = await make(DOCS);
+    await open().bindings.pause(b.key);
+    expect(await gate("dead-symbol", DOCS)).toMatchObject({ status: "error", code: "INSUFFICIENT_HISTORY_COVERAGE", stale: true });
+  });
+
   it("refuses unknown fields, unknown features and non-string identifiers", async () => {
     await make(ALL);
     await expect(gate("dead-symbol", ALL, { extra: 1 })).rejects.toThrow(/Unknown/);
