@@ -160,7 +160,9 @@ describe("buildReceiptResult (unit)", () => {
 
     function expectExact(payload: string, fileBytes: number): void {
       const { result, receipt, textBytes } = build(payload, fileBytes);
-      const text = result.content[0]!.text;
+      const first = result.content[0]!;
+      if (first.type !== "text") throw new Error("expected text content");
+      const text = first.text;
       const bytes = Buffer.byteLength(text, "utf8");
       expect(receipt.returnedBytes).toBe(bytes);
       expect(textBytes).toBe(bytes);
