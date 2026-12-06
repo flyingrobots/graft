@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Hardened repo-local reader (internal, G9.1)**: the repo-local store
+  preflight now walks the whole store and refuses any symlink or special file
+  (for example a symlinked `packed-refs`, `index`, `logs`, `objects/pack` or
+  commit-graph, or a FIFO), any hard-linked file, and any store beyond entry,
+  depth and file-size bounds. `withStableRepoLocalStore` discards a read when
+  the store, any parent below a caller-named trusted root, or that root itself
+  changed between the preflight and the end of the read, and waits out one
+  second of timestamp granularity before running Git. It refuses a trusted
+  root that is a symlink, refuses store timestamps more than a second in the
+  future, and bounds the wait. Callers should pass `<repo>/.graft` as the
+  trusted root. `src/git/repo-local-reader.ts`
+  validates refs, object IDs, types and sizes, tree entry names and modes, and
+  bounds tree walks. No production caller uses it yet.
+
 - **Ambyte projection names**: `AmbyteProjectionProvider`, `AmbyteProjectionError`,
   `createAmbyteCliProjectionProvider`, the `Ambyte*Projection*` types, the
   `ambyteProjector` option, and `StructuredBuffer.ambyteProjection()`. Every
