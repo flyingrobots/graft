@@ -74,6 +74,8 @@ The hill is the B1 row of [Table 11.1](../adr/0001-structural-history-on-echo.md
 
 TypeScript and the native host exchange framed JSON Lines over the host's stdin and stdout ([ADR section 8.2](../adr/0001-structural-history-on-echo.md#82-transport-and-occurrences)). Jim's host (`native/jedit-echo-host` in [flyingrobots/jim-editor](https://github.com/flyingrobots/jim-editor), formerly jedit, inspected at `b701341`) is the corridor model: its `src/frame.rs` reads one line under a byte limit, discards an oversized line while it reads, and recovers the request id from the first 512 bytes so the refusal can be correlated. Graft adopts that framing and adds the rules Jim's protocol leaves implicit.
 
+The machine-readable specification is [`schemas/graft-echo-host.v1.schema.json`](../../schemas/graft-echo-host.v1.schema.json), with valid and invalid vectors in [`schemas/graft-echo-host.v1.vectors.jsonl`](../../schemas/graft-echo-host.v1.vectors.jsonl). The schema records the frame and queue byte limits T1 sets (`x-limits`): a host declares values inside those maxima in `hello`.
+
 ### Envelope and versioning
 
 Every frame is one UTF-8 JSON object on one line. Table 2 lists the envelope fields.

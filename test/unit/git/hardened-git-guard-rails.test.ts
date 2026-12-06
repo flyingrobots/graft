@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -8,9 +8,15 @@ import { assertNeutralRepoLocalStore, classifyExit, RepoLocalStoreRefusedError }
 
 const REPO = path.resolve(import.meta.dirname, "../../..");
 
+// One ESLint instance for every fixture: loading the config and its type-aware
+// parser costs about 0.9 s on an idle machine (measured 2026-12-06) and well
+// over 5 s under full-suite CI load, so it is paid once in a hook with its own
+// bounded timeout instead of inside the first test (flyingrobots/graft#394).
+let eslint: ESLint;
+const ESLINT_WARMUP_TIMEOUT_MS = 60_000;
+
 /** Messages ESLint reports for `code` linted as if it lived at `relative`. */
 async function lintMessages(relative: string, code: string): Promise<readonly string[]> {
-  const eslint = new ESLint({ cwd: REPO });
   const [result] = await eslint.lintText(code, { filePath: path.join(REPO, relative) });
   return (result?.messages ?? []).filter((m) => m.severity === 2).map((m) => m.message);
 }
@@ -18,6 +24,11 @@ async function lintMessages(relative: string, code: string): Promise<readonly st
 const BYPASS = "Run Git against a repo-local store through runInRepoLocalStore";
 
 describe("hardened Git builder guard rails", () => {
+  beforeAll(async () => {
+    eslint = new ESLint({ cwd: REPO });
+    await eslint.lintText("export {};\n", { filePath: path.join(REPO, "src/git/repo-local-reader.ts") });
+  }, ESLINT_WARMUP_TIMEOUT_MS);
+
   const forms: Record<string, string> = {
     "a named import": `import { hardenedGitInvocation } from "../git/hardened-git-invocation.js";\nexport const x = hardenedGitInvocation;\n`,
     "a namespace import": `import * as builder from "../git/hardened-git-invocation.js";\nexport const x = builder;\n`,
