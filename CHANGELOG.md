@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Truth-aware filtering (internal, G4.7, #136)**: `createTruthAwareCache`
+  wraps the aggregate cache and labels each answer by what the requester can
+  honestly be told. An unfiltered aggregate is `complete`. When inputs were
+  hidden, a `restricted-scope` claim gets the filtered aggregate as `partial`,
+  while a `whole-scope` claim (dead-symbol or "never referenced" conclusions)
+  gets `insufficient` and no aggregate. An opaque aggregate over hidden inputs
+  is `insufficient`. Nothing reveals a count or path of what was hidden. The
+  claim is validated before the cache is read, results are fresh projections,
+  and quarantine still fails closed. No public tool.
+
 - **Read-only session admission (internal, B1' T13a, #388)**:
   `HostSupervisor.admitSession` admits `{ mode: "read-only" }` without
   allocating a strand: the decision is made in the daemon and nothing is sent
