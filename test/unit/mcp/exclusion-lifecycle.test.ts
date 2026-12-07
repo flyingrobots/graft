@@ -314,13 +314,11 @@ describe("include and exclude plans", () => {
       const a = await activate();
       const l = lifecycle();
       const plan = await plannedExclude(l);
-      const widened = buildOperationPlan({
-        ...plan,
-        effects: { ...plan.effects, targets: [...plan.effects.targets, `binding/${generateTypedId("historyBinding")}`], writeTargets: plan.effects.targets },
-      });
+      const wider = [...plan.effects.targets, `binding/${generateTypedId("historyBinding")}`];
+      const widened = buildOperationPlan({ ...plan, effects: { ...plan.effects, targets: wider, writeTargets: wider } });
       expect(widened.ok).toBe(true);
       if (!widened.ok) return;
-      expect(await l.commit({ plan: widened.plan, idempotencyKey: "k" })).toMatchObject({ status: "refused" });
+      expect(await l.commit({ plan: widened.plan, idempotencyKey: "k" })).toEqual({ status: "refused", reason: "PLAN_NOT_EXCLUSION" });
       expect(readBinding(a)["lifecycle"]).toBe("active");
       expect(await excluded()).toEqual([]);
     });

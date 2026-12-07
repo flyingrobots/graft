@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Include and exclude plans (internal, G8.2, #164)**:
+  `createExclusionLifecycle` plans an `exclude` or `include` without writing
+  or moving any record, and commits the reviewed plan through the journal. The
+  exclusion registry is the fence and is written by one compare-and-set, so a
+  plan reviewed before any registry change (including another workspace's)
+  refuses with `FENCE_STALE`; a binding that changed or appeared refuses with
+  `OPERATION_PLAN_STALE`. Exclude fences the workspace first, then pauses its
+  active bindings (`operator`) and preserves every record. Include removes the
+  exclusion and touches no binding: tracking never resumes on its own. A
+  corrupt registry or binding refuses (`EXCLUSION_UNREADABLE`,
+  `BINDING_UNREADABLE`) and is left where it is. The host `authorize` check
+  runs again before any refusal that reveals store state. Restart reconcile
+  finishes the pauses of an exclude that crashed after its registry write, and
+  quarantines an outcome it cannot prove. `createExclusionExecutors` gives the
+  G5.7 engine its `exclude` and `include` executors. Registry `get` accepts
+  `{ quarantine: false }`, and `exclude`/`include` accept `expectedGeneration`.
+  No public tool.
+
 - **Read-only session admission (internal, B1' T13a, #388)**:
   `HostSupervisor.admitSession` admits `{ mode: "read-only" }` without
   allocating a strand: the decision is made in the daemon and nothing is sent

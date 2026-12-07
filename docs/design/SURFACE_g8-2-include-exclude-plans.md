@@ -51,7 +51,8 @@ exclusion and leaves every binding exactly as it was: it never resumes tracking.
 - Fence: the registry record's generation. Commit writes the registry with
   `expectedGeneration` equal to the fence, so a stale plan loses the CAS and
   deletes or changes nothing. The registry is global, so an unrelated
-  workspace's exclude also stales a plan; the plan is cheap to rebuild.
+  workspace's exclude also fences a plan out (`FENCE_STALE`); the plan is cheap to
+  rebuild.
 - Exclude apply: registry CAS first, so maintenance and cache serving are fenced
   (G8.1) before anything else, then each planned binding is paused with reason
   `operator`. A pause that fails is listed in `failed`; the exclusion stands.
