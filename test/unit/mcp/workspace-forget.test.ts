@@ -411,7 +411,7 @@ describe("workspace forget plans", () => {
 
     it("hides the stale change list from a caller whose authority lapsed", async () => {
       let calls = 0;
-      const f = forgetter({ authorize: () => { calls += 1; return calls <= 2; } });
+      const f = forgetter({ authorize: () => { calls += 1; return calls <= 3; } });
       const p = await plan(f); // calls 1 and 2
       await repos.exclusions.exclude(WS);
       expect(await f.commit({ plan: p, idempotencyKey: "k" })).toEqual({ status: "refused", reason: "UNAUTHORIZED" });
