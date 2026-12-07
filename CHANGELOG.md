@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Projection cache (internal, G11.5)**: `createProjectionCache` stores and
+  reuses G11.4 document projections through the retained cache stack. A hit
+  needs the caller's live grant (workspace and visibility context come from
+  the view registry, never the caller) and an artifact ID derived from the
+  view, incarnation, source snapshot, converter version and hash, and options,
+  then a strict parse and attach check of the stored record. Authorization is
+  re-read after every await, so a grant revoked mid-read gets only the
+  authorization refusal. A record that does not describe its key is reported as
+  `quarantined` (fail closed, no path, never regenerated around). Requests are
+  deep-copied once and refused unless exactly the request shape; results are
+  fresh closed-shape projections. No public tool.
+
 - **Cache inspection (internal, G4.9)**: `createCacheInspector` gives an
   authorized, redacted, read-only view of the durable derived cache.
   `inspectView` (any `workspace-read` grant on that view) reports only that
