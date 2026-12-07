@@ -233,6 +233,24 @@ describe("observeAfterSuccess", () => {
     expect((await d.workspaces.list()).workspaces).toEqual([]);
   });
 
+  it("re-checks authorization before revealing that a workspace record is quarantined", async () => {
+    const d = build();
+    const grant = d.sessions.issue({ roots: [gitDir], ttlMs: 1000 });
+    const first = await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(ok));
+    if (first.promotion.status !== "registered") throw new Error("expected registration");
+    await d.workspaces.quarantine(first.promotion.workspaceId, "test");
+    const workspaces = {
+      ...d.workspaces,
+      hasQuarantined: async (id: string) => {
+        const quarantined = await d.workspaces.hasQuarantined(id);
+        d.sessions.revoke(grant.grantId);
+        return quarantined;
+      },
+    };
+    const out = await observeAfterSuccess({ ...d.deps, workspaces }, request(grant.credential), () => Promise.resolve(ok));
+    expect(out.promotion).toEqual({ status: "not-promoted", reason: "authorization-lost" });
+  });
+
   it("recreates a missing incarnation record under the recorded id and never revives a replaced one", async () => {
     const d = build();
     const grant = d.sessions.issue({ roots: [gitDir], ttlMs: 1000 });
