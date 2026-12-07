@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Managed store diagnostics (G1.8, #110)**: `graft doctor store [--json]`
+  reports whether the managed store under the Graft root is intact:
+  version marker, migration journal, identity record and every workspace
+  record, as `uninitialized`, `healthy`, `attention` or `unsafe` (exit code 1
+  unless healthy or uninitialized). It is read-only: every read is
+  non-quarantining and lock-free, so a corrupt record is reported where it
+  lies and a missing root is not created. A record that is gone but has a
+  quarantined copy reads as quarantined, and workspace records must match
+  their key. The report is a fresh projection of closed codes, numbers and
+  validated workspace IDs; no record content, path or error text appears in
+  it. `graft protocol-version` is now listed in help; `graft daemon status`
+  and `graft protocol-version` already existed.
+
 ### Fixed
 
 - **repo-local-init restart tests no longer flake under load (#531)**: the
@@ -392,6 +407,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   quarantines. Quarantined artifacts and a quarantined fence fail closed.
   `artifactPath` and `storedGuard` are now exported from the incarnation
   cache. Not wired to a tool or CLI yet.
+- **Portable attachment validation (internal, G9.6)**: `createRepoLocalAttachService`
+  treats a clone's `.graft/manifest.json` as a claim. `attach` writes the local
+  binding record only after the operator-confirmed store ID equals the
+  manifest's, this checkout's incarnation is `confirmed` for the same real root,
+  and the provider store passes the G9.1 stable walk (no symlinks, special
+  files or hard links, unchanged during the read); a SHA-256 content digest is
+  returned as evidence. The binding ID comes from the validated manifest, never
+  from the caller. Authorization is `workspace-manage-history` / `relink`,
+  checked before the store is read and again before any refusal that reveals
+  store state. Input is copied once as null-prototype plain data (unknown,
+  inherited, accessor and own `__proto__` fields are refused); results are
+  fresh named-field projections. `validate` runs the same checks with no write
+  and no quarantine. The manifest, incarnation and digest are re-checked before
+  and after the write; a change is reported as a refusal and the inert record
+  is not reported as attached. Not wired to a tool or CLI yet.
 - **Repo-local initialize and bind (internal, G9.5)**: `createRepoLocalInitService`
   turns an approved G9.4 repo-local plan into a portable `.graft/manifest.json`
   (store ID and provider only, no workspace ID or host path), the provider

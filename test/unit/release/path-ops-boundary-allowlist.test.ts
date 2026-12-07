@@ -52,6 +52,8 @@ const ALLOWED_NODE_PATH_IMPORTS = new Set([
   "src/mcp/provider-store.ts",
   // Host boundary: repo-local init writes the target `.graft` manifest and provider directory with symlink-safe lstat checks.
   "src/mcp/repo-local-init.ts",
+  // Host boundary: attachment validation resolves the checkout root and joins the repo-local store paths (G9.6).
+  "src/mcp/repo-local-attach.ts",
   "src/mcp/persistent-monitor-runtime.ts",
   "src/mcp/runtime-observability.ts",
   "src/mcp/runtime-workspace-overlay.ts",
