@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Managed store diagnostics (G1.8, #110)**: `graft doctor store [--json]`
+  reports whether the managed store under the Graft root is intact:
+  version marker, migration journal, identity record and every workspace
+  record, as `uninitialized`, `healthy`, `attention` or `unsafe` (exit code 1
+  unless healthy or uninitialized). It is read-only: every read is
+  non-quarantining and lock-free, so a corrupt record is reported where it
+  lies and a missing root is not created. A record that is gone but has a
+  quarantined copy reads as quarantined, and workspace records must match
+  their key. The report is a fresh projection of closed codes, numbers and
+  validated workspace IDs; no record content, path or error text appears in
+  it. `graft protocol-version` is now listed in help; `graft daemon status`
+  and `graft protocol-version` already existed.
+
 ### Fixed
 
 - **repo-local-init restart tests no longer flake under load (#531)**: the
@@ -14,6 +29,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   filesystem for a fixed iteration count. Test-only change.
 
 ### Added
+
+- **Ephemeral fallback (internal, G3.8, #128)**: `safeReadWithEphemeralFallback`
+  runs the daemon path first and, only when it reports `daemon-unavailable`,
+  `protocol-incompatible` or `store-unwritable`, reads in-process through the
+  same opened-root policy path. The receipt says `runtime: "in-process-fallback"`
+  with registry and cache storage `none`, names only the opened-root scope, and
+  carries no workspace or host path. `resolveFallback` refuses history
+  operations and operations that are not policy-equivalent. A daemon refusal or
+  success is returned unchanged and never retried in-process. The caller is
+  authorized again before any answer that reveals store state and after the
+  read, so a grant revoked mid-read refuses. The request is copied once as plain
+  data and validated (an own `__proto__` key is rejected). Nothing is written
+  to the target, the registry or a cache. No public tool.
 
 - **Include and exclude plans (internal, G8.2, #164)**:
   `createExclusionLifecycle` plans an `exclude` or `include` without writing
