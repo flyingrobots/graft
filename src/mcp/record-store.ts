@@ -15,6 +15,12 @@ export type RecordReadResult<T> =
   | { readonly status: "ok"; readonly generation: number; readonly data: T }
   | { readonly status: "quarantined"; readonly quarantinePath: string; readonly reason: string };
 
+export interface RecordReadOptions {
+  readonly failClosedOnQuarantine?: boolean | undefined;
+  /** Default true. False makes the read side-effect free (for read-only inspection). */
+  readonly quarantine?: boolean | undefined;
+}
+
 export interface RecordStoreHooks {
   /** Test seam: runs after the temp file is durable and before it replaces the record. */
   readonly beforeRename?: (() => void | Promise<void>) | undefined;
@@ -33,11 +39,13 @@ export interface RecordStore {
   /**
    * With `failClosedOnQuarantine`, a missing record that has a quarantine sibling
    * reads as `quarantined` rather than `absent`.
+   * With `quarantine: false` the read never locks or moves anything: an invalid
+   * record reads as `quarantined` with `quarantinePath` set to the record itself.
    */
   read<T>(
     relPath: string,
     guard: (value: unknown) => value is T,
-    options?: { readonly failClosedOnQuarantine?: boolean },
+    options?: RecordReadOptions,
   ): Promise<RecordReadResult<T>>;
   /** Path of a `<name>.quarantine.*` sibling of the record, if any exists. */
   findQuarantine(relPath: string): Promise<string | undefined>;
@@ -257,7 +265,7 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
     async read<T>(
       relPath: string,
       guard: (value: unknown) => value is T,
-      readOptions?: { readonly failClosedOnQuarantine?: boolean },
+      readOptions?: RecordReadOptions,
     ): Promise<RecordReadResult<T>> {
       const { file } = resolveRecord(relPath);
       const settle = async (result: RecordReadResult<T>): Promise<RecordReadResult<T>> => {
@@ -269,6 +277,7 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
       };
       const first = await inspect(file, guard);
       if (first.status !== "invalid") return settle(first);
+      if (readOptions?.quarantine === false) return { status: "quarantined", quarantinePath: file, reason: first.reason };
       // Quarantine only under the record lock and only after re-validating, so a
       // writer that replaced the bad bytes is never moved aside.
       return settle(await withLock(file, async () => {

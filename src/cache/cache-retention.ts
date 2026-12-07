@@ -123,11 +123,11 @@ export function isExpired(at: number | undefined, nowMs: number, ttlMs: number):
   return at === undefined || at > nowMs || nowMs - at > ttlMs;
 }
 
-export async function readLimits(store: RecordStore, workspaceId: string): Promise<LimitsRead> {
+export async function readLimits(store: RecordStore, workspaceId: string, readOnly = false): Promise<LimitsRead> {
   const result = await store.read(
     `workspaces/${workspaceId}/metadata.json`,
     (value): value is WorkspaceMetadata => isWorkspaceMetadata(value) && value.workspaceId === workspaceId,
-    { failClosedOnQuarantine: true },
+    { failClosedOnQuarantine: true, quarantine: !readOnly },
   );
   if (result.status === "quarantined") return { status: "quarantined", quarantinePath: result.quarantinePath, reason: result.reason };
   if (result.status === "absent") return { status: "invalid" };
@@ -146,7 +146,7 @@ function isTypedDirName(name: string, kind: "workspace" | "incarnation"): boolea
   }
 }
 
-export async function scanIncarnation(store: RecordStore, workspaceId: string, incarnationId: string): Promise<Entry[]> {
+export async function scanIncarnation(store: RecordStore, workspaceId: string, incarnationId: string, readOnly = false): Promise<Entry[]> {
   const entries: Entry[] = [];
   for (const kind of CACHE_KINDS) {
     const dir = `workspaces/${workspaceId}/incarnations/${incarnationId}/cache/${kind}`;
@@ -156,7 +156,7 @@ export async function scanIncarnation(store: RecordStore, workspaceId: string, i
       if (hit?.[1] !== undefined) ids.push(hit[1]);
     }
     for (const id of ids.sort(byCodeUnit)) {
-      const read = await store.read(`${dir}/${id}.json`, storedGuard(workspaceId, incarnationId, id), { failClosedOnQuarantine: true });
+      const read = await store.read(`${dir}/${id}.json`, storedGuard(workspaceId, incarnationId, id), { failClosedOnQuarantine: true, quarantine: !readOnly });
       if (read.status !== "ok") continue; // absent or quarantined: not served, so not counted
       entries.push({
         workspaceId, incarnationId, target: `cache/${kind}/${id}`,

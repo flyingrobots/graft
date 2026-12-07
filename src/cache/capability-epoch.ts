@@ -165,8 +165,8 @@ function floorGuard(target: EpochTarget) {
 
 export type FloorRead = { readonly status: "ok"; readonly generation: number; readonly minEpoch: number } | PolicyQuarantined;
 
-export async function readFloor(store: RecordStore, target: EpochTarget): Promise<FloorRead> {
-  const result = await store.read(floorPath(target), floorGuard(target), { failClosedOnQuarantine: true });
+export async function readFloor(store: RecordStore, target: EpochTarget, readOnly = false): Promise<FloorRead> {
+  const result = await store.read(floorPath(target), floorGuard(target), { failClosedOnQuarantine: true, quarantine: !readOnly });
   if (result.status === "quarantined") return { status: "quarantined", quarantinePath: result.quarantinePath, reason: result.reason };
   if (result.status === "absent") return { status: "ok", generation: 0, minEpoch: 0 };
   return { status: "ok", generation: result.generation, minEpoch: result.data.minEpoch };

@@ -269,6 +269,110 @@ describe("cache inspection (G4.9)", () => {
     expect(snapshotTree(home)).toEqual(before);
   });
 
+  const corrupt = (file: string): void => {
+    fs.writeFileSync(file, "{ not json", { mode: 0o600 });
+  };
+  function srcArtifactFile(w: { workspaceId: string; incarnationId: string; srcView: string }): string {
+    const dir = path.join(home, "workspaces", w.workspaceId, "incarnations", w.incarnationId, "cache", "outlines");
+    const hit = fs.readdirSync(dir).map((n) => path.join(dir, n)).find((f) => fs.readFileSync(f, "utf8").includes(w.srcView));
+    if (hit === undefined) throw new Error("src artifact not found");
+    return hit;
+  }
+
+  it("inspection over a corrupt sibling-view artifact leaves it in place and does not leak it", async () => {
+    const w = await seeded();
+    corrupt(srcArtifactFile(w));
+    const before = snapshotTree(home);
+    const i = w.inspector();
+    const view = await i.inspectView(w.docsGrant.credential, w.docsView, w.incarnationId);
+    const ws = await i.inspectWorkspace(w.adminGrant.credential, w.workspaceId, w.incarnationId);
+    expect(snapshotTree(home)).toEqual(before);
+    if (!view.ok) throw new Error("expected view result");
+    expect(view.artifacts).toHaveLength(2);
+    expect(JSON.stringify(view)).not.toContain(w.srcView);
+    if (!ws.ok) throw new Error("expected workspace result");
+    expect(ws.views.map((v) => v.viewId)).toEqual([w.docsView]);
+  });
+
+  it("a corrupt metadata record or floor fails closed without being moved", async () => {
+    const w = await seeded();
+    await epochCache().raiseFloor({ workspaceId: w.workspaceId, incarnationId: w.incarnationId, workspaceViewId: w.docsView }, 1);
+    corrupt(path.join(home, "workspaces", w.workspaceId, "incarnations", w.incarnationId, "cache", "epoch-floors", `${w.docsView}.json`));
+    const before = snapshotTree(home);
+    expect(await w.inspector().inspectView(w.docsGrant.credential, w.docsView, w.incarnationId)).toEqual({ ok: false, reason: "quarantined" });
+    expect(snapshotTree(home)).toEqual(before);
+    corrupt(path.join(home, "workspaces", w.workspaceId, "metadata.json"));
+    const mid = snapshotTree(home);
+    expect(await w.inspector().inspectWorkspace(w.adminGrant.credential, w.workspaceId, w.incarnationId)).toEqual({ ok: false, reason: "quarantined" });
+    expect(snapshotTree(home)).toEqual(mid);
+    corrupt(path.join(home, "workspaces", w.workspaceId, "incarnations", w.incarnationId, "metadata.json"));
+    const last = snapshotTree(home);
+    expect(await w.inspector().inspectView(w.docsGrant.credential, w.docsView, w.incarnationId))
+      .toEqual({ ok: false, reason: "incarnation-not-attachable" });
+    expect(snapshotTree(home)).toEqual(last);
+  });
+
+  it("an empty view fails closed on a quarantined floor and succeeds on a healthy or absent one", async () => {
+    const w = await world();
+    const i = w.inspector();
+    expect(await i.inspectView(w.docsGrant.credential, w.docsView, w.incarnationId)).toMatchObject({ ok: true, artifacts: [] });
+    const floor = { workspaceId: w.workspaceId, incarnationId: w.incarnationId, workspaceViewId: w.docsView };
+    await epochCache().raiseFloor(floor, 1);
+    expect(await i.inspectView(w.docsGrant.credential, w.docsView, w.incarnationId)).toMatchObject({ ok: true, artifacts: [] });
+    await createRecordStore({ root: home })
+      .quarantine(`workspaces/${w.workspaceId}/incarnations/${w.incarnationId}/cache/epoch-floors/${w.docsView}.json`, "test");
+    expect(await i.inspectView(w.docsGrant.credential, w.docsView, w.incarnationId)).toEqual({ ok: false, reason: "quarantined" });
+  });
+
+  it("a view grant revoked during the gather learns no store refusal", async () => {
+    const w = await seeded();
+    corrupt(path.join(home, "workspaces", w.workspaceId, "metadata.json"));
+    let calls = 0;
+    const seam = {
+      describe: (credential: string, viewId: string) => {
+        const r = w.views.describe(credential, viewId);
+        calls += 1;
+        if (calls === 1) w.sessions.revoke(w.docsGrant.grantId);
+        return r;
+      },
+    };
+    const i = createCacheInspector({ root: home, now, capabilities: w.capabilities, views: seam as unknown as WorkspaceViewRegistry });
+    expect(await i.inspectView(w.docsGrant.credential, w.docsView, w.incarnationId)).toEqual({ ok: false, reason: "revoked" });
+    calls = 0;
+    expect(await i.inspectView(w.docsGrant.credential, w.docsView, generateTypedId("incarnation"))).toEqual({ ok: false, reason: "revoked" });
+  });
+
+  it("a workspace grant revoked during the gather learns no store refusal", async () => {
+    const w = await seeded();
+    corrupt(path.join(home, "workspaces", w.workspaceId, "metadata.json"));
+    let calls = 0;
+    const seam = {
+      authorize: (credential: string, request: Parameters<ResourceCapabilityStore["authorize"]>[1]) => {
+        const result = w.capabilities.authorize(credential, request);
+        calls += 1;
+        if (calls === 1) w.sessions.revoke(w.adminGrant.grantId);
+        return result;
+      },
+    };
+    const result = await createCacheInspector({ root: home, now, capabilities: seam as unknown as ResourceCapabilityStore, views: w.views })
+      .inspectWorkspace(w.adminGrant.credential, w.workspaceId, w.incarnationId);
+    expect(result).toEqual({ ok: false, reason: "revoked" });
+  });
+
+  it("an active grant still receives the storage refusal", async () => {
+    const w = await seeded();
+    corrupt(path.join(home, "workspaces", w.workspaceId, "metadata.json"));
+    expect(await w.inspector().inspectView(w.docsGrant.credential, w.docsView, w.incarnationId)).toEqual({ ok: false, reason: "quarantined" });
+  });
+
+  it("the closed-shape check requires ok to be exactly true for a success shape", () => {
+    for (const ok of ["yes", 1, undefined]) {
+      expect(() => { assertCacheInspectionShape({ ok, scope: "view", viewId: "v", artifacts: [], usage: { bytes: 0, budgetBytes: null } }); }).toThrow();
+      expect(() => { assertCacheInspectionShape({ ok, scope: "workspace", workspaceId: "w", views: [], usage: { bytes: 0, budgetBytes: 0 } }); }).toThrow();
+    }
+    expect(() => { assertCacheInspectionShape({ ok: true, scope: "view", viewId: "v", artifacts: [], usage: { bytes: 0, budgetBytes: null } }); }).not.toThrow();
+  });
+
   it("the closed-shape check rejects an unknown or inherited field", () => {
     const bad = { ok: true, scope: "view", viewId: "v", artifacts: [], usage: { bytes: 0, budgetBytes: null }, extra: 1 };
     expect(() => { assertCacheInspectionShape(bad); }).toThrow();

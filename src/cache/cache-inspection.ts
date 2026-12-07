@@ -98,20 +98,24 @@ async function gather(
   workspaceId: string,
   incarnationId: string,
   keep: (e: Entry) => boolean,
+  requiredView?: string,
 ): Promise<Gathered> {
-  if (!(await incarnations.canAttachDurableState(workspaceId, incarnationId))) {
+  // Every read here is non-mutating: inspection never locks, moves or quarantines a record.
+  if (!(await incarnations.canAttachDurableState(workspaceId, incarnationId, true))) {
     return { status: "refused", reason: "incarnation-not-attachable" };
   }
-  const loaded = await readLimits(store, workspaceId);
+  const loaded = await readLimits(store, workspaceId, true);
   if (loaded.status === "quarantined") return { status: "refused", reason: "quarantined" };
   if (loaded.status === "invalid") return { status: "refused", reason: "retention-invalid" };
-  const entries = (await scanIncarnation(store, workspaceId, incarnationId)).filter(keep);
+  // The view id lives inside each record, so artifacts are filtered after a validating, non-moving read.
+  const entries = (await scanIncarnation(store, workspaceId, incarnationId, true)).filter(keep);
   const floors = new Map<string, number>();
-  for (const entry of entries) {
-    if (floors.has(entry.viewId)) continue;
-    const read = await readFloor(store, { workspaceId, incarnationId, workspaceViewId: entry.viewId });
+  // The requested view's floor is read even when the view has no artifacts, so a quarantined floor fails closed.
+  const viewIds = new Set([...(requiredView === undefined ? [] : [requiredView]), ...entries.map((e) => e.viewId)]);
+  for (const viewId of viewIds) {
+    const read = await readFloor(store, { workspaceId, incarnationId, workspaceViewId: viewId }, true);
     if (read.status === "quarantined") return { status: "refused", reason: "quarantined" };
-    floors.set(entry.viewId, read.minEpoch);
+    floors.set(viewId, read.minEpoch);
   }
   return { status: "ok", entries, floors, limits: loaded.limits };
 }
@@ -144,9 +148,9 @@ export function createCacheInspector(options: InspectorOptions): CacheInspector 
       const first = views.describe(credential, viewId);
       if (!first.ok) return refuse(first.reason);
       const { workspaceId } = first;
-      const gathered = await gather(store, incarnations, workspaceId, incarnationId, (e) => e.viewId === viewId);
-      if (gathered.status === "refused") return refuse(gathered.reason);
-      // Judge age after the awaits, then re-check the live grant: a revoked or re-scoped grant discloses nothing.
+      const gathered = await gather(store, incarnations, workspaceId, incarnationId, (e) => e.viewId === viewId, viewId);
+      // Judge age after the awaits, then re-check the live grant before any outcome, refusals included:
+      // a revoked or re-scoped grant learns nothing about store state.
       const nowMs = now().getTime();
       const second = views.describe(credential, viewId);
       if (!second.ok) return refuse(second.reason);
@@ -156,6 +160,7 @@ export function createCacheInspector(options: InspectorOptions): CacheInspector 
         || a.scopeDigest !== b.scopeDigest || a.policyDigest !== b.policyDigest) {
         return refuse("not-granted");
       }
+      if (gathered.status === "refused") return refuse(gathered.reason);
       const artifacts = [...gathered.entries]
         .sort((x, y) => byCodeUnit(x.target, y.target))
         .map((e): InspectedArtifact => ({
@@ -183,10 +188,10 @@ export function createCacheInspector(options: InspectorOptions): CacheInspector 
       const first = capabilities.authorize(credential, request);
       if (!first.ok) return refuse(first.reason);
       const gathered = await gather(store, incarnations, workspaceId, incarnationId, () => true);
-      if (gathered.status === "refused") return refuse(gathered.reason);
       const second = capabilities.authorize(credential, request);
       if (!second.ok) return refuse(second.reason);
       if (second.grantId !== first.grantId) return refuse("not-granted");
+      if (gathered.status === "refused") return refuse(gathered.reason);
       const perView = new Map<string, { artifactCount: number; bytes: number }>();
       for (const e of gathered.entries) {
         const slot = perView.get(e.viewId) ?? { artifactCount: 0, bytes: 0 };
@@ -233,6 +238,7 @@ export function assertCacheInspectionShape(value: unknown): void {
     str(r["reason"], "reason");
     return;
   }
+  if (ok !== true) throw new TypeError("ok must be true or false");
   const scope = (value as { scope?: unknown }).scope;
   if (scope === "view") {
     const r = exactOwn(value, ["ok", "scope", "viewId", "artifacts", "usage"], "result");

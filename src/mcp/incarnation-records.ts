@@ -66,7 +66,8 @@ export interface IncarnationRecords {
     to: IncarnationStatus,
     options: { readonly expectedGeneration: number; readonly reason: string; readonly now?: string },
   ): Promise<{ readonly generation: number }>;
-  canAttachDurableState(workspaceId: string, incarnationId: string): Promise<boolean>;
+  /** With `readOnly`, an invalid record is not moved aside (it still cannot attach). */
+  canAttachDurableState(workspaceId: string, incarnationId: string, readOnly?: boolean): Promise<boolean>;
   replace(
     workspaceId: string,
     oldIncarnationId: string,
@@ -135,10 +136,11 @@ function recordPath(workspaceId: string, incarnationId: string): string {
 export function createIncarnationRecords(options: RecordStoreOptions): IncarnationRecords {
   const store = createRecordStore(options);
 
-  const get: IncarnationRecords["get"] = async (workspaceId, incarnationId) =>
+  const read = async (workspaceId: string, incarnationId: string, readOnly: boolean) =>
     store.read(recordPath(workspaceId, incarnationId), (value): value is IncarnationRecord =>
       isIncarnationRecord(value) && value.workspaceId === workspaceId && value.incarnationId === incarnationId,
-      { failClosedOnQuarantine: true });
+      { failClosedOnQuarantine: true, quarantine: !readOnly });
+  const get: IncarnationRecords["get"] = async (workspaceId, incarnationId) => read(workspaceId, incarnationId, false);
 
   const create: IncarnationRecords["create"] = async (record) => {
     if (!isIncarnationRecord(record)) throw new Error("Refusing invalid incarnation record");
@@ -188,8 +190,8 @@ export function createIncarnationRecords(options: RecordStoreOptions): Incarnati
       return { incarnations, quarantined };
     },
     transition,
-    async canAttachDurableState(workspaceId, incarnationId) {
-      const result = await get(workspaceId, incarnationId);
+    async canAttachDurableState(workspaceId, incarnationId, readOnly = false) {
+      const result = await read(workspaceId, incarnationId, readOnly);
       return result.status === "ok" && result.data.incarnationStatus === "confirmed";
     },
     async replace(workspaceId, oldIncarnationId, next, reason) {
