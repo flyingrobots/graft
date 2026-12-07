@@ -21,6 +21,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   deep-copied once and refused unless exactly the request shape; results are
   fresh closed-shape projections. No public tool.
 
+- **Occurrence recovery (internal, B1' T7)**: a native host restarted over a
+  WAL rebuilds its occurrence index before it reads a frame. Committed and
+  rejected occurrences keep their stage, a submission Echo accepted but never
+  decided (`AcceptedPending`) is re-admitted and settled once under its
+  original submission identity, and an outcome Echo cannot interpret is
+  `indeterminate`. A resubmission after a crash adds no second effect, and a
+  changed binding is still `occurrence-conflict`. A WAL, record or storage path
+  the host cannot read stops it with exit code 4 and leaves the files
+  untouched, so no empty history replaces a damaged one; a package that does
+  not verify keeps exit code 3 and is checked before the WAL is opened. A torn
+  tail record is discarded by Echo and the host serves the history before it.
+  Measured recovery cost is about 0.8 to 1.2 ms per occurrence node when each
+  occurrence has its own tick, far above the Table 1a bulk-tick budget of
+  65 microseconds; see the T7 design packet. No Graft caller submits mutations
+  yet.
+
+- **Object-only `safe_read` (internal, G3.1)**: `safeReadThroughFileObject`
+  reads one authorized file object through the same single-observation policy
+  as an opened-root read. The object id resolves only for the credential's own
+  grant, so another session's object, a root id, a released id and an unknown id
+  yield no read and no receipt. The receipt names only the `file-object` scope
+  (no workspace), nothing is registered or written to the host, and authority is
+  re-checked after the read so a revoked grant or released object discloses
+  nothing, not even a refusal. An object has no name: policy runs against a fixed
+  label, so name-based policy cannot apply and a caller cannot supply a policy
+  path. The result is a closed projection with no path, and a refused read
+  carries no digest or size. `createFileObjectReader` bounds a host-opened
+  descriptor by both reported size and bytes read and refuses non-regular files
+  before reading. No public tool.
+
+- **Workspace-routed `read_range` (internal, G3.5)**: `readRangeThroughWorkspaceView`
+  returns a bounded 1-based line range of one file beneath a `workspace-read`
+  view, through the same opener, policy, incarnation and receipt gates as the
+  routed `safe_read` and `file_outline` (receipt rule `workspace-routed-range`).
+  The range is validated before anything is opened (safe integers, start at
+  least 1, end not before start, start within the file), is capped at 250 lines
+  and clipped at end of file, and is cut from the same observed bytes as its
+  basis digest. A second observation confirms the bytes; a rewritten file is
+  reported `stable: false` with no content and no basis. Refused, missing and
+  non-UTF-8 paths carry only a reason. The result is a fresh plain-data
+  projection checked by a strict closed-shape guard. Authorization is decided
+  before any range refusal is revealed. Nothing is cached or written to the
+  target. No public tool wiring yet.
+
 - **Cache inspection (internal, G4.9)**: `createCacheInspector` gives an
   authorized, redacted, read-only view of the durable derived cache.
   `inspectView` (any `workspace-read` grant on that view) reports only that

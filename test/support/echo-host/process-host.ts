@@ -56,6 +56,7 @@ function argsFor(options: HostOptions, effectsFile: string): string[] {
     for (const name of names ?? []) args.push(flag, name);
   }
   if (faults.occurrenceWrite === true) args.push("--fault-occurrence-write");
+  if (faults.crash !== undefined) args.push("--fault-crash", `${faults.crash.point}:${faults.crash.operation}`);
   return args;
 }
 
@@ -73,6 +74,8 @@ export class ProcessHost implements HostTransport {
   private partial: Buffer = Buffer.alloc(0);
   private written = 0;
   private exited = false;
+  private exit: { readonly code: number | null; readonly signal: NodeJS.Signals | null } | undefined;
+  private readonly exitWaiters: ((exit: { readonly code: number | null; readonly signal: NodeJS.Signals | null }) => void)[] = [];
 
   constructor(binary: string, options: HostOptions) {
     this.dir = fs.mkdtempSync(path.join(os.tmpdir(), "graft-echo-host-"));
@@ -86,8 +89,10 @@ export class ProcessHost implements HostTransport {
     });
     this.child.stdin?.on("error", () => undefined);
     this.control()?.on("error", () => undefined);
-    this.child.on("exit", () => {
+    this.child.on("exit", (code, signal) => {
       this.exited = true;
+      this.exit = { code, signal };
+      for (const waiter of this.exitWaiters.splice(0)) waiter(this.exit);
       this.wake();
     });
   }
@@ -126,6 +131,19 @@ export class ProcessHost implements HostTransport {
       });
     }
     return this.lines.shift() ?? null;
+  }
+
+  /** Resolves with how the host ended; used to see a crash or a startup refusal. */
+  whenExited(): Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }> {
+    const done = this.exit;
+    if (done !== undefined) return Promise.resolve(done);
+    return new Promise((resolve) => this.exitWaiters.push(resolve));
+  }
+
+  /** Kills the host without letting it flush, as a crash would. */
+  async kill(): Promise<void> {
+    this.child.kill("SIGKILL");
+    await this.whenExited();
   }
 
   stderr(): string {
