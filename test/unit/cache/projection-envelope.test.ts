@@ -288,7 +288,7 @@ describe("stored projection record", () => {
     mismatchedEnvelope.envelope.transform.version = "x";
     expect(parseStoredProjection(mismatchedEnvelope, id)).toBeNull();
     const sha = structuredClone(good);
-    sha["payload"]["provenance"]["converter"]["sha256"] = "cd".repeat(32);
+    sha.payload.provenance.converter.sha256 = "cd".repeat(32);
     expect(parseStoredProjection(sha, id)).toBeNull();
     const nested = structuredClone(good);
     nested.payload.projection.converter.version = "9";
