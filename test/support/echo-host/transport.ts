@@ -35,6 +35,11 @@ export interface FaultPlan {
   readonly oversizeResponse?: readonly string[];
   /** The occurrence node cannot be written, so the tick must not report a commit. */
   readonly occurrenceWrite?: boolean;
+  /**
+   * The host aborts when a submission for `operation` reaches `point`: a
+   * deterministic crash seam, so a test never races a signal against the host.
+   */
+  readonly crash?: { readonly point: "before-admission" | "after-admission" | "after-commit"; readonly operation: string };
 }
 
 export interface HostOptions {

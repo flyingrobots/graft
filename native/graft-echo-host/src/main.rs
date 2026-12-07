@@ -122,6 +122,12 @@ fn parse_hook(flag: &str, args: &mut impl Iterator<Item = String>, options: &mut
         "--fault-deferred" => faults.deferred.push(value),
         "--fault-indeterminate" => faults.indeterminate.push(value),
         "--fault-oversize-response" => faults.oversize_response.push(value),
+        "--fault-crash" => match value.split_once(':') {
+            Some((point, operation)) => faults
+                .crash
+                .push((point.to_string(), operation.to_string())),
+            None => usage("--fault-crash needs point:operation"),
+        },
         _ => return false,
     }
     true
@@ -178,15 +184,25 @@ fn main() {
     };
     let registered = match package::register(options.corrupt_package_flag(), storage) {
         Ok(registered) => registered,
-        Err(_) => {
+        Err(package::StartRefused::Package) => {
             eprintln!("graft-echo-host: package registration refused");
             exit(3);
+        }
+        Err(package::StartRefused::Recovery) => {
+            eprintln!("graft-echo-host: WAL recovery refused");
+            exit(4);
         }
     };
     if options.config.package.is_empty() {
         options.config.package = registered.identity().to_string();
     }
     let mut host = Host::new(options.config.clone(), registered);
+    // The occurrence index is rebuilt before any frame is read. A history the
+    // host cannot read means no host, never one that starts empty.
+    if host.recover().is_err() {
+        eprintln!("graft-echo-host: WAL recovery refused");
+        exit(4);
+    }
     let (sender, receiver) = mpsc::channel();
     let input = sender.clone();
     thread::spawn(move || {

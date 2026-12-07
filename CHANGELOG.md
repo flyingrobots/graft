@@ -18,6 +18,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a fresh named projection. Lazy strands and typed `exhausted` are T13b. No
   public tool.
 
+- **Scoped status and list on the daemon route (#493)**: `startDaemonServer`
+  accepts a host-supplied `scopedControlPlane` (`ControlPlaneDisclosure`) and
+  then serves `POST /control/v1/status` and `POST /control/v1/list` on its
+  restricted socket. The credential travels only as `Authorization: Bearer`.
+  A narrowed grant gets redacted detail with no parent root or count; refusals
+  stay distinct (`401` unknown, expired or revoked, `403` not-granted, `400`
+  invalid request) and unknown and not-granted remain identical. Bodies are
+  bounded, answers are fresh validated projections, and without the option no
+  `/control/` path is served, so existing behavior is unchanged. The daemon
+  has no production grant issuer yet; the host supplies the service.
+
+- **Projection cache (internal, G11.5)**: `createProjectionCache` stores and
+  reuses G11.4 document projections through the retained cache stack. A hit
+  needs the caller's live grant (workspace and visibility context come from
+  the view registry, never the caller) and an artifact ID derived from the
+  view, incarnation, source snapshot, converter version and hash, and options,
+  then a strict parse and attach check of the stored record. Authorization is
+  re-read after every await, so a grant revoked mid-read gets only the
+  authorization refusal. A record that does not describe its key is reported as
+  `quarantined` (fail closed, no path, never regenerated around). Requests are
+  deep-copied once and refused unless exactly the request shape; results are
+  fresh closed-shape projections. No public tool.
+
+- **Occurrence recovery (internal, B1' T7)**: a native host restarted over a
+  WAL rebuilds its occurrence index before it reads a frame. Committed and
+  rejected occurrences keep their stage, a submission Echo accepted but never
+  decided (`AcceptedPending`) is re-admitted and settled once under its
+  original submission identity, and an outcome Echo cannot interpret is
+  `indeterminate`. A resubmission after a crash adds no second effect, and a
+  changed binding is still `occurrence-conflict`. A WAL, record or storage path
+  the host cannot read stops it with exit code 4 and leaves the files
+  untouched, so no empty history replaces a damaged one; a package that does
+  not verify keeps exit code 3 and is checked before the WAL is opened. A torn
+  tail record is discarded by Echo and the host serves the history before it.
+  Measured recovery cost is about 0.8 to 1.2 ms per occurrence node when each
+  occurrence has its own tick, far above the Table 1a bulk-tick budget of
+  65 microseconds; see the T7 design packet. No Graft caller submits mutations
+  yet.
+
 - **Object-only `safe_read` (internal, G3.1)**: `safeReadThroughFileObject`
   reads one authorized file object through the same single-observation policy
   as an opened-root read. The object id resolves only for the credential's own
