@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Aggregate provenance (internal, G4.6)**: `createAggregateCache` wraps the
+  epoch cache for map and index artifacts. A path-partitioned aggregate is
+  filtered to the paths the requester may currently see (no count or path of
+  omitted entries is returned); an opaque aggregate is regenerated (a miss)
+  rather than filtered; any allowed input whose snapshot changed or vanished
+  regenerates, so a same-path replacement never reuses old facts. A stored
+  payload that does not match its envelope inputs is a miss. Results are fresh
+  projections and caller values are copied once. No public tool.
+
 - **Strict mode (internal, G10.4)**: the `strict` guidance mode blocks a
   content read unless it is clearly small (default 50 lines and 2048 bytes,
   inclusive) or its workspace-relative path matches an explicit allowlist
