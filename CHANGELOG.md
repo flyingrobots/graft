@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Outline cache (internal, G4.4, #133)**: `createOutlineCache` stores and
+  reuses single-file parser outlines through the retained cache stack. The
+  caller supplies the file snapshot it observed now (identity, size, mtime and
+  a known content digest) and a parser identity; both are part of the artifact
+  ID, so a replaced or changed file, a new parser, another view or another
+  incarnation is a miss. The view must provably contain the file, workspace
+  and visibility context come from the live grant, authorization is re-read
+  after every await, and an untrusted stored record is `quarantined` rather
+  than served or regenerated. Results are fresh closed-shape projections. No
+  tool reads it yet.
+
 - **Truth-aware filtering (internal, G4.7, #136)**: `createTruthAwareCache`
   wraps the aggregate cache and labels each answer by what the requester can
   honestly be told. An unfiltered aggregate is `complete`. When inputs were
