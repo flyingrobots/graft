@@ -36,8 +36,13 @@ export type RaiseFloorResult =
   | { readonly status: "refused"; readonly reason: "floor-regression"; readonly minEpoch: number }
   | PolicyQuarantined;
 
+export interface EpochPutOptions {
+  /** Extra replacement rule over the inner payload of a current-epoch artifact (for example, expiry). */
+  readonly replaceStale?: (innerPayload: JsonData) => boolean;
+}
+
 export interface EpochCache {
-  put(context: ExpectedArtifactContext, kind: CacheKind, envelope: ArtifactEnvelope, payload: JsonData): Promise<EpochPutResult>;
+  put(context: ExpectedArtifactContext, kind: CacheKind, envelope: ArtifactEnvelope, payload: JsonData, options?: EpochPutOptions): Promise<EpochPutResult>;
   get(context: ExpectedArtifactContext, kind: CacheKind, artifactId: string): Promise<EpochGetResult>;
   /** Host-side invalidation: artifacts produced below `minEpoch` for the view stop being served. Never lowers. */
   raiseFloor(target: EpochTarget, minEpoch: number): Promise<RaiseFloorResult>;
@@ -79,7 +84,7 @@ function ownValue(source: unknown, key: string): unknown {
 }
 
 /** One read of the caller's context into plain data; nothing later touches the caller's object. */
-function copyContext(context: unknown): ExpectedArtifactContext {
+export function copyContext(context: unknown): ExpectedArtifactContext {
   const visibility = ownValue(context, "visibilityContext");
   const grantEpoch = ownValue(visibility, "grantEpoch");
   if (!isEpoch(grantEpoch)) throw new TypeError("grantEpoch must be a non-negative safe integer");
@@ -98,7 +103,7 @@ function copyContext(context: unknown): ExpectedArtifactContext {
   };
 }
 
-function copyTarget(target: unknown): EpochTarget {
+export function copyTarget(target: unknown): EpochTarget {
   const copy = {
     workspaceId: ownString(target, "workspaceId"),
     incarnationId: ownString(target, "incarnationId"),
@@ -110,7 +115,7 @@ function copyTarget(target: unknown): EpochTarget {
   return copy;
 }
 
-function copyJson(value: unknown, depth = 0): JsonData {
+export function copyJson(value: unknown, depth = 0): JsonData {
   if (depth > MAX_DEPTH) throw new TypeError("Cache payload is nested too deeply");
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number") {
@@ -158,16 +163,16 @@ function floorGuard(target: EpochTarget) {
   };
 }
 
-type FloorRead = { readonly status: "ok"; readonly generation: number; readonly minEpoch: number } | PolicyQuarantined;
+export type FloorRead = { readonly status: "ok"; readonly generation: number; readonly minEpoch: number } | PolicyQuarantined;
 
-async function readFloor(store: RecordStore, target: EpochTarget): Promise<FloorRead> {
+export async function readFloor(store: RecordStore, target: EpochTarget): Promise<FloorRead> {
   const result = await store.read(floorPath(target), floorGuard(target), { failClosedOnQuarantine: true });
   if (result.status === "quarantined") return { status: "quarantined", quarantinePath: result.quarantinePath, reason: result.reason };
   if (result.status === "absent") return { status: "ok", generation: 0, minEpoch: 0 };
   return { status: "ok", generation: result.generation, minEpoch: result.data.minEpoch };
 }
 
-function producedEpoch(payload: JsonData): { readonly epoch: number; readonly payload: JsonData } | undefined {
+export function producedEpoch(payload: JsonData): { readonly epoch: number; readonly payload: JsonData } | undefined {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return undefined;
   const keys = Object.keys(payload);
   if (keys.length !== 2 || !keys.includes("grantEpoch") || !keys.includes("payload")) return undefined;
@@ -183,14 +188,20 @@ export function createEpochCache(options: { readonly cache: PolicyCache; readonl
   const store = createRecordStore(options.floors);
 
   return {
-    async put(context, kind, envelope, payload) {
+    async put(context, kind, envelope, payload, putOptions) {
       const ctx = copyContext(context);
       const target = copyTarget(ctx);
       const data = copyJson(payload);
       const floor = await readFloor(store, target);
       if (floor.status === "quarantined") return floor;
       if (ctx.visibilityContext.grantEpoch < floor.minEpoch) return { status: "refused", reason: "stale-epoch" };
-      return cache.put(ctx, kind, envelope, { grantEpoch: ctx.visibilityContext.grantEpoch, payload: data });
+      // The floor only rises, so an artifact produced below this floor can never be served again:
+      // a valid put may replace it (#511) instead of reporting `exists`.
+      const replaceStale = (existing: JsonData): boolean => {
+        const produced = producedEpoch(existing);
+        return produced === undefined || produced.epoch < floor.minEpoch || (putOptions?.replaceStale?.(produced.payload) ?? false);
+      };
+      return cache.put(ctx, kind, envelope, { grantEpoch: ctx.visibilityContext.grantEpoch, payload: data }, { replaceStale });
     },
 
     async get(context, kind, artifactId) {

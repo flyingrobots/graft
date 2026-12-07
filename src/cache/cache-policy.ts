@@ -15,6 +15,7 @@ import {
   CACHE_KINDS,
   type CacheGetResult,
   type CacheKind,
+  type CachePutOptions,
   type CachePutResult,
   type IncarnationCache,
   type JsonData,
@@ -49,7 +50,7 @@ export type PolicyGetResult =
   | { readonly status: "miss"; readonly reason: PolicyDenial };
 
 export interface PolicyCache {
-  put(context: ExpectedArtifactContext, kind: CacheKind, envelope: ArtifactEnvelope, payload: JsonData): Promise<PolicyPutResult>;
+  put(context: ExpectedArtifactContext, kind: CacheKind, envelope: ArtifactEnvelope, payload: JsonData, options?: CachePutOptions): Promise<PolicyPutResult>;
   get(context: ExpectedArtifactContext, kind: CacheKind, artifactId: string): Promise<PolicyGetResult | PolicyQuarantined>;
 }
 
@@ -123,7 +124,7 @@ export function createPolicyCache(options: PolicyCacheOptions): PolicyCache {
   }
 
   return {
-    async put(context, kind, envelope, payload) {
+    async put(context, kind, envelope, payload, putOptions) {
       checkKind(kind);
       checkContextIds(context);
       const blocked = await excludedFor(context.workspaceId, "durable-write");
@@ -140,7 +141,7 @@ export function createPolicyCache(options: PolicyCacheOptions): PolicyCache {
       const after = await excludedFor(context.workspaceId, "durable-write");
       if (after === "excluded") return { status: "refused", reason: "workspace-excluded" };
       if (after !== undefined) return after;
-      return cache.put(context, kind, parsed.envelope, payload);
+      return cache.put(context, kind, parsed.envelope, payload, putOptions);
     },
 
     async get(context, kind, artifactId) {

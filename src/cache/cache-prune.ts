@@ -51,6 +51,8 @@ export interface CachePrunerOptions {
 export interface PruneSelection {
   readonly kinds?: readonly CacheKind[];
   readonly artifactIds?: readonly string[];
+  /** Exact `cache/<kind>/<artifact-id>` targets; one envelope may be cached under two kinds. */
+  readonly targets?: readonly string[];
 }
 
 export type PlanOutcome =
@@ -197,6 +199,7 @@ export function createCachePruner(options: CachePrunerOptions): CachePruner {
   async function enumerate(workspaceId: string, incarnationId: string, select: PruneSelection) {
     const kinds = select.kinds ?? CACHE_KINDS;
     const only = select.artifactIds === undefined ? undefined : new Set(select.artifactIds);
+    const exact = select.targets === undefined ? undefined : new Set(select.targets);
     const targets: string[] = [];
     const generations: Record<string, number> = {};
     const quarantined = new Set<string>();
@@ -210,6 +213,7 @@ export function createCachePruner(options: CachePrunerOptions): CachePruner {
       for (const id of [...ids].sort(byCodeUnit)) {
         if (only !== undefined && !only.has(id)) continue;
         const target = `cache/${kind}/${id}`;
+        if (exact !== undefined && !exact.has(target)) continue;
         const read = await store.read(
           artifactPath(workspaceId, incarnationId, kind, id),
           storedGuard(workspaceId, incarnationId, id),
@@ -284,6 +288,10 @@ export function createCachePruner(options: CachePrunerOptions): CachePruner {
       for (const id of select.artifactIds ?? []) {
         if (typeof id !== "string") throw new TypeError("Artifact IDs must be strings");
         if (!ARTIFACT_ID.test(id)) throw new RangeError("Malformed artifact id");
+      }
+      for (const target of select.targets ?? []) {
+        if (typeof target !== "string") throw new TypeError("Prune targets must be strings");
+        if (!TARGET.test(target)) throw new RangeError("Malformed prune target");
       }
       fencePath(workspaceId, incarnationId);
       if (!(await incarnations.canAttachDurableState(workspaceId, incarnationId))) {
