@@ -15,6 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Operation explanation (internal, G3.9, #129)**: `OperationExplainer.explain`
+  answers why one receipt-named operation was allowed. `ReceiptIssuer` can
+  retain each receipt in a `ReceiptLedger`: session-only, in memory, 15 minute
+  TTL, bounded capacity, stored as a path-free projection. Only the grant the
+  receipt was issued to can explain it, and an unknown, foreign, expired or
+  lost ID all give the same `not-granted`. Each explanation re-checks that the
+  grant still covers the named view, root or object, and returns a fresh closed
+  shape (`assertExplanationShape`) with no host path, view root or credential.
+  Explaining never mutates the ledger. MCP/CLI wiring is a later slice.
+
 - **Include and exclude plans (internal, G8.2, #164)**:
   `createExclusionLifecycle` plans an `exclude` or `include` without writing
   or moving any record, and commits the reviewed plan through the journal. The
