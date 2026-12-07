@@ -32,7 +32,8 @@ binding cannot resume without a live grant.
   is an opaque host ID (`[a-z][a-z0-9_]{2,127}`); no bearer token is stored.
 - `installGrant` is host-issued: it needs a `durable-grant` registration (fail
   closed on a quarantined or missing one, refuse `session-bound`) and an
-  active, readable, unfrozen binding. `expiresAt` must be a future ISO time and
+  existing, non-quarantined binding (it may be paused: a grant is installed
+  before a lapsed binding resumes). `expiresAt` must be a future ISO time and
   `revocationEpoch` a non-negative safe integer. By compare-and-set an install
   replaces the record only when its epoch is at least the recorded epoch, and
   when the record is revoked only when the epoch is strictly greater: a

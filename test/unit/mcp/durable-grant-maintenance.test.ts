@@ -71,7 +71,7 @@ describe("durable-grant maintenance", () => {
       residualRecords: [], approval: {},
     });
     if (!planned.ok) throw new Error(planned.reason);
-    await open().activation.activate({ idempotencyKey: "k", plan: planned.plan, binding, maintenanceMode: mode });
+    await open().activation.activate({ idempotencyKey: `act-${binding.historyBindingId}`, plan: planned.plan, binding, maintenanceMode: mode });
     return { binding, key: { workspaceId: ws, historyBindingId: binding.historyBindingId } };
   }
 
@@ -198,7 +198,7 @@ describe("durable-grant maintenance", () => {
   it("refuses when the grant expires before the authorizing write lands", async () => {
     const { key } = await activate();
     await install(key, { expiresAt: iso(10) });
-    const racing = open({ afterAuthorizingWrite: async () => { clock = new Date(iso(10)); } });
+    const racing = open({ afterAuthorizingWrite: () => { clock = new Date(iso(10)); return Promise.resolve(); } });
     expect(await codeOf(racing.grants.update({ ...key, update: later(5) }))).toBe("GRANT_EXPIRED");
   });
 
@@ -224,7 +224,7 @@ describe("durable-grant maintenance", () => {
     await open().grants.update({ ...key, grantId: gid, update: later(5) });
   });
 
-  it("gives exactly one of concurrent installs of the same epoch a stale-free outcome and a consistent record", async () => {
+  it("keeps one consistent record when installs of the same epoch race", async () => {
     const { key } = await activate();
     const ids = ["grant_aaa", "grant_bbb", "grant_ccc"];
     const results = await Promise.all(ids.map((id) => codeOf(install(key, { grantId: id }))));
@@ -302,7 +302,7 @@ describe("durable-grant maintenance", () => {
     const { key } = await activate();
     await install(key);
     const payload = later(5);
-    const racing = open({ afterGrantRead: async () => { (payload.watermark as { observedAt: string }).observedAt = "tampered"; } });
+    const racing = open({ afterGrantRead: () => { (payload.watermark as { observedAt: string }).observedAt = "tampered"; return Promise.resolve(); } });
     await racing.grants.update({ ...key, update: payload });
     expect(await watermarkOf(key)).toBe(iso(5));
   });
@@ -330,9 +330,11 @@ describe("durable-grant maintenance", () => {
     await install(key, { expiresAt: iso(10) });
     clock = new Date(iso(11));
     await open().grants.enforce(key);
+    let tries = 0;
     const resumePlan = async (): Promise<{ idempotencyKey: string; plan: ReturnType<typeof mk> }> => {
       const { bindingGeneration } = await open().pr.status(key);
-      return { idempotencyKey: `r-${String(bindingGeneration)}-${String(clock.getTime())}`, plan: mk(bindingGeneration) };
+      tries += 1;
+      return { idempotencyKey: `r-${String(tries)}`, plan: mk(bindingGeneration) };
     };
     const mk = (bindingGeneration: number) => {
       const r = buildOperationPlan({
@@ -349,7 +351,7 @@ describe("durable-grant maintenance", () => {
       const p = await resumePlan();
       return open().pr.resume({ ...key, ...p });
     };
-    await expect(attempt()).rejects.toThrow(/grant/i);
+    expect(await attempt()).toMatchObject({ status: "refused", detail: expect.stringMatching(/grant/i) });
     expect((await queryOf(key)).binding.lifecycle).toBe("paused");
     await install(key, { expiresAt: iso(60), revocationEpoch: 1 });
     expect(await attempt()).toMatchObject({ status: "committed" });
