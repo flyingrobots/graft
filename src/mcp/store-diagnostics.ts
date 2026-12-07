@@ -69,11 +69,9 @@ async function probe<T>(store: RecordStore, relPath: string, guard: (value: unkn
  */
 export async function inspectManagedStore(store: RecordStore): Promise<StoreIntegrityReport> {
   const findings: StoreFinding[] = [];
-  let unsafe = false;
-  let attention = false;
+  const severities = new Set<"unsafe" | "attention">();
   const add = (code: StoreFindingCode, severity: "unsafe" | "attention", workspaceId?: string): void => {
-    if (severity === "unsafe") unsafe = true;
-    else attention = true;
+    severities.add(severity);
     findings.push(workspaceId === undefined ? { code } : { code, workspaceId });
   };
 
@@ -136,7 +134,7 @@ export async function inspectManagedStore(store: RecordStore): Promise<StoreInte
 
   const untouched = marker.posture === "absent" && journal.posture === "absent" && identity.posture === "absent"
     && total === 0 && findings.length === 0;
-  const status: StoreIntegrityStatus = unsafe ? "unsafe" : attention ? "attention" : untouched ? "uninitialized" : "healthy";
+  const status: StoreIntegrityStatus = severities.has("unsafe") ? "unsafe" : severities.has("attention") ? "attention" : untouched ? "uninitialized" : "healthy";
   return {
     status,
     version,
