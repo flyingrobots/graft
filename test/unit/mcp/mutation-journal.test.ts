@@ -44,8 +44,9 @@ describe("mutation journal", () => {
     createMutationJournal({ store: s, fenceReader: () => Promise.resolve(generation), now: () => NOW });
 
   /** The caller's apply must advance the fenced resource by compare-and-set. */
-  const casApply = (log: string[], delayMs = 0) => async (ctx: ApplyContext) => {
-    if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+  const casApply = (log: string[], yieldToLoop = false) => async (ctx: ApplyContext) => {
+    // A macrotask yield lets concurrent executes interleave; the asserted outcomes hold for any interleaving, so no timer is needed.
+    if (yieldToLoop) await new Promise<void>((r) => setImmediate(r));
     if (generation !== ctx.fence.generation) throw new Error("resource generation moved");
     generation += 1;
     log.push(ctx.operationId);
@@ -115,7 +116,7 @@ describe("mutation journal", () => {
       const j = journalOver(store);
       const log: string[] = [];
       const results = await Promise.all(
-        Array.from({ length: 8 }, () => j.execute({ idempotencyKey: "same", plan: plan(), fence: fence(), apply: casApply(log, 30) })),
+        Array.from({ length: 8 }, () => j.execute({ idempotencyKey: "same", plan: plan(), fence: fence(), apply: casApply(log, true) })),
       );
       expect(log).toHaveLength(1);
       expect(generation).toBe(1);
@@ -130,8 +131,8 @@ describe("mutation journal", () => {
       const j = journalOver(store);
       const log: string[] = [];
       const [a, b] = await Promise.all([
-        j.execute({ idempotencyKey: "a", plan: plan(), fence: fence(), apply: casApply(log, 10) }),
-        j.execute({ idempotencyKey: "b", plan: plan({ targets: ["hb_b/provider"] }), fence: fence(), apply: casApply(log, 10) }),
+        j.execute({ idempotencyKey: "a", plan: plan(), fence: fence(), apply: casApply(log, true) }),
+        j.execute({ idempotencyKey: "b", plan: plan({ targets: ["hb_b/provider"] }), fence: fence(), apply: casApply(log, true) }),
       ]);
       expect(generation).toBe(1);
       expect(log).toHaveLength(1);
@@ -180,8 +181,11 @@ describe("mutation journal", () => {
       const j = journalOver(store);
       let release!: () => void;
       const gate = new Promise<void>((r) => { release = r; });
-      const pending = j.execute({ idempotencyKey: "q", plan: plan(), fence: fence(), apply: async () => { await gate; throw new Error("process died"); } });
-      await new Promise((r) => setTimeout(r, 20));
+      let entered!: () => void;
+      const applyEntered = new Promise<void>((r) => { entered = r; });
+      // The journal writes the prepared record before calling apply, so entry proves the prepare is durable.
+      const pending = j.execute({ idempotencyKey: "q", plan: plan(), fence: fence(), apply: async () => { entered(); await gate; throw new Error("process died"); } });
+      await applyEntered;
       const restarted = journalOver(store);
       const report = await restarted.reconcile(() => Promise.resolve({ outcome: "not-applied" }));
       expect(report.aborted).toHaveLength(1);
