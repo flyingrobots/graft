@@ -955,6 +955,52 @@ const daemonStatusSchema = z.object({
   startedAt: z.string(),
 }).strict();
 
+const historyCoveragePointSchema = z.object({ commit: z.string().optional(), observedAt: z.string().optional() }).strict();
+const historyEvidenceHead = { kind: z.literal("history-evidence"), schemaVersion: z.literal(1), feature: z.string() };
+const historyEvidenceSchema = z.union([
+  z.object({
+    ...historyEvidenceHead,
+    outcome: z.literal("assessed"),
+    freshness: z.enum(["frozen", "unverified"]),
+    rule: z.enum(["explicit", "exact", "superior"]),
+    historyBindingId: z.string(),
+    trackingScopeId: z.string(),
+    lifecycle: z.enum(["active", "paused"]),
+    pauseReason: z.enum(["operator", "authority-expired", "corruption", "consent-revoked", "consent-unverified"]).optional(),
+    watermark: z.object({ observedAt: z.string(), commit: z.string().optional(), sequence: z.number().optional() }).strict(),
+    coverage: z.object({
+      basis: z.enum(["git-history", "observed-events", "hybrid"]),
+      from: historyCoveragePointSchema.optional(),
+      through: historyCoveragePointSchema.optional(),
+      continuity: z.enum(["continuous", "gapped", "unknown"]),
+    }).strict(),
+    gaps: z.enum(["none", "present", "unknown"]),
+    scopeCompleteness: z.enum(["complete", "partial", "insufficient"]),
+    temporalCompleteness: z.enum(["complete", "partial", "insufficient", "unknown"]),
+    satisfied: z.boolean(),
+    shortfalls: z.array(z.enum(["spatial", "temporal"])),
+    code: z.literal("INSUFFICIENT_SCOPE").optional(),
+  }).strict(),
+  z.object({
+    ...historyEvidenceHead,
+    outcome: z.literal("ambiguous"),
+    code: z.literal("HISTORY_BINDING_AMBIGUOUS"),
+    candidates: z.array(z.object({ historyBindingId: z.string(), trackingScopeId: z.string() }).strict()),
+  }).strict(),
+  z.object({ ...historyEvidenceHead, outcome: z.literal("unavailable"), code: z.enum(["HISTORY_UNAVAILABLE", "HISTORY_CORRUPT"]) }).strict(),
+  z.object({ ...historyEvidenceHead, outcome: z.literal("none"), code: z.literal("WORKSPACE_TRACKING_REQUIRED") }).strict(),
+]);
+const historyRefusalSchema = z.object({
+  error: z.enum(["INSUFFICIENT_HISTORY_COVERAGE", "HISTORY_BINDING_AMBIGUOUS", "HISTORY_UNAVAILABLE", "HISTORY_CORRUPT", "WORKSPACE_TRACKING_REQUIRED"]),
+  feature: z.string(),
+  historyEvidence: historyEvidenceSchema,
+}).strict();
+/** A history-backed tool answers with evidence or is refused with the typed code (G7.8). */
+function withHistoryEvidence(body: z.ZodObject): z.ZodType {
+  return z.union([body.extend({ historyEvidence: historyEvidenceSchema.optional() }).strict(), historyRefusalSchema]);
+}
+
+
 function extendWithCommonFields(
   schema: z.ZodType,
   common: z.ZodRawShape,
@@ -1240,7 +1286,7 @@ const mcpOutputBodySchemas: Record<McpToolName, z.ZodType> = {
     totalNonReadBytesReturned: z.number().int().nonnegative(),
     burdenByKind: burdenByKindSchema,
   }).strict(),
-  graft_churn: z.object({
+  graft_churn: withHistoryEvidence(z.object({
     entries: z.array(z.object({
       symbol: z.string(),
       filePath: z.string(),
@@ -1252,7 +1298,7 @@ const mcpOutputBodySchemas: Record<McpToolName, z.ZodType> = {
     totalSymbols: z.number().int().nonnegative(),
     totalCommitsAnalyzed: z.number().int().nonnegative(),
     summary: z.string(),
-  }).strict(),
+  }).strict()),
   graft_exports: z.object({
     base: z.string(),
     head: z.string(),
@@ -1281,7 +1327,7 @@ const mcpOutputBodySchemas: Record<McpToolName, z.ZodType> = {
     semverImpact: z.enum(["major", "minor", "patch", "none"]),
     summary: z.string(),
   }).strict(),
-  graft_log: z.object({
+  graft_log: withHistoryEvidence(z.object({
     entries: z.array(z.object({
       sha: z.string(),
       message: z.string(),
@@ -1314,8 +1360,8 @@ const mcpOutputBodySchemas: Record<McpToolName, z.ZodType> = {
     }).strict()),
     count: z.number().int().nonnegative(),
     layer: z.literal("commit_worldline"),
-  }).strict(),
-  graft_blame: z.object({
+  }).strict()),
+  graft_blame: withHistoryEvidence(z.object({
     symbol: z.string(),
     filePath: z.string(),
     changeCount: z.number().int().nonnegative(),
@@ -1332,7 +1378,7 @@ const mcpOutputBodySchemas: Record<McpToolName, z.ZodType> = {
       startLine: z.number().int().positive().optional(),
       endLine: z.number().int().positive().optional(),
     }).strict()),
-  }).strict(),
+  }).strict()),
   graft_difficulty: z.object({
     symbol: z.string(),
     path: z.string().optional(),
@@ -1416,7 +1462,7 @@ const mcpOutputBodySchemas: Record<McpToolName, z.ZodType> = {
     }).strict()),
     summary: z.string(),
   }).strict(),
-  graft_dead_symbols: z.object({
+  graft_dead_symbols: withHistoryEvidence(z.object({
     maxCommits: z.number().int().positive().optional(),
     symbols: z.array(z.object({
       name: z.string(),
@@ -1431,7 +1477,7 @@ const mcpOutputBodySchemas: Record<McpToolName, z.ZodType> = {
     currentTreeCoverage: structuralReadingCoverageSchema.optional(),
     history: observedIndexHistorySchema.nullable(),
     summary: z.string(),
-  }).strict(),
+  }).strict()),
   knowledge_map: z.object({
     totalFiles: z.number().int().nonnegative(),
     totalSymbols: z.number().int().nonnegative(),

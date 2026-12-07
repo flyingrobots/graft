@@ -2,6 +2,7 @@ import { z } from "zod";
 import { structuralLogFromGraph } from "../../warp/warp-structural-log.js";
 import { toJsonObject } from "../../operations/result-dto.js";
 import type { ToolDefinition, ToolHandler } from "../context.js";
+import { guardHistoryFeature } from "../history-feature-adapter.js";
 
 export const structuralLogTool: ToolDefinition = {
   name: "graft_log",
@@ -14,6 +15,8 @@ export const structuralLogTool: ToolDefinition = {
   },
   createHandler(): ToolHandler {
     return async (args, ctx) => {
+      const guard = await guardHistoryFeature(ctx.getHistoryFeatureSource?.(), "file-history");
+      if (guard.status === "refused") return ctx.respond("graft_log", { ...guard.body });
       const filePath = args["path"] as string | undefined;
       const limit = args["limit"] as number | undefined;
       const warp = await ctx.getWarp();
@@ -35,6 +38,7 @@ export const structuralLogTool: ToolDefinition = {
         entries,
         count: entries.length,
         layer: "commit_worldline",
+        ...(guard.status === "proceed" ? { historyEvidence: guard.evidence } : {}),
       }));
     };
   },

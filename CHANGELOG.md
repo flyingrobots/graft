@@ -20,6 +20,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   allow or block), and never throttles or touches state for a fail-closed block.
   No public tool or hook wiring yet (G10.4 to G10.6).
 
+||||||| 7d97de46
+- **Historical feature adapters (G7.8)**: `graft_dead_symbols`, `graft_churn`,
+  `graft_log` and `graft_blame` answer through binding selection and coverage
+  rules when the runtime supplies a managed-history source
+  (`ToolContext.getHistoryFeatureSource`). A docs-only, gapped or otherwise
+  insufficient binding is refused with `INSUFFICIENT_HISTORY_COVERAGE`
+  (never a repository-wide dead-symbol claim); ambiguous bindings are listed,
+  never merged; unavailable, corrupt or untracked workspaces are refused with
+  their code. A paused binding still answers, with `historyEvidence` marked
+  `frozen`. Refused calls never run the underlying reader. Without a source the
+  tools keep their repo-local behavior; the managed-store runtime wiring is
+  not part of this slice.
+
+- **Projection artifact envelope (internal, G11.4)**: `buildProjectionEnvelope`
+  wraps the G4.1 artifact envelope with the document source snapshot, converter
+  name, version and executable hash, projection options and their digest. The
+  transform version derives from the converter and options, so changing either
+  yields a new artifact ID and a named attach miss (`source-`, `converter-` or
+  `options-mismatch`, after the workspace, incarnation, view, policy and
+  visibility checks). Projections store under the G4.2 `documents` partition per
+  incarnation and view. `parseProjectionEnvelope` and `parseStoredProjection`
+  deep-copy and validate once, reject unknown, inherited, accessor and
+  mistyped fields, return fresh records, and require a stored record to match
+  its key and converter; only `projected` provenance is storable. No public
+  tool and no cache reads yet (G11.5).
+
+- **Aggregate provenance (internal, G4.6)**: `createAggregateCache` wraps the
+  epoch cache for map and index artifacts. A path-partitioned aggregate is
+  filtered to the paths the requester may currently see (no count or path of
+  omitted entries is returned); an opaque aggregate is regenerated (a miss)
+  rather than filtered; any allowed input whose snapshot changed or vanished
+  regenerates, so a same-path replacement never reuses old facts. A stored
+  payload that does not match its envelope inputs is a miss. Results are fresh
+  projections and caller values are copied once. No public tool.
+
 - **Strict mode (internal, G10.4)**: the `strict` guidance mode blocks a
   content read unless it is clearly small (default 50 lines and 2048 bytes,
   inclusive) or its workspace-relative path matches an explicit allowlist
