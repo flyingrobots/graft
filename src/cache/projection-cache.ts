@@ -141,7 +141,15 @@ export function createProjectionCache(options: ProjectionCacheOptions): Projecti
         if (error instanceof RangeError) return refusal("invalid-request");
         throw error;
       }
-      const got = await cache.get(projectionCacheContext(expectation), "documents", artifactId);
+      let got: Awaited<ReturnType<typeof cache.get>>;
+      try {
+        got = await cache.get(projectionCacheContext(expectation), "documents", artifactId);
+      } catch (error: unknown) {
+        // A revoked caller gets the authorization refusal, never the store's error.
+        const changed = stillAuthorized(views, credential, viewId, first.live);
+        if (changed !== undefined) return refusal(changed);
+        throw error;
+      }
       let outcome: ProjectionGetResult;
       if (got.status === "hit") {
         const parsed = parseStoredProjection({ envelope: got.envelope, payload: got.payload }, artifactId);
@@ -157,7 +165,7 @@ export function createProjectionCache(options: ProjectionCacheOptions): Projecti
                 converter: { name: parsed.envelope.converter.name, version: parsed.envelope.converter.version, sha256: parsed.envelope.converter.sha256 },
                 provenance: parsed.provenance,
               }
-            : { ok: true, status: "miss", reason: attach.reason };
+            : { ok: true, status: "quarantined" };
         }
       } else if (got.status === "quarantined") {
         outcome = { ok: true, status: "quarantined" };
@@ -198,7 +206,11 @@ export function createProjectionCache(options: ProjectionCacheOptions): Projecti
         else if (put.status === "quarantined") outcome = { ok: true, status: "quarantined" };
         else outcome = { ok: true, status: "refused", reason: put.reason };
       } catch (error: unknown) {
-        if (!(error instanceof RecordQuarantinedError)) throw error;
+        if (!(error instanceof RecordQuarantinedError)) {
+          const changed = stillAuthorized(views, credential, viewId, first.live);
+          if (changed !== undefined) return refusal(changed);
+          throw error;
+        }
         outcome = { ok: true, status: "quarantined" };
       }
       const changed = stillAuthorized(views, credential, viewId, first.live);
