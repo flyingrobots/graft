@@ -6,7 +6,7 @@
 
 use crate::frame::{Line, LineReader};
 use crate::generated::contract::__echo_wesley_generated::RecordOccurrenceVars;
-use crate::package::{Posture, RecoveryRefused, Registered, Settlement};
+use crate::package::{Posture, RecoveredOccurrence, RecoveryRefused, Registered, Settlement};
 use crate::protocol::{
     has_unsafe_integer, recover_request_id, request_id, valid_request, KINDS, PROTOCOL,
 };
@@ -74,7 +74,7 @@ impl Default for Config {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stage {
     Admitted,
     Committed,
@@ -154,7 +154,12 @@ impl Host {
     /// `indeterminate`. The effect count becomes the number of committed
     /// occurrence nodes, so it describes history rather than this process.
     pub fn recover(&mut self) -> Result<(), RecoveryRefused> {
-        for found in self.registered.recovered()? {
+        let recovered = self.registered.recovered()?;
+        self.restore(recovered)
+    }
+
+    fn restore(&mut self, recovered: Vec<RecoveredOccurrence>) -> Result<(), RecoveryRefused> {
+        for found in recovered {
             let id = found.vars.occurrenceId.clone();
             let key = json!([
                 found.vars.repository,
@@ -556,4 +561,48 @@ fn binding_key(occurrence: &Map<String, Value>) -> String {
         field("inputDigest")
     ])
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package::{register, Storage};
+
+    fn found(id: &str, posture: Posture) -> RecoveredOccurrence {
+        RecoveredOccurrence {
+            vars: RecordOccurrenceVars {
+                occurrenceId: id.into(),
+                repository: "repo".into(),
+                context: "ctx".into(),
+                operation: "op".into(),
+                basis: None,
+                inputDigest: "d".repeat(64),
+            },
+            submission: [0u8; 32],
+            posture,
+        }
+    }
+
+    fn host() -> Host {
+        let registered = register(false, Storage::Memory).expect("registers");
+        Host::new(Config::default(), registered)
+    }
+
+    #[test]
+    fn an_outcome_echo_cannot_interpret_recovers_as_indeterminate() {
+        let mut h = host();
+        h.restore(vec![found("occ-a", Posture::Unknown)])
+            .expect("restores");
+        assert_eq!(h.occurrences["occ-a"].stage, Stage::Indeterminate);
+    }
+
+    #[test]
+    fn a_repeated_occurrence_id_refuses_recovery() {
+        let mut h = host();
+        let refused = h.restore(vec![
+            found("occ-b", Posture::Applied),
+            found("occ-b", Posture::Applied),
+        ]);
+        assert_eq!(refused, Err(RecoveryRefused));
+    }
 }
