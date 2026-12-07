@@ -229,19 +229,19 @@ describe("projection cache (G11.5)", () => {
     const cache = createProjectionCache({
       views: w.views,
       cache: {
-        get: async () => { w.sessions.revoke(w.docs.grantId); throw boom; },
-        put: async () => { w.sessions.revoke(w.docs.grantId); throw boom; },
+        get: () => { w.sessions.revoke(w.docs.grantId); return Promise.reject(boom); },
+        put: () => { w.sessions.revoke(w.docs.grantId); return Promise.reject(boom); },
       },
     });
     expect(await cache.get(w.docs.credential, w.docsView, w.request())).toEqual({ ok: false, reason: "revoked" });
     const w2 = await world();
     const cache2 = createProjectionCache({
       views: w2.views,
-      cache: { get: async () => { throw boom; }, put: async () => { w2.sessions.revoke(w2.docs.grantId); throw boom; } },
+      cache: { get: () => Promise.reject(boom), put: () => { w2.sessions.revoke(w2.docs.grantId); return Promise.reject(boom); } },
     });
     expect(await cache2.put(w2.docs.credential, w2.docsView, w2.request(), provenance())).toEqual({ ok: false, reason: "revoked" });
     const w3 = await world();
-    const live = createProjectionCache({ views: w3.views, cache: { get: async () => { throw boom; }, put: async () => { throw boom; } } });
+    const live = createProjectionCache({ views: w3.views, cache: { get: () => Promise.reject(boom), put: () => Promise.reject(boom) } });
     await expect(live.get(w3.docs.credential, w3.docsView, w3.request())).rejects.toBe(boom);
   });
 
