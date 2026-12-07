@@ -255,11 +255,18 @@ describe("repo-local initialize and bind", () => {
   });
 
   describe("restart", () => {
-    const never = (): Promise<void> => new Promise<void>(() => undefined);
+    /** A simulated crash: reports arrival, then never settles. No polling needed. */
+    const crashAt = () => {
+      let arrived!: () => void;
+      const reached = new Promise<void>((r) => { arrived = r; });
+      const hook = (): Promise<void> => { arrived(); return new Promise<void>(() => undefined); };
+      return { hook, reached };
+    };
 
     it("finishes a retry after a crash between the manifest and the binding", async () => {
-      void service({ afterManifest: never }).initialize(request());
-      await waitFor(() => fs.existsSync(path.join(repo, ".graft/manifest.json")));
+      const crash = crashAt();
+      void service({ afterManifest: crash.hook }).initialize(request());
+      await crash.reached;
       expect(await service().readBinding(bindingKey)).toEqual({ status: "absent" });
 
       const restarted = service();
@@ -273,8 +280,9 @@ describe("repo-local initialize and bind", () => {
       ]);
     });
     it("commits on reconcile when the binding landed but the journal did not", async () => {
-      void service({ afterBinding: never }).initialize(request());
-      await waitFor(() => fs.existsSync(path.join(home, `workspaces/${ws}/history/${hb}/binding.json`)));
+      const crash = crashAt();
+      void service({ afterBinding: crash.hook }).initialize(request());
+      await crash.reached;
       const restarted = service();
       const report = await restarted.reconcile();
       expect(report.committed).toHaveLength(1);
@@ -345,12 +353,3 @@ describe("repo-local initialize and bind", () => {
     });
   });
 });
-
-async function waitFor(check: () => boolean): Promise<void> {
-  // Bounded polling of a filesystem effect that a never-settling hook leaves behind.
-  for (let i = 0; i < 2000; i += 1) {
-    if (check()) return;
-    await new Promise<void>((r) => setImmediate(r));
-  }
-  throw new Error("condition not reached");
-}

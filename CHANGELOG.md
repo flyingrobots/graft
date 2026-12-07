@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **repo-local-init restart tests no longer flake under load (#531)**: the
+  simulated-crash hook now signals arrival instead of the test polling the
+  filesystem for a fixed iteration count. Test-only change.
+
 ### Added
 
 - **Outline cache (internal, G4.4, #133)**: `createOutlineCache` stores and
@@ -19,6 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   after every await, and an untrusted stored record is `quarantined` rather
   than served or regenerated. Results are fresh closed-shape projections. No
   tool reads it yet.
+
+- **Truth-aware filtering (internal, G4.7, #136)**: `createTruthAwareCache`
+  wraps the aggregate cache and labels each answer by what the requester can
+  honestly be told. An unfiltered aggregate is `complete`. When inputs were
+  hidden, a `restricted-scope` claim gets the filtered aggregate as `partial`,
+  while a `whole-scope` claim (dead-symbol or "never referenced" conclusions)
+  gets `insufficient` and no aggregate. An opaque aggregate over hidden inputs
+  is `insufficient`. Nothing reveals a count or path of what was hidden. The
+  claim is validated before the cache is read, results are fresh projections,
+  and quarantine still fails closed. No public tool.
 
 - **Read-only session admission (internal, B1' T13a, #388)**:
   `HostSupervisor.admitSession` admits `{ mode: "read-only" }` without
