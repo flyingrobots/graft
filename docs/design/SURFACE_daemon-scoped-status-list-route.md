@@ -40,6 +40,12 @@ and a narrowed grant never learns a parent root.
   Authorization header is `401` with reason `unknown`, the same as a bad
   credential. Unsupported method `405`, unknown `/control/` path `404`, query
   string or oversize body `400`/`413`.
+- Body limit: 4096 bytes, counted on the bytes actually read whatever the
+  framing (Content-Length or chunked). An oversize body is drained unbuffered
+  and answered `413` when the request ends, so a well-behaved client sees the
+  refusal instead of a broken pipe. Draining has a 1 MiB allowance beyond the
+  limit; a client still sending past it is disconnected, which bounds the
+  work a hostile sender can force. The route timeout bounds slow senders.
 - The disclosure service is read-only; the route adds no store writes.
 
 ## Acceptance criteria

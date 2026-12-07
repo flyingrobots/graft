@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as http from "node:http";
+import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { startDaemonServer, type GraftDaemonServer } from "../../../src/mcp/daemon-server.js";
@@ -282,5 +283,35 @@ describe("scoped control plane through the daemon entry point", () => {
     const socket = await stub({ status: () => ({ ok: true, resources: [] }), list: () => ({ ok: true, resources: new Array(1) as unknown[] }) });
     const l = await list(socket, "c");
     expect([l.status, l.json]).toEqual([500, { ok: false, reason: "internal" }]);
+  });
+
+  it("disconnects a client that keeps sending far past the drain allowance, without calling the service", async () => {
+    let calls = 0;
+    const socket = await stub({
+      status: () => { calls += 1; return { ok: true, status: { kind: "history-binding", id: "hb_1" } }; },
+      list: () => ({ ok: true, resources: [] }),
+    });
+    const ceiling = 16 * 1024 * 1024;
+    const piece = Buffer.alloc(64 * 1024, 0x78);
+    const header = "POST /control/v1/status HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer c\r\nTransfer-Encoding: chunked\r\n\r\n";
+    const outcome = await new Promise<{ ended: boolean; written: number }>((resolve) => {
+      const client = net.createConnection(socket);
+      let written = 0;
+      let closed = false;
+      client.on("error", () => { /* a reset is the expected end */ });
+      client.on("close", () => { closed = true; resolve({ ended: true, written }); });
+      const pump = (): void => {
+        while (!closed && written < ceiling) {
+          const frame = Buffer.concat([Buffer.from(`${piece.length.toString(16)}\r\n`), piece, Buffer.from("\r\n")]);
+          written += piece.length;
+          if (!client.write(frame)) { client.once("drain", pump); return; }
+        }
+        if (!closed) resolve({ ended: false, written });
+      };
+      client.write(header, pump);
+    });
+    expect(outcome.ended).toBe(true);
+    expect(outcome.written).toBeLessThan(ceiling);
+    expect(calls).toBe(0);
   });
 });
