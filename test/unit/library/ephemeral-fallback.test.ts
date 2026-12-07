@@ -12,11 +12,13 @@ import {
   resolveFallback,
   safeReadWithEphemeralFallback,
   type EphemeralFallbackDeps,
+  type EphemeralFallbackReceipt,
   type PrimaryResult,
 } from "../../../src/daemon/ephemeral-fallback.js";
 import { SessionGrantRegistry } from "../../../src/daemon/session-auth.js";
 import { ResourceCapabilityStore } from "../../../src/daemon/resource-capabilities.js";
 import { WorkspaceViewRegistry } from "../../../src/daemon/workspace-views.js";
+import type { OpenedRootSafeReadResult } from "../../../src/operations/opened-root-safe-read.js";
 import { OpenedResourceTable, type BeneathRootOpener, type OpenedRoot } from "../../../src/operations/opened-resource.js";
 
 const codec = new CanonicalJsonCodec();
@@ -42,7 +44,14 @@ async function hold(opened: OpenedResourceTable, holder: string, dir: string, wr
   return opened.openRoot(holder, wrap === undefined ? directory.opener : wrap(directory.opener));
 }
 
-const down = (failure: "daemon-unavailable" | "protocol-incompatible" | "store-unwritable") => async (): Promise<PrimaryResult> => ({ ok: false, reason: failure });
+/** Narrows an outcome to a fallback read; throws if the daemon path or a refusal answered. */
+function fallbackRead(out: { readonly ok: boolean }): { receipt: EphemeralFallbackReceipt; result: OpenedRootSafeReadResult } {
+  const read = out as { ok: true; receipt: unknown; result: OpenedRootSafeReadResult };
+  if (!out.ok || !isEphemeralFallbackReceipt(read.receipt)) throw new Error("expected an ephemeral fallback read");
+  return { receipt: read.receipt, result: read.result };
+}
+
+const down = (failure: "daemon-unavailable" | "protocol-incompatible" | "store-unwritable") => (): Promise<PrimaryResult> => Promise.resolve({ ok: false, reason: failure });
 
 beforeEach(() => {
   scratch = realpathSync(mkdtempSync(join(tmpdir(), "graft-g38-")));
@@ -91,18 +100,18 @@ describe.skipIf(!supported)("safeReadWithEphemeralFallback", () => {
     const sdk = await hold(opened, grant.grantId, sdkDir);
     const a = await safeReadWithEphemeralFallback(deps, { credential: grant.credential, rootId: server.rootId, path: "src/a.ts", operationId: "op_1" }, { codec }, down(failure));
     const b = await safeReadWithEphemeralFallback(deps, { credential: grant.credential, rootId: sdk.rootId, path: "src/b.ts", operationId: "op_2" }, { codec }, down(failure));
-    if (!a.ok || !b.ok) throw new Error("expected fallback reads");
-    expect(a.result.read.content).toBe("export const a = 1;\n");
-    expect(b.result.read.content).toBe("export const b = 2;\n");
-    expect(a.receipt.runtime).toBe("in-process-fallback");
-    expect(a.receipt.storage).toEqual({ registry: "none", cache: "none" });
-    expect(a.receipt.workspace).toBeNull();
-    expect(a.receipt.resourceScope).toEqual({ kind: "opened-root", rootId: server.rootId });
-    expect(b.receipt.resourceScope).toEqual({ kind: "opened-root", rootId: sdk.rootId });
-    expect(a.receipt.policy.grantId).toBe(grant.grantId);
-    expect(isEphemeralFallbackReceipt(a.receipt)).toBe(true);
+    const [ra, rb] = [fallbackRead(a), fallbackRead(b)];
+    expect(ra.result.read.content).toBe("export const a = 1;\n");
+    expect(rb.result.read.content).toBe("export const b = 2;\n");
+    expect(ra.receipt.runtime).toBe("in-process-fallback");
+    expect(ra.receipt.storage).toEqual({ registry: "none", cache: "none" });
+    expect(ra.receipt.workspace).toBeNull();
+    expect(ra.receipt.resourceScope).toEqual({ kind: "opened-root", rootId: server.rootId });
+    expect(rb.receipt.resourceScope).toEqual({ kind: "opened-root", rootId: sdk.rootId });
+    expect(ra.receipt.policy.grantId).toBe(grant.grantId);
+    expect(isEphemeralFallbackReceipt(ra.receipt)).toBe(true);
     for (const dir of [serverDir, sdkDir]) expect(existsSync(join(dir, ".graft"))).toBe(false);
-    expect(JSON.stringify(a.receipt)).not.toContain(scratch);
+    expect(JSON.stringify(ra.receipt)).not.toContain(scratch);
   });
 
   it("applies the same policy as the daemon path: a secret file is refused, not delivered", async () => {
@@ -111,10 +120,10 @@ describe.skipIf(!supported)("safeReadWithEphemeralFallback", () => {
     const grant = sessions.issue({ roots: [serverDir], ttlMs: 1000 });
     const server = await hold(opened, grant.grantId, serverDir);
     const out = await safeReadWithEphemeralFallback(deps, { credential: grant.credential, rootId: server.rootId, path: ".env", operationId: "op_1" }, { codec }, down("daemon-unavailable"));
-    if (!out.ok) throw new Error("expected a receipted refusal");
-    expect(out.result.read.projection).toBe("refused");
-    expect(out.result.read.content).toBeUndefined();
-    expect(out.result.basis).toBeNull();
+    const { result } = fallbackRead(out);
+    expect(result.read.projection).toBe("refused");
+    expect(result.read.content).toBeUndefined();
+    expect(result.basis).toBeNull();
   });
 
   it("returns the daemon's answer unchanged and does not read in-process", async () => {
@@ -125,7 +134,7 @@ describe.skipIf(!supported)("safeReadWithEphemeralFallback", () => {
     const counting = (o: BeneathRootOpener): BeneathRootOpener => ({ ...o, openBeneath: (p) => { reads += 1; return o.openBeneath(p); } });
     const counted = await hold(opened, grant.grantId, serverDir, counting);
     const refusal: PrimaryResult = { ok: false, reason: "not-granted" };
-    const out = await safeReadWithEphemeralFallback(deps, { credential: grant.credential, rootId: counted.rootId, path: "src/a.ts", operationId: "op_1" }, { codec }, async () => refusal);
+    const out = await safeReadWithEphemeralFallback(deps, { credential: grant.credential, rootId: counted.rootId, path: "src/a.ts", operationId: "op_1" }, { codec }, () => Promise.resolve(refusal));
     expect(out).toEqual({ ok: false, reason: "not-granted" });
     expect(reads).toBe(0);
     expect(server.rootId).not.toBe(counted.rootId);
@@ -150,9 +159,9 @@ describe.skipIf(!supported)("safeReadWithEphemeralFallback", () => {
     const grant = sessions.issue({ roots: [serverDir], ttlMs: 1000 });
     const server = await hold(opened, grant.grantId, serverDir);
     const request = { credential: grant.credential, rootId: server.rootId, path: "src/a.ts", operationId: "op_1" };
-    const revokedDuringPrimary = await safeReadWithEphemeralFallback(deps, request, { codec }, async () => {
+    const revokedDuringPrimary = await safeReadWithEphemeralFallback(deps, request, { codec }, () => {
       sessions.revoke(grant.grantId);
-      return { ok: false, reason: "daemon-unavailable" };
+      return Promise.resolve<PrimaryResult>({ ok: false, reason: "daemon-unavailable" });
     });
     expect(revokedDuringPrimary).toEqual({ ok: false, reason: "revoked" });
 
@@ -170,7 +179,7 @@ describe.skipIf(!supported)("safeReadWithEphemeralFallback", () => {
     const grant = sessions.issue({ roots: [serverDir], ttlMs: 1000 });
     const server = await hold(opened, grant.grantId, serverDir);
     let primaryCalls = 0;
-    const primary = async (): Promise<PrimaryResult> => { primaryCalls += 1; return { ok: false, reason: "daemon-unavailable" }; };
+    const primary = (): Promise<PrimaryResult> => { primaryCalls += 1; return Promise.resolve({ ok: false, reason: "daemon-unavailable" }); };
     const good = { credential: grant.credential, rootId: server.rootId, path: "src/a.ts", operationId: "op_1" };
     const bad: unknown[] = [
       { ...good, extra: 1 },
@@ -195,7 +204,7 @@ describe.skipIf(!supported)("safeReadWithEphemeralFallback", () => {
     };
     const out = await safeReadWithEphemeralFallback(deps, request, { codec }, down("daemon-unavailable"));
     expect(reads).toBe(1);
-    expect(out.ok && out.result.read.content).toBe("export const a = 1;\n");
+    expect(fallbackRead(out).result.read.content).toBe("export const a = 1;\n");
   });
 
   it("the receipt guard rejects unknown, inherited and non-string-ID fields", async () => {
@@ -203,8 +212,7 @@ describe.skipIf(!supported)("safeReadWithEphemeralFallback", () => {
     const grant = sessions.issue({ roots: [serverDir], ttlMs: 1000 });
     const server = await hold(opened, grant.grantId, serverDir);
     const out = await safeReadWithEphemeralFallback(deps, { credential: grant.credential, rootId: server.rootId, path: "src/a.ts", operationId: "op_1" }, { codec }, down("daemon-unavailable"));
-    if (!out.ok) throw new Error("expected a read");
-    const receipt = out.receipt;
+    const { receipt } = fallbackRead(out);
     expect(isEphemeralFallbackReceipt({ ...receipt, extra: 1 })).toBe(false);
     expect(isEphemeralFallbackReceipt({ ...receipt, runtime: "daemon" })).toBe(false);
     expect(isEphemeralFallbackReceipt({ ...receipt, storage: { registry: "memory", cache: "none", x: 1 } })).toBe(false);
