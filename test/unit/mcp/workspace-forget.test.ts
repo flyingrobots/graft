@@ -673,11 +673,11 @@ describe("workspace forget plans", () => {
       const lock = store.withLock(exclusionPostureLockPath(WS), async () => { held(); await gate; });
       await holding;
       let started: () => void = () => undefined;
-      const deletionStarted = new Promise<"started">((resolve) => { started = () => resolve("started"); });
-      const recovery = forgetter({ hooks: { beforeRemove: () => started() } }).reconcile();
+      const deletionStarted = new Promise<"started">((resolve) => { started = () => { resolve("started"); }; });
+      const recovery = forgetter({ hooks: { beforeRemove: () => { started(); } } }).reconcile();
       // Recovery must be parked on the lock: no removal begins within the grace window.
       // With the lock gone, the first removal fires within milliseconds and wins the race.
-      const first = await Promise.race([deletionStarted, new Promise<"parked">((resolve) => setTimeout(() => resolve("parked"), 400))]);
+      const first = await Promise.race([deletionStarted, new Promise<"parked">((resolve) => setTimeout(() => { resolve("parked"); }, 400))]);
       expect(first).toBe("parked");
       expect(binding()).toBe(true);
       release();
