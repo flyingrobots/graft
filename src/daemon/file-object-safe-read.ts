@@ -31,20 +31,19 @@ const FIELDS = ["credential", "objectId", "operationId"] as const;
 
 /** Copies the request's own string fields once. Unknown, inherited or non-string fields are refused. */
 function readRequest(request: FileObjectSafeReadRequest): { credential: string; objectId: string; operationId: string } {
-  const copy: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const key of Reflect.ownKeys(request)) {
     if (typeof key !== "string" || !(FIELDS as readonly string[]).includes(key)) {
       throw new TypeError("file-object safe_read request has an unknown field");
     }
   }
-  for (const field of FIELDS) {
+  const own = (field: (typeof FIELDS)[number]): string => {
     const descriptor = Object.getOwnPropertyDescriptor(request, field);
     if (descriptor === undefined || !("value" in descriptor) || typeof descriptor.value !== "string") {
       throw new TypeError(`file-object safe_read request needs an own string ${field}`);
     }
-    copy[field] = descriptor.value;
-  }
-  return { credential: copy["credential"] as string, objectId: copy["objectId"] as string, operationId: copy["operationId"] as string };
+    return descriptor.value;
+  };
+  return { credential: own("credential"), objectId: own("objectId"), operationId: own("operationId") };
 }
 
 /**
