@@ -153,4 +153,14 @@ describe("OutageNoticeSchema", () => {
     expect(OutageNoticeSchema.safeParse({ ...good, action: "block" }).success).toBe(false);
     expect(OutageNoticeSchema.safeParse({ ...good, osEnforced: true }).success).toBe(false);
   });
+
+  it("restricts blocking notices to strict and hook-lockdown and requires them to notify", () => {
+    const block = { ...good, mode: "strict", action: "block", notify: true, throttle: "BLOCKING" };
+    expect(OutageNoticeSchema.safeParse(block).success).toBe(true);
+    expect(OutageNoticeSchema.safeParse({ ...block, mode: "hook-lockdown" }).success).toBe(true);
+    for (const mode of ["off", "advisory", "balanced"]) {
+      expect(OutageNoticeSchema.safeParse({ ...block, mode }).success).toBe(false);
+    }
+    expect(OutageNoticeSchema.safeParse({ ...block, notify: false }).success).toBe(false);
+  });
 });

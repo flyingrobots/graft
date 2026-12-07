@@ -92,3 +92,10 @@ describe("OutageDecisionSchema", () => {
     expect(OutageDecisionSchema.safeParse({ ...good(), osEnforced: true }).success).toBe(false);
   });
 });
+
+describe("resolveOutage config copy", () => {
+  it("refuses an own __proto__ key from JSON.parse instead of dropping it", () => {
+    const config = JSON.parse('{"__proto__":"fail-closed"}') as never;
+    expect(() => resolveOutage({ mode: "strict", kind: "daemon-unavailable", config })).toThrow();
+  });
+});

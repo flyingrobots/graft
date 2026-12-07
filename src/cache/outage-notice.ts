@@ -95,6 +95,8 @@ export const OutageNoticeSchema = hasOwnShape.pipe(
       osEnforced: z.literal(false),
     })
     .refine((n) => (n.action === "block") === (n.throttle === "BLOCKING"), "block and BLOCKING go together")
+    .refine((n) => n.action !== "block" || (n.mode === "strict" || n.mode === "hook-lockdown"), "only strict and hook-lockdown can block")
+    .refine((n) => n.action !== "block" || n.notify, "a block always notifies")
     .refine((n) => n.action === "block" || n.notify === (n.throttle === "FIRST_FOR_KIND"), "only the first notice notifies"),
 );
 

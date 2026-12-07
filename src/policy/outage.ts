@@ -53,12 +53,12 @@ function readConfig(config: unknown): OutageConfig {
   }
   const proto: unknown = Object.getPrototypeOf(config);
   if (proto !== Object.prototype && proto !== null) throw new TypeError("outage config must be a plain object");
-  const copy: Record<string, unknown> = {};
+  const copy: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   for (const key of Reflect.ownKeys(config)) {
     if (typeof key !== "string") throw new TypeError("outage config keys must be strings");
     const descriptor = Object.getOwnPropertyDescriptor(config, key);
     if (descriptor === undefined || !("value" in descriptor)) throw new TypeError("outage config must hold data fields");
-    copy[key] = descriptor.value;
+    Object.defineProperty(copy, key, { value: descriptor.value, enumerable: true, writable: true, configurable: true });
   }
   return ConfigSchema.parse(copy);
 }
