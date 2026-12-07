@@ -4,14 +4,15 @@
 // Three separate layers answer one read question:
 //   1. authorization safety  - non-negotiable; nothing below can override it
 //   2. content governance    - the existing evaluatePolicy rules
-//   3. hook guidance         - nudges; only `balanced` can block, and only an
-//                              outline that safe_read can serve instead
+//   3. hook guidance         - nudges; `balanced` blocks an outline that
+//                              safe_read can serve instead, and `strict` also
+//                              blocks content unless small or allowlisted
 // ---------------------------------------------------------------------------
 import { z } from "zod";
-import { evaluatePolicy } from "./evaluate.js";
+import { evaluatePolicy, STATIC_THRESHOLDS } from "./evaluate.js";
 import type { GovernorDepth, PolicyResult } from "./types.js";
 
-export const GUIDANCE_MODES = ["off", "advisory", "balanced"] as const;
+export const GUIDANCE_MODES = ["off", "advisory", "balanced", "strict"] as const;
 export type GuidanceMode = (typeof GUIDANCE_MODES)[number];
 
 export interface AuthorizeInput {
@@ -43,7 +44,26 @@ export interface ReadDecisionInput {
   readonly graftignorePatterns?: readonly string[] | undefined;
   readonly sessionDepth?: GovernorDepth | undefined;
   readonly budgetRemaining?: number | undefined;
+  /** Strict-mode exemptions. Validated whenever given; only `strict` acts on them. */
+  readonly strict?: StrictOptions | undefined;
 }
+
+export interface SmallFileThresholds {
+  readonly lines: number;
+  readonly bytes: number;
+}
+
+export interface StrictOptions {
+  readonly smallFile?: SmallFileThresholds | undefined;
+  readonly allowlist?: readonly string[] | undefined;
+}
+
+export interface StrictExemptions {
+  readonly allowlisted?: boolean | undefined;
+  readonly smallFile?: SmallFileThresholds | undefined;
+}
+
+export const DEFAULT_SMALL_FILE: SmallFileThresholds = Object.freeze({ lines: 50, bytes: 2048 });
 
 export interface ReadDecision {
   readonly authorization: AuthorizationDecision;
@@ -87,14 +107,74 @@ export function authorizeRead(input: AuthorizeInput): AuthorizationDecision {
   return deny("OUTSIDE_AUTHORIZED_ROOT");
 }
 
-export function guideRead(mode: GuidanceMode, governance: PolicyResult): GuidanceDecision {
+function ownData(value: unknown, what: string, keys: readonly string[]): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new TypeError(`${what} must be an object`);
+  const own = Object.keys(value);
+  if (own.some((k) => !keys.includes(k)) || Object.getOwnPropertySymbols(value).length > 0) {
+    throw new TypeError(`${what} has an unknown field`);
+  }
+  const out: Record<string, unknown> = {};
+  for (const k of own) out[k] = (value as Record<string, unknown>)[k];
+  return out;
+}
+
+function checkedSmallFile(raw: unknown): SmallFileThresholds {
+  const copy = ownData(raw, "smallFile", ["lines", "bytes"]);
+  const { lines, bytes } = copy;
+  if (!Number.isSafeInteger(lines) || !Number.isSafeInteger(bytes) || (lines as number) < 0 || (bytes as number) < 0) {
+    throw new RangeError("smallFile lines and bytes must be non-negative safe integers");
+  }
+  if ((lines as number) > STATIC_THRESHOLDS.lines || (bytes as number) > STATIC_THRESHOLDS.bytes) {
+    throw new RangeError("smallFile must not exceed the governance thresholds");
+  }
+  return Object.freeze({ lines: lines as number, bytes: bytes as number });
+}
+
+const EXTENSION_ENTRY = /^\.[^./\\\0]+(?:\.[^./\\\0]+)*$/u;
+
+function checkedAllowlistEntry(entry: unknown): string {
+  if (typeof entry !== "string" || entry === "" || /[\\\0]/u.test(entry) || entry.startsWith("/")) {
+    throw new TypeError("allowlist entries must be non-empty relative POSIX paths");
+  }
+  if (entry.startsWith(".") && !entry.includes("/") && !EXTENSION_ENTRY.test(entry)) {
+    throw new TypeError("allowlist extension entry is malformed");
+  }
+  if (entry.includes("/")) {
+    const body = entry.endsWith("/") ? entry.slice(0, -1) : entry;
+    if (body.split("/").some((seg) => seg === "" || seg === "." || seg === "..")) {
+      throw new TypeError("allowlist path must be normalized");
+    }
+  } else if (entry === "." || entry === "..") {
+    throw new TypeError("allowlist path must be normalized");
+  }
+  return entry;
+}
+
+function matchesAllowlist(relativePath: string, allowlist: readonly string[]): boolean {
+  const base = relativePath.slice(relativePath.lastIndexOf("/") + 1);
+  return allowlist.some((entry) => {
+    if (entry.endsWith("/")) return relativePath.startsWith(entry);
+    if (entry.startsWith(".") && !entry.includes("/")) return base.length > entry.length && base.endsWith(entry);
+    return relativePath === entry;
+  });
+}
+
+export function guideRead(
+  mode: GuidanceMode,
+  governance: PolicyResult,
+  exemptions: StrictExemptions = {},
+): GuidanceDecision {
   if (!GUIDANCE_MODES.includes(mode)) {
     throw new Error(`Unsupported guidance mode: ${mode as string}`);
   }
   let action: GuidanceDecision["action"] = "none";
   if (mode !== "off" && governance.projection !== "content") {
     // An outline has a safe alternative (safe_read); a refusal is already blocked by governance.
-    action = mode === "balanced" && governance.projection === "outline" ? "block" : "remind";
+    action = (mode === "balanced" || mode === "strict") && governance.projection === "outline" ? "block" : "remind";
+  } else if (mode === "strict") {
+    const small = checkedSmallFile(exemptions.smallFile ?? DEFAULT_SMALL_FILE);
+    const isSmall = governance.actual.lines <= small.lines && governance.actual.bytes <= small.bytes;
+    if (!isSmall && exemptions.allowlisted !== true) action = "block";
   }
   return Object.freeze({ layer: "guidance", mode, action });
 }
@@ -102,6 +182,17 @@ export function guideRead(mode: GuidanceMode, governance: PolicyResult): Guidanc
 export function decideRead(input: ReadDecisionInput): ReadDecision {
   if (!GUIDANCE_MODES.includes(input.mode)) {
     throw new Error(`Unsupported guidance mode: ${input.mode as string}`);
+  }
+  // Validated and copied once; the caller's objects are never read again.
+  let smallFile: SmallFileThresholds | undefined;
+  let allowlist: readonly string[] = [];
+  if (input.strict !== undefined) {
+    const raw = ownData(input.strict, "strict", ["smallFile", "allowlist"]);
+    if (raw["smallFile"] !== undefined) smallFile = checkedSmallFile(raw["smallFile"]);
+    if (raw["allowlist"] !== undefined) {
+      if (!Array.isArray(raw["allowlist"])) throw new TypeError("allowlist must be an array");
+      allowlist = Object.freeze(Array.from(raw["allowlist"] as unknown[], checkedAllowlistEntry));
+    }
   }
   const authorization = authorizeRead({ path: input.path, authorizedRoots: input.authorizedRoots });
   if (authorization.outcome === "deny" || authorization.relativePath === null) {
@@ -115,7 +206,10 @@ export function decideRead(input: ReadDecisionInput): ReadDecision {
       budgetRemaining: input.budgetRemaining,
     },
   );
-  const guidance = guideRead(input.mode, governance);
+  const guidance = guideRead(input.mode, governance, {
+    allowlisted: matchesAllowlist(authorization.relativePath, allowlist),
+    smallFile,
+  });
   return Object.freeze({
     authorization,
     governance,
@@ -157,6 +251,6 @@ export const ReadDecisionSchema = z.strictObject({
   (d) => (d.blockedBy === "guidance") === (d.guidance?.action === "block" && d.governance?.projection !== "refused"),
   "blockedBy guidance must match a blocking guidance action",
 ).refine(
-  (d) => d.guidance?.action !== "block" || d.guidance.mode === "balanced",
-  "a guidance block requires balanced mode",
+  (d) => d.guidance?.action !== "block" || d.guidance.mode === "balanced" || d.guidance.mode === "strict",
+  "a guidance block requires balanced or strict mode",
 );
