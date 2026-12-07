@@ -82,7 +82,7 @@ describe("cache inspection (G4.9)", () => {
       visibilityContext: { ...c, grantEpoch: epoch }, transform: TRANSFORM,
     });
     const inspector = (extra: { viewBudgetBytes?: number; isExcluded?: (p: string) => boolean } = {}) =>
-      createCacheInspector({ root: home, now, sessions, capabilities, views, ...extra });
+      createCacheInspector({ root: home, now, capabilities, views, ...extra });
     return {
       workspaceId, incarnationId, docsView, srcView, sessions, docsGrant, adminGrant, inspector,
       docs: (e = 0) => ctx(docsView, docsCtx, e), src: (e = 0) => ctx(srcView, srcCtx, e),
@@ -123,7 +123,7 @@ describe("cache inspection (G4.9)", () => {
     const result = await w.inspector().inspectView(w.docsGrant.credential, w.docsView, w.incarnationId);
     assertCacheInspectionShape(result);
     expect(result.ok).toBe(true);
-    if (!result.ok || result.scope !== "view") throw new Error("expected view result");
+    if (!result.ok) throw new Error("expected view result");
     expect(result.artifacts).toHaveLength(2);
     expect(result.artifacts.every((a) => a.state === "servable")).toBe(true);
     const text = JSON.stringify(result);
@@ -148,7 +148,7 @@ describe("cache inspection (G4.9)", () => {
     const w = await seeded();
     const result = await w.inspector().inspectWorkspace(w.adminGrant.credential, w.workspaceId, w.incarnationId);
     assertCacheInspectionShape(result);
-    if (!result.ok || result.scope !== "workspace") throw new Error("expected workspace result");
+    if (!result.ok) throw new Error("expected workspace result");
     const byView = Object.fromEntries(result.views.map((v) => [v.viewId, v.artifactCount]));
     expect(byView).toEqual({ [w.docsView]: 2, [w.srcView]: 1 });
     expect(result.usage.bytes).toBe(result.views.reduce((n, v) => n + v.bytes, 0));
@@ -158,7 +158,7 @@ describe("cache inspection (G4.9)", () => {
   it("a view result carries no workspace total or sibling count", async () => {
     const w = await seeded();
     const result = await w.inspector({ viewBudgetBytes: 5000 }).inspectView(w.docsGrant.credential, w.docsView, w.incarnationId);
-    if (!result.ok || result.scope !== "view") throw new Error("expected view result");
+    if (!result.ok) throw new Error("expected view result");
     expect(Object.keys(result).sort()).toEqual(["artifacts", "ok", "scope", "usage", "viewId"]);
     expect(result.usage.budgetBytes).toBe(5000);
     expect(result.usage.bytes).toBe(result.artifacts.reduce((n, a) => n + a.bytes, 0));
@@ -168,15 +168,15 @@ describe("cache inspection (G4.9)", () => {
     const w = await seeded();
     const i = w.inspector({ isExcluded: (p) => p === SECRET_PATH });
     const before = await i.inspectView(w.docsGrant.credential, w.docsView, w.incarnationId);
-    if (!before.ok || before.scope !== "view") throw new Error("expected view result");
+    if (!before.ok) throw new Error("expected view result");
     expect(before.artifacts.map((a) => a.state).sort()).toEqual(["excluded-input", "servable"]);
     await epochCache().raiseFloor({ workspaceId: w.workspaceId, incarnationId: w.incarnationId, workspaceViewId: w.docsView }, 1);
     const floored = await i.inspectView(w.docsGrant.credential, w.docsView, w.incarnationId);
-    if (!floored.ok || floored.scope !== "view") throw new Error("expected view result");
+    if (!floored.ok) throw new Error("expected view result");
     expect(floored.artifacts.map((a) => a.state).sort()).toEqual(["excluded-input", "stale-epoch"]);
     nowMs += 31 * DAY;
     const aged = await w.inspector().inspectView(w.docsGrant.credential, w.docsView, w.incarnationId);
-    if (!aged.ok || aged.scope !== "view") throw new Error("expected view result");
+    if (!aged.ok) throw new Error("expected view result");
     expect(aged.artifacts.map((a) => a.state).sort()).toEqual(["stale-epoch", "stale-epoch"]);
   });
 
@@ -184,7 +184,7 @@ describe("cache inspection (G4.9)", () => {
     const w = await seeded();
     nowMs += 31 * DAY;
     const result = await w.inspector().inspectView(w.docsGrant.credential, w.docsView, w.incarnationId);
-    if (!result.ok || result.scope !== "view") throw new Error("expected view result");
+    if (!result.ok) throw new Error("expected view result");
     expect(result.artifacts.map((a) => a.state)).toEqual(["expired", "expired"]);
   });
 
@@ -206,11 +206,11 @@ describe("cache inspection (G4.9)", () => {
     await epochCache().raiseFloor(floor, 1);
     const store = createRecordStore({ root: home });
     const floorPath = `workspaces/${w.workspaceId}/incarnations/${w.incarnationId}/cache/epoch-floors/${w.docsView}.json`;
-    const names = fs.existsSync(path.join(home, floorPath));
-    if (names) await store.quarantine(floorPath, "test");
+    const present = fs.existsSync(path.join(home, floorPath));
+    if (present) await store.quarantine(floorPath, "test");
     const result = await w.inspector().inspectView(w.docsGrant.credential, w.docsView, w.incarnationId);
-    expect(names).toBe(true);
-    expect(result.ok === false ? result.reason : result.scope).toBe("quarantined");
+    expect(present).toBe(true);
+    expect(result).toEqual({ ok: false, reason: "quarantined" });
     const other = await w.inspector().inspectView(w.docsGrant.credential, w.docsView, generateTypedId("incarnation"));
     expect(other).toEqual({ ok: false, reason: "incarnation-not-attachable" });
   });
@@ -234,8 +234,8 @@ describe("cache inspection (G4.9)", () => {
 
   it("the closed-shape check rejects an unknown or inherited field", () => {
     const bad = { ok: true, scope: "view", viewId: "v", artifacts: [], usage: { bytes: 0, budgetBytes: null }, extra: 1 };
-    expect(() => assertCacheInspectionShape(bad)).toThrow();
+    expect(() => { assertCacheInspectionShape(bad); }).toThrow();
     const inherited = Object.create({ ok: false }) as object;
-    expect(() => assertCacheInspectionShape(inherited)).toThrow();
+    expect(() => { assertCacheInspectionShape(inherited); }).toThrow();
   });
 });

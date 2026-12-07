@@ -9,7 +9,7 @@ import { decodeTypedId } from "../identity/id-codec.js";
 import { createIncarnationRecords } from "../mcp/incarnation-records.js";
 import { createRecordStore, type RecordStore } from "../mcp/record-store.js";
 import type { ResourceCapabilityStore } from "../daemon/resource-capabilities.js";
-import type { AuthRefusal, SessionGrantRegistry } from "../daemon/session-auth.js";
+import type { AuthRefusal } from "../daemon/session-auth.js";
 import type { WorkspaceViewRegistry } from "../daemon/workspace-views.js";
 import { isConfidentialPath } from "../policy/confidential.js";
 import { producedEpoch, readFloor } from "./capability-epoch.js";
@@ -68,7 +68,6 @@ export interface CacheInspector {
 export interface InspectorOptions {
   readonly root: string;
   readonly now: () => Date;
-  readonly sessions: SessionGrantRegistry;
   readonly capabilities: ResourceCapabilityStore;
   readonly views: WorkspaceViewRegistry;
   readonly viewBudgetBytes?: number;
@@ -118,7 +117,7 @@ async function gather(
 }
 
 export function createCacheInspector(options: InspectorOptions): CacheInspector {
-  const { root, now, sessions, capabilities, views } = options;
+  const { root, now, capabilities, views } = options;
   const viewBudget = options.viewBudgetBytes;
   if (viewBudget !== undefined && !(Number.isSafeInteger(viewBudget) && viewBudget >= 0)) {
     throw new RangeError("viewBudgetBytes must be a non-negative safe integer");
@@ -217,12 +216,12 @@ function exactOwn(value: unknown, keys: readonly string[], where: string): Recor
   return value as Record<string, unknown>;
 }
 
-const str = (v: unknown, where: string): void => {
+function str(v: unknown, where: string): void {
   if (typeof v !== "string" || v.length === 0) throw new TypeError(`${where} must be a non-empty string`);
-};
-const count = (v: unknown, where: string): void => {
+}
+function count(v: unknown, where: string): void {
   if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) throw new TypeError(`${where} must be a non-negative integer`);
-};
+}
 
 /** Throws on an unknown, inherited or missing field; a closed-shape check for every inspection result. */
 export function assertCacheInspectionShape(value: unknown): void {
@@ -230,7 +229,8 @@ export function assertCacheInspectionShape(value: unknown): void {
   if (Object.getPrototypeOf(value) !== Object.prototype) throw new TypeError("result must be a plain object");
   const ok = (value as { ok?: unknown }).ok;
   if (ok === false) {
-    str(exactOwn(value, ["ok", "reason"], "result")["reason"], "reason");
+    const r = exactOwn(value, ["ok", "reason"], "result");
+    str(r["reason"], "reason");
     return;
   }
   const scope = (value as { scope?: unknown }).scope;

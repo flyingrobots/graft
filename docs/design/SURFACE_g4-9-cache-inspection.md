@@ -14,7 +14,7 @@ read-only and adds no deletion path; clearing stays the reviewed G5.6 prune.
 ## Decisions
 
 - Module `src/cache/cache-inspection.ts`: `createCacheInspector({ root, now,
-  sessions, capabilities, views, viewBudgetBytes?,
+  capabilities, views, viewBudgetBytes?,
   isExcluded? })` with two calls:
   - `inspectView(credential, viewId, incarnationId)`: authorized exactly as
     `WorkspaceViewRegistry.describe` (any `workspace-read` + `status` on that
