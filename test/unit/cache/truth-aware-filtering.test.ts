@@ -53,11 +53,6 @@ function expected(workspaceId: string, incarnationId: string, viewId: string, vi
   return { workspaceId, incarnationId, workspaceViewId: viewId, visibilityContext, transform: TRANSFORM };
 }
 
-/** The same view and scope under another grant epoch: the envelope digest does not change. */
-function atEpoch(ctx: ExpectedArtifactContext, grantEpoch: number): ExpectedArtifactContext {
-  return { ...ctx, visibilityContext: { ...ctx.visibilityContext, grantEpoch } };
-}
-
 function envelopeForFiles(ctx: ExpectedArtifactContext, files: readonly string[]): ArtifactEnvelope {
   return buildArtifactEnvelope({
     workspaceId: ctx.workspaceId, incarnationId: ctx.incarnationId, workspaceViewId: ctx.workspaceViewId,
@@ -207,7 +202,9 @@ describe("truth-aware filtering", () => {
     if (got.status !== "partial" || got.aggregate.shape !== "partitioned") throw new Error("unexpected");
     expect(got.aggregate).not.toBe(aggregate);
     expect(got.aggregate.entries[0]).not.toBe(entries[0]);
-    entries[0].fact.n = 2;
+    const first = entries[0];
+    if (first === undefined) throw new Error("unexpected");
+    first.fact.n = 2;
     expect(got.aggregate.entries[0]?.fact).toEqual({ n: 1 });
   });
 

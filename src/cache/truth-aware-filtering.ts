@@ -49,8 +49,9 @@ export function createTruthAwareCache(options: { readonly cache: AggregateCache 
 
     async get(context, artifactId, check, claim) {
       // Read once, before any await; the caller's value is not touched again.
-      if (claim !== "whole-scope" && claim !== "restricted-scope") throw new TypeError("claim must be whole-scope or restricted-scope");
-      const wholeScope = claim === "whole-scope";
+      const raw: unknown = claim;
+      if (raw !== "whole-scope" && raw !== "restricted-scope") throw new TypeError("claim must be whole-scope or restricted-scope");
+      const wholeScope = raw === "whole-scope";
       const got: unknown = await cache.get(context, artifactId, check);
       const status = own(got, "status");
       if (status === "hit") {
