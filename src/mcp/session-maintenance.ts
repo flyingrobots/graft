@@ -3,13 +3,15 @@
 import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
 import { isMaintenanceRegistration, maintenanceRegistrationPath } from "./activation.js";
 import { createHistoryBindingService, isCoverage, isWatermark, type HistoryUpdate } from "./history-binding.js";
+import { createExclusionPolicy, type ExclusionDenialCode } from "./exclusion-policy.js";
 import { createConsentAuthority } from "./consent-authority.js";
 import { createRecordRepositories } from "./record-repositories.js";
 import { RecordGenerationConflictError, RecordQuarantinedError, createRecordStore } from "./record-store.js";
 
 export type SessionMaintenanceErrorCode =
   | "NOT_REGISTERED" | "WRONG_MODE" | "QUARANTINED" | "BINDING_NOT_ACTIVE"
-  | "NO_SESSION" | "SESSION_MISMATCH" | "SESSION_CLOSED" | "SESSION_EXPIRED" | "SESSION_HELD" | "CONTENDED" | "CONSENT_REVOKED";
+  | "NO_SESSION" | "SESSION_MISMATCH" | "SESSION_CLOSED" | "SESSION_EXPIRED" | "SESSION_HELD" | "CONTENDED" | "CONSENT_REVOKED"
+  | "WORKSPACE_EXCLUDED" | "EXCLUSION_UNREADABLE";
 
 export class SessionMaintenanceError extends Error {
   constructor(readonly code: SessionMaintenanceErrorCode, message: string) {
@@ -105,6 +107,18 @@ export function createSessionMaintenance(options: SessionMaintenanceOptions): Se
   const repos = createRecordRepositories(store);
   const consent = createConsentAuthority({ store, repos, now });
   const bindings = createHistoryBindingService(repos, now, consent.gate);
+  const exclusions = createExclusionPolicy(repos);
+
+  /** G8.1 fence: maintenance never runs for an excluded workspace, nor when exclusion cannot be read. */
+  async function requireNotExcluded(k: SessionKey): Promise<void> {
+    const decision = await exclusions.decide({ workspaceId: k.workspaceId, historyBindingId: k.historyBindingId }, "background-maintenance");
+    if (decision.allowed) return;
+    const code: ExclusionDenialCode = decision.code;
+    throw new SessionMaintenanceError(
+      code === "WORKSPACE_EXCLUDED" ? "WORKSPACE_EXCLUDED" : "EXCLUSION_UNREADABLE",
+      code === "WORKSPACE_EXCLUDED" ? "Workspace is excluded; maintenance is fenced" : "Exclusion registry is unreadable; maintenance is fenced",
+    );
+  }
 
   const sessionPath = (k: SessionKey): string =>
     `workspaces/${k.workspaceId}/maintenance-sessions/${k.historyBindingId}.json`;
@@ -148,6 +162,7 @@ export function createSessionMaintenance(options: SessionMaintenanceOptions): Se
     const sessionId = parseSessionId(input);
     const expiresAt = ownString(input, "expiresAt");
     if (!isIso(expiresAt) || Date.parse(expiresAt) <= now().getTime()) throw new Error("Invalid expiresAt: must be a future ISO time");
+    await requireNotExcluded(k);
     await requireSessionBound(k);
     const queried = await bindings.query(k);
     if (queried.status === "quarantined") throw quarantined("History binding");
@@ -198,6 +213,7 @@ export function createSessionMaintenance(options: SessionMaintenanceOptions): Se
     }
     const payload: HistoryUpdate = { watermark: snapshot["watermark"], coverage: snapshot["coverage"] };
     for (let attempt = 0; attempt < RETRIES; attempt += 1) {
+      await requireNotExcluded(k);
       await requireSessionBound(k);
       const current = await readSession(k);
       await options.hooks?.afterSessionRead?.();
@@ -221,6 +237,8 @@ export function createSessionMaintenance(options: SessionMaintenanceOptions): Se
         await options.hooks?.afterAuthorizingWrite?.();
         // Authorization is defined by this clock reading, taken after the write has landed.
         if (expiredAt(held)) throw new SessionMaintenanceError("SESSION_EXPIRED", "The session expired before authorization landed");
+        // An exclude can land during the awaits above: re-check before history changes.
+        await requireNotExcluded(k);
         await bindings.update(k, payload);
         return;
       }

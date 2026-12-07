@@ -300,4 +300,46 @@ describe("session-bound maintenance", () => {
     expect(await codeOf(open().sessions.update({ ...key, sessionId: sid, update: later(5) }))).toBe("CONSENT_REVOKED");
     expect(await watermarkOf(key)).toBe(before);
   });
+
+  describe("exclusion fence (G8.1)", () => {
+    const exclude = () => createRecordRepositories(createRecordStore({ root: home })).exclusions;
+
+    it("refuses to open a session or update while excluded, and still allows close", async () => {
+      const { key } = await activate();
+      const o = open();
+      await o.sessions.openSession({ ...key, sessionId: sid, expiresAt: iso(30) });
+      const before = await watermarkOf(key);
+      await exclude().exclude(ws);
+      expect(await codeOf(o.sessions.update({ ...key, sessionId: sid, update: later(5) }))).toBe("WORKSPACE_EXCLUDED");
+      expect(await codeOf(o.sessions.openSession({ ...key, sessionId: "session_two", expiresAt: iso(30) }))).toBe("WORKSPACE_EXCLUDED");
+      expect(await watermarkOf(key)).toBe(before);
+      await o.sessions.closeSession({ ...key, sessionId: sid });
+      expect(await o.sessions.session(key)).toMatchObject({ state: "closed" });
+    });
+
+    it("refuses an update when the exclude lands after the authorizing write and writes no history", async () => {
+      const { key } = await activate();
+      await open().sessions.openSession({ ...key, sessionId: sid, expiresAt: iso(30) });
+      const before = await watermarkOf(key);
+      const racing = open({ afterAuthorizingWrite: () => exclude().exclude(ws) });
+      expect(await codeOf(racing.sessions.update({ ...key, sessionId: sid, update: later(5) }))).toBe("WORKSPACE_EXCLUDED");
+      expect(await watermarkOf(key)).toBe(before);
+    });
+
+    it("resumes updates after include because the session was preserved", async () => {
+      const { key } = await activate();
+      await open().sessions.openSession({ ...key, sessionId: sid, expiresAt: iso(30) });
+      await exclude().exclude(ws);
+      await exclude().include(ws);
+      await open().sessions.update({ ...key, sessionId: sid, update: later(5) });
+      expect(await watermarkOf(key)).toBe(iso(5));
+    });
+
+    it("fails closed when the exclusion registry is unreadable", async () => {
+      const { key } = await activate();
+      await open().sessions.openSession({ ...key, sessionId: sid, expiresAt: iso(30) });
+      plant(path.join(home, "exclusions", "workspaces.json"), "{broken");
+      expect(await codeOf(open().sessions.update({ ...key, sessionId: sid, update: later(5) }))).toBe("EXCLUSION_UNREADABLE");
+    });
+  });
 });
