@@ -173,6 +173,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   result is marked `current-snapshot`; the durable cache stays with G4.
   Internal modules only; no public tool.
 
+- **Workspace-routed `file_outline` (internal, G3.6)**:
+  `outlineThroughWorkspaceView` returns the parser outline of one file beneath
+  a `workspace-read` view with the gates of the routed `safe_read` (view scope,
+  grant binding, incarnation checked before and after) and a receipt under rule
+  `workspace-routed-outline`. The file is observed through the opened root, the
+  same bytes drive policy, decoding, outline and basis digest, and a second
+  observation must match: a rewritten or vanished file is reported `unstable`
+  with no symbols and no basis. Output is a fresh plain-data projection behind
+  a strict closed guard. Nothing is cached or written to the target; the
+  durable cache stays with G4. Internal modules only; no public tool.
+
 - **Pause and resume (internal, G6.8)**: `createPauseResumeService` pauses a
   managed history binding at any time and keeps its history readable and
   frozen with the stored watermark. `resume` runs through the mutation journal
