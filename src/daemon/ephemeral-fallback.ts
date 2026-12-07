@@ -143,6 +143,7 @@ export async function safeReadWithEphemeralFallback(
 }
 
 function projectReceipt(receipt: BaseReceipt, storage: { readonly registry: "none"; readonly cache: "none" }): EphemeralFallbackReceipt {
+  if (receipt.runtime !== "in-process-fallback") throw new RangeError("Fallback receipt must come from the fallback issuer");
   const scope = receipt.resourceScope;
   if (scope.kind !== "opened-root") throw new RangeError("Fallback receipt must carry an opened-root scope");
   if (receipt.resolution.kind !== "scoped-directory-workspace") throw new RangeError("Fallback receipt must be a scoped-directory resolution");
