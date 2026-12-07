@@ -10,9 +10,10 @@ use warp_core::{
     make_head_id, make_intent_kind, make_node_id, make_type_id, AtomPayload, AttachmentKey,
     AttachmentValue, ContractMutationHandler, ContractPackageIdentity, EngineBuilder,
     ExecutionGraphView, Footprint, GraphStore, GraphView, InboxPolicy, IngressEnvelope,
-    IngressTarget, InstalledContractPackage, IntentOutcome, NodeId, NodeKey, NodeRecord,
-    PlaybackMode, SchedulerKind, TickDelta, TrustedRuntimeHost, TrustedRuntimeWalConfig, WarpOp,
-    WorldlineId, WorldlineRuntime, WorldlineState, WriterHead, WriterHeadKey,
+    IngressPayload, IngressTarget, InstalledContractPackage, IntentOutcome, NodeId, NodeKey,
+    NodeRecord, PlaybackMode, SchedulerKind, TickDelta, TrustedRuntimeHost,
+    TrustedRuntimeWalConfig, WarpOp, WorldlineId, WorldlineRuntime, WorldlineState, WriterHead,
+    WriterHeadKey,
 };
 
 use crate::generated::contract::__echo_wesley_generated::{
@@ -29,10 +30,36 @@ use crate::generated::contract::{
 const PACKAGE_NAME: &str = "graft-host-package";
 const PACKAGE_VERSION: &str = "0.1.0";
 
-/// What a failed registration says. It never carries Echo's message, which can
-/// name package contents.
+/// Why the host cannot start: the package did not verify, or the WAL could not
+/// be recovered. They are told apart so an operator knows which to repair, and
+/// neither carries Echo's message.
 #[derive(Debug, PartialEq, Eq)]
-pub struct RegistrationRefused;
+pub enum StartRefused {
+    Package,
+    Recovery,
+}
+
+/// The WAL holds a submission record the host cannot read as an occurrence.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RecoveryRefused;
+
+/// What Echo's recovery says happened to a recovered submission.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Posture {
+    /// Accepted, with no decision: the host re-admits it.
+    Pending,
+    Applied,
+    Rejected,
+    /// Echo cannot interpret the outcome evidence.
+    Unknown,
+}
+
+/// One occurrence the WAL held at startup.
+pub struct RecoveredOccurrence {
+    pub vars: RecordOccurrenceVars,
+    pub submission: warp_core::Hash,
+    pub posture: Posture,
+}
 
 /// Where the namespace WAL lives.
 pub enum Storage {
@@ -90,6 +117,39 @@ impl Registered {
             .submit_intent_with_runtime_wal_ack(envelope)
             .map_err(|_| AdmissionFailed)?;
         Ok(handle.submission_id)
+    }
+
+    /// Every occurrence the recovered WAL holds, in submission order. A record
+    /// that is not a well-formed occurrence mutation refuses the whole recovery:
+    /// a history the host cannot read is never partly served.
+    pub fn recovered(&self) -> Result<Vec<RecoveredOccurrence>, RecoveryRefused> {
+        let runtime = self.host.runtime();
+        let mut found = Vec::new();
+        for record in runtime.witnessed_submission_replay_records() {
+            let envelope = runtime
+                .witnessed_submission_envelope(&record.submission_id)
+                .ok_or(RecoveryRefused)?;
+            let IngressPayload::LocalIntent { intent_bytes, .. } = envelope.payload();
+            let (op, vars) =
+                echo_wasm_abi::unpack_intent_v1(intent_bytes).map_err(|_| RecoveryRefused)?;
+            if op != crate::generated::contract::OP_RECORD_OCCURRENCE {
+                return Err(RecoveryRefused);
+            }
+            let vars: RecordOccurrenceVars =
+                echo_wasm_abi::codec::decode_from_bytes(vars).map_err(|_| RecoveryRefused)?;
+            let posture = match runtime.observe_app_intent_outcome(&record.submission_id) {
+                IntentOutcome::Pending { .. } => Posture::Pending,
+                IntentOutcome::Applied { .. } => Posture::Applied,
+                IntentOutcome::Rejected { .. } => Posture::Rejected,
+                _ => Posture::Unknown,
+            };
+            found.push(RecoveredOccurrence {
+                vars,
+                submission: record.submission_id,
+                posture,
+            });
+        }
+        Ok(found)
     }
 
     /// How many occurrence nodes the committed worldline state holds.
@@ -248,7 +308,7 @@ fn installed_package(schema_sha256: &'static str) -> InstalledContractPackage<'s
 /// digest the registry does not carry, so Echo's artifact verification must
 /// refuse it (test hook only). Echo does not check the identity's hash string
 /// against the registry, so that is not the field to corrupt.
-pub fn register(corrupt: bool, storage: Storage) -> Result<Registered, RegistrationRefused> {
+pub fn register(corrupt: bool, storage: Storage) -> Result<Registered, StartRefused> {
     let schema: &'static str = if corrupt {
         "0000000000000000000000000000000000000000000000000000000000000000"
     } else {
@@ -270,7 +330,7 @@ pub fn register(corrupt: bool, storage: Storage) -> Result<Registered, Registrat
     let mut runtime = WorldlineRuntime::new();
     runtime
         .register_worldline(worldline, WorldlineState::empty())
-        .map_err(|_| RegistrationRefused)?;
+        .map_err(|_| StartRefused::Package)?;
     runtime
         .register_writer_head(WriterHead::with_routing(
             WriterHeadKey {
@@ -282,20 +342,22 @@ pub fn register(corrupt: bool, storage: Storage) -> Result<Registered, Registrat
             None,
             true,
         ))
-        .map_err(|_| RegistrationRefused)?;
-    let mut host = TrustedRuntimeHost::new(runtime, engine).map_err(|_| RegistrationRefused)?;
+        .map_err(|_| StartRefused::Package)?;
+    let mut host = TrustedRuntimeHost::new(runtime, engine).map_err(|_| StartRefused::Package)?;
+    // The package is verified before the WAL opens: a refused package must not
+    // append a writer epoch to a history it will not serve.
+    let record = host
+        .register_contract_package(installed_package(schema))
+        .map_err(|_| StartRefused::Package)?;
     let wal = match storage {
         Storage::Memory => TrustedRuntimeWalConfig::in_memory(),
         Storage::Directory(root) => {
-            std::fs::create_dir_all(&root).map_err(|_| RegistrationRefused)?;
+            std::fs::create_dir_all(&root).map_err(|_| StartRefused::Recovery)?;
             TrustedRuntimeWalConfig::filesystem(root)
         }
     };
     host.enable_runtime_wal(wal)
-        .map_err(|_| RegistrationRefused)?;
-    let record = host
-        .register_contract_package(installed_package(schema))
-        .map_err(|_| RegistrationRefused)?;
+        .map_err(|_| StartRefused::Recovery)?;
     Ok(Registered {
         identity: format!(
             "{}@{}+{}",
@@ -323,7 +385,7 @@ mod tests {
     fn a_package_whose_schema_digest_does_not_verify_is_refused() {
         assert!(matches!(
             register(true, Storage::Memory),
-            Err(RegistrationRefused)
+            Err(StartRefused::Package)
         ));
     }
 

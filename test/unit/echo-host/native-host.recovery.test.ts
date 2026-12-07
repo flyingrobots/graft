@@ -138,18 +138,23 @@ function defineSuite(): void {
       for (let round = 0; round < 12; round += 1) {
         const binding = occurrence(100 + next(6), `fuzz-${String(round)}`);
         const known = submitted.get(binding.id);
-        const effective = known ?? binding;
         const point = points[next(points.length)] ?? "after-commit";
-        const host = start({ indexer: true, walDir: dir, faults: { crash: { point, operation: effective.operation } } });
-        host.write(encodeLine(submit(1, effective)));
-        await host.whenExited();
-        if (point !== "before-admission") submitted.set(effective.id, effective);
+        if (known === undefined) {
+          await crashAt(dir, point, binding);
+          if (point !== "before-admission") submitted.set(binding.id, binding);
+        } else {
+          // A known occurrence never reaches the crash point: it answers from the index.
+          const replay = start({ indexer: true, walDir: dir });
+          replay.write(encodeLine(submit(1, known)));
+          expect((await untilFinal(replay, 5000)).at(-1)).toMatchObject({ stage: "committed" });
+          await replay.kill();
+        }
         const probe = start({ indexer: true, walDir: dir });
-        expect(probe.effectCount()).toBe(submitted.size);
         for (const [id] of submitted) expect(await statusOf(probe, id)).toMatchObject({ stage: "committed" });
+        expect(probe.effectCount()).toBe(submitted.size);
         await probe.kill();
       }
-    });
+    }, 120_000);
   });
 
   describe("native host: corruption", () => {
