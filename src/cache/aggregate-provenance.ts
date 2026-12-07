@@ -105,7 +105,7 @@ export function createAggregateCache(options: { readonly cache: EpochCache }): A
     async put(context, envelope, aggregate) {
       // Everything caller-owned is copied here, synchronously; only copies go down.
       const env = copyJson(envelope) as unknown as ArtifactEnvelope;
-      const inputPaths = Array.isArray(env.inputs) ? env.inputs.map((i) => (isRecord(i) ? i.workspaceRelativePath : undefined)) : [];
+      const inputPaths = Array.isArray(env.inputs) ? env.inputs.map((i) => (isRecord(i) ? i["workspaceRelativePath"] : undefined)) : [];
       if (!inputPaths.every((p): p is string => typeof p === "string")) throw new RangeError("Invalid aggregate envelope inputs");
       const parsed = parseAggregate(copyJson(aggregate), inputPaths);
       if (parsed === undefined) throw new RangeError("Aggregate does not match its envelope inputs");

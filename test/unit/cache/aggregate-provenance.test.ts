@@ -9,14 +9,14 @@ import { generateTypedId } from "../../../src/identity/id-codec.js";
 import {
   buildArtifactEnvelope,
   type ArtifactEnvelope,
+  type ArtifactSnapshot,
   type ExpectedArtifactContext,
 } from "../../../src/cache/artifact-envelope.js";
-import { createIncarnationCache, type IncarnationCache } from "../../../src/cache/incarnation-cache.js";
+import { createIncarnationCache } from "../../../src/cache/incarnation-cache.js";
 import { createPolicyCache, createWorkspaceCachePolicySource } from "../../../src/cache/cache-policy.js";
 import { createEpochCache } from "../../../src/cache/capability-epoch.js";
 import { createAggregateCache, type AggregateCheck } from "../../../src/cache/aggregate-provenance.js";
 import { createIncarnationRecords } from "../../../src/mcp/incarnation-records.js";
-import { createRecordStore } from "../../../src/mcp/record-store.js";
 import { createWorkspaceRecordRegistry, type WorkspaceMetadata } from "../../../src/mcp/workspace-record-registry.js";
 
 const NOW = "2026-12-06T00:00:00.000Z";
@@ -67,7 +67,7 @@ function envelopeForFiles(ctx: ExpectedArtifactContext, files: readonly string[]
 
 const FILES = ["docs/a.md", "src/a.ts", "src/b.ts"] as const;
 
-function check(overrides: { allowed?: (p: string) => boolean; snapshot?: (p: string) => typeof SNAPSHOT | undefined } = {}): AggregateCheck {
+function check(overrides: { allowed?: (p: string) => boolean; snapshot?: (p: string) => ArtifactSnapshot | undefined } = {}): AggregateCheck {
   return {
     allows: overrides.allowed ?? (() => true),
     currentSnapshot: overrides.snapshot ?? (() => ({ ...SNAPSHOT })),
