@@ -15,6 +15,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Include and exclude plans (internal, G8.2, #164)**:
+  `createExclusionLifecycle` plans an `exclude` or `include` without writing
+  or moving any record, and commits the reviewed plan through the journal. The
+  exclusion registry is the fence and is written by one compare-and-set, so a
+  plan reviewed before any registry change (including another workspace's)
+  refuses with `FENCE_STALE`; a binding that changed or appeared refuses with
+  `OPERATION_PLAN_STALE`. Exclude fences the workspace first, then pauses its
+  active bindings (`operator`) and preserves every record. Include removes the
+  exclusion and touches no binding: tracking never resumes on its own. A
+  corrupt registry or binding refuses (`EXCLUSION_UNREADABLE`,
+  `BINDING_UNREADABLE`) and is left where it is. The host `authorize` check
+  runs again before any refusal that reveals store state. Restart reconcile
+  finishes the pauses of an exclude that crashed after its registry write, and
+  quarantines an outcome it cannot prove. `createExclusionExecutors` gives the
+  G5.7 engine its `exclude` and `include` executors. Registry `get` accepts
+  `{ quarantine: false }`, and `exclude`/`include` accept `expectedGeneration`.
+  No public tool.
+
+- **Outline cache (internal, G4.4, #133)**: `createOutlineCache` stores and
+  reuses single-file parser outlines through the retained cache stack. The
+  caller supplies the file snapshot it observed now (identity, size, mtime and
+  a known content digest) and a parser identity; both are part of the artifact
+  ID, so a replaced or changed file, a new parser, another view or another
+  incarnation is a miss. The view must provably contain the file, workspace
+  and visibility context come from the live grant, authorization is re-read
+  after every await, and an untrusted stored record is `quarantined` rather
+  than served or regenerated. Results are fresh closed-shape projections. No
+  tool reads it yet.
+
+- **Truth-aware filtering (internal, G4.7, #136)**: `createTruthAwareCache`
+  wraps the aggregate cache and labels each answer by what the requester can
+  honestly be told. An unfiltered aggregate is `complete`. When inputs were
+  hidden, a `restricted-scope` claim gets the filtered aggregate as `partial`,
+  while a `whole-scope` claim (dead-symbol or "never referenced" conclusions)
+  gets `insufficient` and no aggregate. An opaque aggregate over hidden inputs
+  is `insufficient`. Nothing reveals a count or path of what was hidden. The
+  claim is validated before the cache is read, results are fresh projections,
+  and quarantine still fails closed. No public tool.
+
 - **Read-only session admission (internal, B1' T13a, #388)**:
   `HostSupervisor.admitSession` admits `{ mode: "read-only" }` without
   allocating a strand: the decision is made in the daemon and nothing is sent

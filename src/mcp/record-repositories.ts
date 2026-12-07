@@ -77,6 +77,10 @@ export interface ExclusionRegistry extends JsonObject {
   readonly excludedWorkspaceIds: readonly string[];
 }
 
+export interface ExclusionChangeOptions {
+  readonly expectedGeneration?: number;
+}
+
 export interface RecordRepositories {
   readonly views: MutableRepository<ViewKey, JsonObject>;
   readonly historyBindings: MutableRepository<HistoryBindingKey, JsonObject>;
@@ -98,9 +102,14 @@ export interface RecordRepositories {
   /** Append-only consent receipts: create and get only. */
   readonly receipts: KeyedRepository<ReceiptKey, JsonObject>;
   readonly exclusions: {
-    get(): Promise<RecordReadResult<ExclusionRegistry>>;
-    exclude(workspaceId: string): Promise<void>;
-    include(workspaceId: string): Promise<void>;
+    /** With `quarantine: false` the read never moves an invalid registry aside. */
+    get(options?: { readonly quarantine?: boolean }): Promise<RecordReadResult<ExclusionRegistry>>;
+    /**
+     * With `expectedGeneration` the change is one compare-and-set against that registry
+     * generation and throws `RecordGenerationConflictError` instead of retrying.
+     */
+    exclude(workspaceId: string, options?: ExclusionChangeOptions): Promise<void>;
+    include(workspaceId: string, options?: ExclusionChangeOptions): Promise<void>;
   };
 }
 
@@ -140,9 +149,13 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
     if (leftover !== undefined) throw new ExclusionRegistryQuarantinedError(leftover);
   }
 
-  async function changeExclusions(workspaceId: string, add: boolean): Promise<void> {
+  async function changeExclusions(workspaceId: string, add: boolean, options?: ExclusionChangeOptions): Promise<void> {
     typedId("workspace", workspaceId);
     await refuseIfQuarantined();
+    if (options?.expectedGeneration !== undefined) {
+      await changeExclusionsAt(workspaceId, add, options.expectedGeneration);
+      return;
+    }
     for (let attempt = 0; attempt < EXCLUSION_RETRIES; attempt += 1) {
       const current = await store.read(EXCLUSION_PATH, isExclusionRegistry, { failClosedOnQuarantine: true });
       if (current.status === "quarantined") {
@@ -169,6 +182,28 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
       }
     }
     throw new Error("Exclusion registry is too contended to update");
+  }
+
+  /** One compare-and-set: the registry must still be at the reviewed generation. */
+  async function changeExclusionsAt(workspaceId: string, add: boolean, expectedGeneration: number): Promise<void> {
+    const current = await store.read(EXCLUSION_PATH, isExclusionRegistry, { failClosedOnQuarantine: true, quarantine: false });
+    if (current.status === "quarantined") {
+      throw new ExclusionRegistryQuarantinedError(current.quarantinePath, current.reason);
+    }
+    const actual = current.status === "ok" ? current.generation : 0;
+    if (actual !== expectedGeneration) throw new RecordGenerationConflictError(EXCLUSION_PATH, expectedGeneration, actual);
+    const ids = new Set(current.status === "ok" ? current.data.excludedWorkspaceIds : []);
+    if (add) ids.add(workspaceId); else ids.delete(workspaceId);
+    try {
+      await store.write(
+        EXCLUSION_PATH,
+        { excludedWorkspaceIds: [...ids].sort() },
+        { expectedGeneration, failClosedOnQuarantine: true },
+      );
+    } catch (error: unknown) {
+      if (error instanceof RecordQuarantinedError) throw new ExclusionRegistryQuarantinedError(error.quarantinePath);
+      throw error;
+    }
   }
 
   return {
@@ -228,13 +263,15 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
       identity: (k) => ({ receiptId: k.receiptId }),
     })),
     exclusions: {
-      get: async () => {
+      get: async (options) => {
         await refuseIfQuarantined();
-        const result = await store.read(EXCLUSION_PATH, isExclusionRegistry, { failClosedOnQuarantine: true });
-        return result;
+        return store.read(EXCLUSION_PATH, isExclusionRegistry, {
+          failClosedOnQuarantine: true,
+          ...(options?.quarantine === undefined ? {} : { quarantine: options.quarantine }),
+        });
       },
-      exclude: (id) => changeExclusions(id, true),
-      include: (id) => changeExclusions(id, false),
+      exclude: (id, options) => changeExclusions(id, true, options),
+      include: (id, options) => changeExclusions(id, false, options),
     },
   };
 }

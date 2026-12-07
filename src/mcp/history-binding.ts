@@ -178,7 +178,7 @@ function inputProblem(v: unknown): string | undefined {
   return checks.find(([, ok]) => !ok)?.[0];
 }
 
-function isBinding(v: unknown): v is HistoryBinding {
+export function isBinding(v: unknown): v is HistoryBinding {
   if (inputProblem(v) !== undefined || !isObject(v)) return false;
   if (v["schemaVersion"] !== 1) return false;
   const { lifecycle, availability, pauseReason } = v;
