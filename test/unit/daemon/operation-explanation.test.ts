@@ -128,6 +128,53 @@ describe("explain-operation", () => {
     expect(s.explainer().explain(g.credential, r.receipt.receiptId)).toEqual({ ok: false, reason: "not-granted" });
   });
 
+  it("re-authorizes: a released opened root can no longer be explained", () => {
+    const s = setup();
+    const g = s.grant();
+    const root = s.opened.openRoot(g.grantId, { openBeneath: () => Promise.reject(new Error("unused")) });
+    const r = s.issuer.forResolution(
+      g.credential,
+      { kind: "scoped-directory-workspace", rootId: root.rootId, reason: "no-repository-in-grant" },
+      { operationId: "op_r", rule: "r" },
+    );
+    if (!r.ok) throw new Error("issue failed");
+    const before = s.explainer().explain(g.credential, r.receipt.receiptId);
+    expect(before.ok && before.explanation.resourceScope).toEqual({ kind: "opened-root", rootId: root.rootId });
+    expect(s.opened.release(g.grantId, root.rootId)).toBe(true);
+    expect(s.explainer().explain(g.credential, r.receipt.receiptId)).toEqual({ ok: false, reason: "not-granted" });
+  });
+
+  it("re-authorizes: a released file object can no longer be explained through a resolution receipt", () => {
+    const s = setup();
+    const g = s.grant();
+    const handle = s.opened.openObject(g.grantId, { readBytes: () => Promise.resolve(new Uint8Array()) });
+    const r = s.issuer.forResolution(
+      g.credential,
+      { kind: "object-only-operation", receipt: { resourceScope: { kind: "file-object", objectId: handle.objectId } } } as never,
+      { operationId: "op_f", rule: "r" },
+    );
+    if (!r.ok) throw new Error("issue failed");
+    expect(s.explainer().explain(g.credential, r.receipt.receiptId).ok).toBe(true);
+    s.opened.release(g.grantId, handle.objectId);
+    expect(s.explainer().explain(g.credential, r.receipt.receiptId)).toEqual({ ok: false, reason: "not-granted" });
+  });
+
+  it("fails closed on a malformed stored record instead of throwing", () => {
+    const store = new Map<string, StoredReceipt>();
+    const s = setup({ store });
+    const g = s.grant();
+    const receipt = issueView(s, g.credential);
+    const held = store.get(receipt.receiptId);
+    if (held === undefined) throw new Error("not retained");
+    for (const bad of [
+      { ...held, scope: { kind: "bogus" } },
+      { ...held, resolution: { kind: "bogus" } },
+    ]) {
+      store.set(receipt.receiptId, bad as unknown as StoredReceipt);
+      expect(s.explainer().explain(g.credential, receipt.receiptId)).toEqual({ ok: false, reason: "not-granted" });
+    }
+  });
+
   it("re-authorizes: a view the grant no longer covers can no longer be explained", () => {
     const s = setup();
     const g = s.grant();
