@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Strict mode (internal, G10.4)**: the `strict` guidance mode blocks a
+  content read unless it is clearly small (default 50 lines and 2048 bytes,
+  inclusive) or its workspace-relative path matches an explicit allowlist
+  (`.ext`, `dir/`, or exact path; no globs). Outlines are blocked as in
+  `balanced`, refusals stay with governance, and a strict block is never
+  throttled or state-dependent. Invalid options throw instead of widening
+  policy. Not hook wiring and not OS enforcement.
 - **Retention and budgets (internal, G4.8)**: `createRetainedCache` gates
   durable cache puts on a per-view, per-workspace and global byte budget
   (`budget-exceeded`, naming the tier) and misses `expired` past the

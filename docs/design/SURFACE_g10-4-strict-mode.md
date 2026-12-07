@@ -32,7 +32,8 @@ sandbox.
   not exceed the static governance thresholds.
 - Both options cross a trust boundary: `decideRead` copies them into plain
   frozen data once, validates the copy, and never re-reads the caller's object.
-- Exemptions only matter in `strict`. Other modes ignore them.
+- Exemptions only matter in `strict`. Other modes validate them and ignore them.
+- An `.ext` entry needs a basename longer than the extension, so `a/.md` is not a `.md` file.
 - `blockedBy` is unchanged: `guidance` when guidance blocks and governance did
   not refuse. The decision schema now accepts a block in `balanced` or `strict`.
 - Throttle: a strict block is a policy outcome like a balanced block: never

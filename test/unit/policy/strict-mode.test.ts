@@ -99,6 +99,7 @@ describe("strict mode guidance", () => {
     [{ smallFile: { lines: -1, bytes: 1 } }],
     [{ smallFile: { lines: 1.5, bytes: 1 } }],
     [{ smallFile: { lines: 1, bytes: 1 << 20 } }],
+    [{ smallFile: { lines: 151, bytes: 1 } }],
     [{ smallFile: { lines: 1 } as unknown as { lines: number; bytes: number } }],
     [{ smallFile: { lines: 1, bytes: 1, extra: 1 } as unknown as { lines: number; bytes: number } }],
     [{ extra: true } as never],
