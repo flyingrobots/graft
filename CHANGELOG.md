@@ -27,6 +27,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   stale if any target, the fence or the exclusion posture changed. Authorization
   is rechecked before any result that reveals store state. No public tool yet.
 
+- **Ephemeral fallback (internal, G3.8, #128)**: `safeReadWithEphemeralFallback`
+  runs the daemon path first and, only when it reports `daemon-unavailable`,
+  `protocol-incompatible` or `store-unwritable`, reads in-process through the
+  same opened-root policy path. The receipt says `runtime: "in-process-fallback"`
+  with registry and cache storage `none`, names only the opened-root scope, and
+  carries no workspace or host path. `resolveFallback` refuses history
+  operations and operations that are not policy-equivalent. A daemon refusal or
+  success is returned unchanged and never retried in-process. The caller is
+  authorized again before any answer that reveals store state and after the
+  read, so a grant revoked mid-read refuses. The request is copied once as plain
+  data and validated (an own `__proto__` key is rejected). Nothing is written
+  to the target, the registry or a cache. No public tool.
+
 - **Include and exclude plans (internal, G8.2, #164)**:
   `createExclusionLifecycle` plans an `exclude` or `include` without writing
   or moving any record, and commits the reviewed plan through the journal. The
