@@ -41,6 +41,10 @@ function provenance(version: string = CONVERTER.version) {
   return out;
 }
 
+// Tests mutate loosely typed JSON copies to forge stored records.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Loose = any;
+
 describe("projection cache (G11.5)", () => {
   let tmp: string;
   let home: string;
@@ -148,20 +152,24 @@ describe("projection cache (G11.5)", () => {
     expect(await w.projection().get(w.docs.credential, w.docsView, w.request())).toEqual({ ok: false, reason: "revoked" });
   });
 
-  it("a grant revoked mid-read learns nothing about the store", async () => {
-    const w = await world();
-    await w.projection().put(w.docs.credential, w.docsView, w.request(), provenance());
-    const revoke = () => w.sessions.revoke(w.docs.grantId);
-    for (const req of [w.request(), w.request({ converter: { ...CONVERTER, version: "9.9.9" } })]) {
-      const fresh = await world();
-      await fresh.projection().put(fresh.docs.credential, fresh.docsView, fresh.request(), provenance());
-      onGet = () => fresh.sessions.revoke(fresh.docs.grantId);
-      const reqFor = req === undefined ? fresh.request() : { ...fresh.request(), converter: req.converter };
-      const got = await fresh.projection().get(fresh.docs.credential, fresh.docsView, reqFor);
+  it("a grant revoked mid-read gets only the authorization refusal, for a hit and for a miss", async () => {
+    for (const over of [{}, { converter: { ...CONVERTER, version: "9.9.9" } }]) {
+      const w = await world();
+      await w.projection().put(w.docs.credential, w.docsView, w.request(), provenance());
+      onGet = () => w.sessions.revoke(w.docs.grantId);
+      const got = await w.projection().get(w.docs.credential, w.docsView, w.request(over));
       expect(got).toEqual({ ok: false, reason: "revoked" });
-      onGet = undefined;
     }
-    expect(revoke).toBeTypeOf("function");
+  });
+
+  it("a grant revoked mid-write gets only the authorization refusal", async () => {
+    const w = await world();
+    const inner = stack();
+    const cache = createProjectionCache({
+      views: w.views,
+      cache: { get: (...a) => inner.get(...a), put: async (...a) => { const r = await inner.put(...a); w.sessions.revoke(w.docs.grantId); return r; } },
+    });
+    expect(await cache.put(w.docs.credential, w.docsView, w.request(), provenance())).toEqual({ ok: false, reason: "revoked" });
   });
 
   it("a stale grant epoch cannot read, and a put refuses under policy no-store without revealing state", async () => {
@@ -184,9 +192,8 @@ describe("projection cache (G11.5)", () => {
       input: w.request().input, converter: { ...CONVERTER }, options: structuredClone(OPTIONS),
     }).artifact.artifactId;
     const file = path.join(home, artifactPath(w.workspaceId, w.incarnationId, "documents", id));
-    const stored = JSON.parse(fs.readFileSync(file, "utf8")) as { payload: { grantEpoch: number; payload: { provenance: { converter: { version: string } } } } };
-    // Epoch-wrapped retention payload: the converter in the provenance disagrees with the envelope.
-    const inner = (stored.payload as unknown as { payload: { payload: { provenance: { converter: { version: string } } } } }).payload.payload;
+    const stored = JSON.parse(fs.readFileSync(file, "utf8")) as Loose;
+    const inner = stored.data.payload.payload.payload as Loose;
     inner.provenance.converter.version = "0.0.1";
     fs.writeFileSync(file, JSON.stringify(stored));
     const got = await cache.get(w.docs.credential, w.docsView, w.request());
@@ -248,11 +255,11 @@ describe("projection cache (G11.5)", () => {
 
   it("the shape check rejects unknown, inherited and non-string-ID fields", () => {
     const hit = { ok: true, status: "hit", artifactId: `art_${"a".repeat(32)}`, converter: { ...CONVERTER }, provenance: provenance() };
-    expect(() => assertProjectionCacheShape(hit)).not.toThrow();
-    expect(() => assertProjectionCacheShape({ ...hit, extra: 1 })).toThrow(TypeError);
-    expect(() => assertProjectionCacheShape({ ...hit, artifactId: 7 })).toThrow(TypeError);
-    expect(() => assertProjectionCacheShape(Object.assign(Object.create({ ok: true }) as object, { status: "quarantined" }))).toThrow(TypeError);
-    expect(() => assertProjectionCacheShape({ ok: true, status: "quarantined", quarantinePath: "/x" })).toThrow(TypeError);
-    expect(() => assertProjectionCacheShape({ ok: false, reason: "not-granted", extra: 1 })).toThrow(TypeError);
+    expect(() => { assertProjectionCacheShape(hit); }).not.toThrow();
+    expect(() => { assertProjectionCacheShape({ ...hit, extra: 1 }); }).toThrow(TypeError);
+    expect(() => { assertProjectionCacheShape({ ...hit, artifactId: 7 }); }).toThrow(TypeError);
+    expect(() => { assertProjectionCacheShape(Object.assign(Object.create({ ok: true }) as object, { status: "quarantined" })); }).toThrow(TypeError);
+    expect(() => { assertProjectionCacheShape({ ok: true, status: "quarantined", quarantinePath: "/x" }); }).toThrow(TypeError);
+    expect(() => { assertProjectionCacheShape({ ok: false, reason: "not-granted", extra: 1 }); }).toThrow(TypeError);
   });
 });
