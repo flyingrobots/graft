@@ -142,11 +142,11 @@ describe("scoped control plane through the daemon entry point", () => {
   it("lists only what the grant exposes, with no count of the rest", async () => {
     const p = plane();
     const socket = await daemon(p.disclosure);
-    const { credential } = p.grant([p.lister("view", [p.docsView])]);
+    const { credential } = p.grant([p.lister("workspace", [WS])]);
     const reply = await list(socket, credential);
     expect(reply.status).toBe(200);
     assertDisclosureShape(reply.json);
-    expect(reply.json).toEqual({ ok: true, resources: [{ kind: "view", id: p.docsView }] });
+    expect(reply.json).toEqual({ ok: true, resources: [{ kind: "workspace", id: WS }] });
     const readOnly = p.grant([p.read("view", [p.docsView])]);
     expect((await list(socket, readOnly.credential)).json).toEqual({ ok: true, resources: [] });
     expect((await list(socket, "nope")).status).toBe(401);
@@ -169,7 +169,7 @@ describe("scoped control plane through the daemon entry point", () => {
     const reply = await status(socket, credential, { kind: "view", id: p.docsView });
     expect(reply.status).not.toBe(200);
     expect(reply.json).not.toHaveProperty("reason");
-    const health = await call(socket, "GET", "/health");
+    const health = await call(socket, "GET", "/healthz");
     expect(health.status).toBe(200);
   });
 

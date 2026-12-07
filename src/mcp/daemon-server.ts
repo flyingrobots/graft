@@ -5,7 +5,9 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { DaemonInspectionQuery } from "../operations/daemon-inspection.js";
 import { GRAFT_VERSION } from "../version.js";
+import { createDaemonDisclosureRoute } from "./daemon-disclosure-route.js";
 import { createDaemonInspectionRoute } from "./daemon-inspection-route.js";
+import type { ControlPlaneDisclosure } from "../daemon/control-plane-disclosure.js";
 import { CanonicalJsonCodec } from "../adapters/canonical-json.js";
 import { graftRootPath } from "../adapters/graft-root.js";
 import { nodeFs } from "../adapters/node-fs.js";
@@ -65,6 +67,8 @@ export interface StartDaemonServerOptions {
   readonly sessionReaperIntervalMs?: number | undefined;
   readonly sessionStorage?: DaemonSessionStorage | undefined;
   readonly nowMs?: (() => number) | undefined;
+  /** Host-supplied scoped status/list service. Without it no `/control/` route is served. */
+  readonly scopedControlPlane?: ControlPlaneDisclosure | undefined;
 }
 
 export interface GraftDaemonServer {
@@ -137,10 +141,14 @@ export async function startDaemonServer(options: StartDaemonServerOptions = {}):
   let sessionHost: DaemonSessionHost | undefined;
   let httpServer: http.Server | undefined;
   let inspectionRoute: ReturnType<typeof createDaemonInspectionRoute> | undefined;
+  const disclosureRoute = options.scopedControlPlane === undefined
+    ? undefined
+    : createDaemonDisclosureRoute(options.scopedControlPlane);
 
   try {
     await prepareSocketPath(socketPath);
     const activeHttpServer = http.createServer((req, res) => {
+      if (disclosureRoute?.handle(req, res) === true) return;
       if (inspectionRoute?.handle(req, res) === true) return;
       const readySessionHost = sessionHost;
       if (readySessionHost === undefined) {
@@ -322,6 +330,7 @@ export async function startDaemonServer(options: StartDaemonServerOptions = {}):
           process.off("SIGTERM", shutdown);
           const errors = await runCleanupSteps([
             () => {
+              disclosureRoute?.close();
               activeInspectionRoute.close();
               return Promise.resolve();
             },
@@ -356,6 +365,7 @@ export async function startDaemonServer(options: StartDaemonServerOptions = {}):
     const workerPoolToClose = daemonWorkerPool;
     const httpServerToClose = httpServer;
     inspectionRoute?.close();
+    disclosureRoute?.close();
     const ownsSocket = httpServerToClose?.listening === true;
     if (sessionHostToClose !== undefined) cleanupSteps.push(() => sessionHostToClose.close());
     if (monitorRuntimeToClose !== undefined) cleanupSteps.push(() => monitorRuntimeToClose.close());
