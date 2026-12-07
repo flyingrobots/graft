@@ -149,5 +149,5 @@ export function isOpenedRootRangeResult(value: unknown): value is OpenedRootRang
         && exactly(basis, ["digest", "bytes"]) && isString(basis["digest"])
         && typeof basis["bytes"] === "number" && Number.isSafeInteger(basis["bytes"])
       : value["startLine"] === null && value["endLine"] === null && basis === null && value["content"] === ""
-        && value["truncated"] === false && value["clipped"] === false);
+        && !value["truncated"] && !value["clipped"]);
 }
