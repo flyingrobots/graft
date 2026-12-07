@@ -227,4 +227,60 @@ describe("scoped control plane through the daemon entry point", () => {
     expect(s.json).toEqual(stored);
     expect((await list(socket, "c")).json).toEqual({ ok: true, resources: [{ kind: "view", id: "v1" }] });
   });
+
+  function chunked(socketPath: string, credential: string, pieces: string[]): Promise<{ status: number; json: unknown }> {
+    return new Promise((resolve, reject) => {
+      const req = http.request({
+        socketPath, method: "POST", path: "/control/v1/status",
+        headers: { authorization: `Bearer ${credential}`, "transfer-encoding": "chunked" },
+      }, (res) => {
+        const parts: Buffer[] = [];
+        res.on("data", (c: Buffer) => parts.push(c));
+        res.on("end", () => {
+          let json: unknown;
+          try { json = JSON.parse(Buffer.concat(parts).toString("utf8")); } catch { json = undefined; }
+          resolve({ status: res.statusCode ?? 0, json });
+        });
+      });
+      req.on("error", reject);
+      for (const piece of pieces) req.write(piece);
+      req.end();
+    });
+  }
+
+  it("accepts a small chunked request and refuses an oversize one by bytes read", async () => {
+    const seen: unknown[] = [];
+    const socket = await stub({
+      status: (_c: string, r: unknown) => { seen.push(r); return { ok: true, status: { kind: "history-binding", id: "hb_1" } }; },
+      list: () => ({ ok: true, resources: [] }),
+    });
+    const body = JSON.stringify({ kind: "history-binding", id: "hb_1" });
+    const small = await chunked(socket, "c", [body.slice(0, 5), body.slice(5)]);
+    expect(small.status).toBe(200);
+    expect(seen).toEqual([{ kind: "history-binding", id: "hb_1" }]);
+    const big = await chunked(socket, "c", Array.from({ length: 64 }, () => "x".repeat(1024)));
+    expect(big.status).toBe(413);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("matches the Bearer scheme case-insensitively and keeps the credential exact", async () => {
+    const credentials: string[] = [];
+    const socket = await stub({
+      status: (c: string) => { credentials.push(c); return { ok: true, status: { kind: "history-binding", id: "hb_1" } }; },
+      list: () => ({ ok: true, resources: [] }),
+    });
+    const body = JSON.stringify({ kind: "history-binding", id: "hb_1" });
+    for (const scheme of ["bearer", "BEARER", "BeArEr"]) {
+      const r = await call(socket, "POST", "/control/v1/status", { headers: { authorization: `${scheme} AbC` }, body });
+      expect(r.status).toBe(200);
+    }
+    expect(credentials).toEqual(["AbC", "AbC", "AbC"]);
+    expect((await call(socket, "POST", "/control/v1/status", { headers: { authorization: "Basic AbC" }, body })).status).toBe(401);
+  });
+
+  it("refuses a sparse resources array rather than serializing a hole as null", async () => {
+    const socket = await stub({ status: () => ({ ok: true, resources: [] }), list: () => ({ ok: true, resources: new Array(1) as unknown[] }) });
+    const l = await list(socket, "c");
+    expect([l.status, l.json]).toEqual([500, { ok: false, reason: "internal" }]);
+  });
 });

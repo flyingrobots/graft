@@ -15,11 +15,13 @@ const CONTROL_PREFIX = "/control/";
 
 export const CONTROL_ROUTE_LIMITS = { bodyBytes: 4096, inFlight: 32, timeoutMs: 5000, urlBytes: 2048 } as const;
 
+const DRAIN_ALLOWANCE_BYTES = 1024 * 1024;
+
 type Service = Pick<ControlPlaneDisclosure, "status" | "list">;
 interface Projected { readonly ok: boolean; readonly [key: string]: unknown }
 
 const INTERNAL: Projected = { ok: false, reason: "internal" };
-const BEARER = /^Bearer ([A-Za-z0-9_\-.~+/=]{1,512})$/u;
+const BEARER = /^bearer ([A-Za-z0-9_\-.~+/=]{1,512})$/iu;
 const KINDS: readonly string[] = ["workspace", "view", "history-binding"];
 
 /** The value's own enumerable keys must be exactly `keys`; inherited and extra fields refuse. */
@@ -74,7 +76,9 @@ function project(result: unknown): Projected {
   }
   const r = exact(result, ["ok", "resources"]);
   if (r["ok"] !== true || !Array.isArray(r["resources"])) throw new TypeError("resources");
-  const resources = (r["resources"] as unknown[]).map((entry) => {
+  const source = r["resources"] as unknown[];
+  // Array.from visits holes as undefined, so a sparse array fails `exact`.
+  const resources = Array.from(source, (entry) => {
     const e = exact(entry, ["kind", "id"]);
     const kind = str(e["kind"]);
     if (!KINDS.includes(kind)) throw new TypeError("kind");
@@ -109,16 +113,18 @@ export function createDaemonDisclosureRoute(service: Service) {
 
   function readBody(req: http.IncomingMessage, res: http.ServerResponse, done: (body: string) => void): void {
     const declared = req.headers["content-length"];
-    // An oversize body is drained (bounded by the route timeout) and refused
-    // afterwards, so a well-behaved client sees 413 instead of a broken pipe.
-    let over = req.headers["transfer-encoding"] !== undefined
-      || (declared !== undefined && (!/^[0-9]+$/u.test(declared) || Number(declared) > CONTROL_ROUTE_LIMITS.bodyBytes));
+    // The limit applies to the bytes actually read, whatever the framing, and
+    // is checked as chunks arrive. Bytes past the limit are discarded
+    // unbuffered so a well-behaved client still reads its 413; a client that
+    // keeps sending past the drain allowance is disconnected.
+    let over = declared !== undefined && (!/^[0-9]+$/u.test(declared) || Number(declared) > CONTROL_ROUTE_LIMITS.bodyBytes);
     const chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (chunk: Buffer) => {
-      if (over) return;
       size += chunk.length;
-      if (size > CONTROL_ROUTE_LIMITS.bodyBytes) { over = true; chunks.length = 0; return; }
+      if (size > CONTROL_ROUTE_LIMITS.bodyBytes) over = true;
+      if (size > CONTROL_ROUTE_LIMITS.bodyBytes + DRAIN_ALLOWANCE_BYTES) { res.destroy(); req.destroy(); return; }
+      if (over) { chunks.length = 0; return; }
       chunks.push(chunk);
     });
     req.on("end", () => {
