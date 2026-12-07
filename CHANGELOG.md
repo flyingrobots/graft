@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Outage behavior (internal, G10.7)**: `resolveOutage` answers whether a
+  hook allows or blocks a native read when the daemon or classifier is down.
+  `off`, `advisory` and `balanced` always fail open; `strict` and
+  `hook-lockdown` follow a validated fail-open or fail-closed config and default
+  to fail-open. Every decision reports `osEnforced: false`: a block comes from
+  the instrumented client hook, never an OS sandbox. `createOutageNoticeThrottle`
+  warns once per session and outage kind through a durable record that survives
+  restart, fails closed on a quarantined record (no warning, never a changed
+  allow or block), and never throttles or touches state for a fail-closed block.
+  No public tool or hook wiring yet (G10.4 to G10.6).
+
 - **Retention and budgets (internal, G4.8)**: `createRetainedCache` gates
   durable cache puts on a per-view, per-workspace and global byte budget
   (`budget-exceeded`, naming the tier) and misses `expired` past the

@@ -107,12 +107,14 @@ describe("outage notice throttle", () => {
     expect(fs.readdirSync(dir).includes(name!)).toBe(false);
   });
 
-  it("quarantines a record that does not match its session or has extra fields", async () => {
+  it("quarantines a valid record stored under another session's key", async () => {
     await throttle().noticeOutage({ decision: open(), sessionId: "s1" });
     const dir = path.join(root, "outage");
     const [name] = fs.readdirSync(dir).filter((n) => n.endsWith(".json"));
-    fs.writeFileSync(path.join(dir, name!), JSON.stringify({ sessionId: "other", noticed: [] }));
-    expect(await throttle().noticeOutage({ decision: open(), sessionId: "s1" })).toMatchObject({ throttle: "STATE_QUARANTINED" });
+    // Written through the store, so the envelope is valid and only the key binding is wrong.
+    await createRecordStore({ root }).write(`outage/${name!}`, { sessionId: "other", noticed: [] }, { expectedGeneration: 1 });
+    const r = await throttle().noticeOutage({ decision: open(), sessionId: "s1" });
+    expect(r).toMatchObject({ action: "allow", notify: false, throttle: "STATE_QUARANTINED" });
   });
 
   it("rejects bad session ids and malformed decisions without touching state", async () => {
