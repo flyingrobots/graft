@@ -5,9 +5,9 @@ import { RecordGenerationConflictError } from "./record-store.js";
 /** The store format major this build writes and understands. */
 export const STORE_FORMAT_MAJOR = 2;
 
-const VERSION_PATH = "store/version.json";
-const JOURNAL_PATH = "store/migration-journal.json";
-const IDENTITY_PATH = "store/identity.json";
+export const STORE_VERSION_PATH = "store/version.json";
+export const STORE_JOURNAL_PATH = "store/migration-journal.json";
+export const STORE_IDENTITY_PATH = "store/identity.json";
 const MAX_ATTEMPTS = 16;
 
 export interface StoreStepContext {
@@ -54,22 +54,22 @@ export class StoreVersionRefusedError extends Error {
   }
 }
 
-interface VersionMarker {
+export interface VersionMarker {
   readonly major: number;
   readonly minor: number;
 }
 
-interface Backup {
+export interface Backup {
   readonly path: string;
   readonly generation: number;
   readonly data: unknown;
 }
 
-interface IdentityRecord {
+export interface IdentityRecord {
   readonly identityVersion: number;
 }
 
-interface Journal {
+export interface Journal {
   readonly phase: "begun" | "committed" | "rolling-back" | "rolled-back";
   readonly from: number;
   readonly to: number;
@@ -89,7 +89,7 @@ function isMajor(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
-function isMarker(value: unknown): value is VersionMarker {
+export function isMarker(value: unknown): value is VersionMarker {
   return isObject(value)
     && onlyKeys(value, ["major", "minor"])
     && isMajor(value["major"])
@@ -108,7 +108,7 @@ function isBackup(value: unknown): value is Backup {
     && "data" in value;
 }
 
-function isJournal(value: unknown): value is Journal {
+export function isJournal(value: unknown): value is Journal {
   return isObject(value)
     && onlyKeys(value, ["phase", "from", "to", "stepId", "backups"])
     && (value["phase"] === "begun" || value["phase"] === "committed"
@@ -120,7 +120,7 @@ function isJournal(value: unknown): value is Journal {
     && value["backups"].every(isBackup);
 }
 
-function isIdentityRecord(value: unknown): value is IdentityRecord {
+export function isIdentityRecord(value: unknown): value is IdentityRecord {
   return isObject(value) && onlyKeys(value, ["identityVersion"]) && isMajor(value["identityVersion"]);
 }
 
@@ -129,20 +129,20 @@ function isIdentityRecord(value: unknown): value is IdentityRecord {
  * malformed or quarantined one refuses. Safe to run again and under concurrency.
  */
 export async function stampIdentityRecord(store: RecordStore, identityVersion: number): Promise<void> {
-  const existing = await store.read(IDENTITY_PATH, isIdentityRecord, { failClosedOnQuarantine: true });
+  const existing = await store.read(STORE_IDENTITY_PATH, isIdentityRecord, { failClosedOnQuarantine: true });
   if (existing.status === "quarantined") {
     throw new StoreVersionRefusedError("the identity record is malformed or quarantined");
   }
   if (existing.status === "ok") return;
   try {
-    await store.write(IDENTITY_PATH, { identityVersion }, { expectedGeneration: 0, failClosedOnQuarantine: true });
+    await store.write(STORE_IDENTITY_PATH, { identityVersion }, { expectedGeneration: 0, failClosedOnQuarantine: true });
   } catch (error: unknown) {
     if (!(error instanceof RecordGenerationConflictError)) throw error;
   }
 }
 
 async function assertIdentityVersion(store: RecordStore, supported: number): Promise<void> {
-  const record = await store.read(IDENTITY_PATH, isIdentityRecord, { failClosedOnQuarantine: true });
+  const record = await store.read(STORE_IDENTITY_PATH, isIdentityRecord, { failClosedOnQuarantine: true });
   if (record.status === "quarantined") {
     throw new StoreVersionRefusedError("the identity record is malformed or quarantined");
   }
@@ -212,7 +212,7 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
    * that rollback, put the records back so no migrated data outlives it.
    */
   async function undoLeakedApply(pending: Journal): Promise<void> {
-    const now = await store.read(JOURNAL_PATH, isJournal, { failClosedOnQuarantine: true });
+    const now = await store.read(STORE_JOURNAL_PATH, isJournal, { failClosedOnQuarantine: true });
     if (now.status !== "ok") return;
     const j = now.data;
     const same = j.stepId === pending.stepId && j.from === pending.from && j.to === pending.to;
@@ -222,11 +222,11 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
   }
 
   async function settle(): Promise<OpenManagedStoreResult | "again"> {
-    const marker = await store.read(VERSION_PATH, isMarker, { failClosedOnQuarantine: true });
+    const marker = await store.read(STORE_VERSION_PATH, isMarker, { failClosedOnQuarantine: true });
     if (marker.status === "quarantined") {
       throw new StoreVersionRefusedError("the version marker is malformed or quarantined");
     }
-    const journal = await store.read(JOURNAL_PATH, isJournal, { failClosedOnQuarantine: true });
+    const journal = await store.read(STORE_JOURNAL_PATH, isJournal, { failClosedOnQuarantine: true });
     if (journal.status === "quarantined") {
       throw new StoreVersionRefusedError("the migration journal is malformed or quarantined");
     }
@@ -239,7 +239,7 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
         await stampIdentityRecord(store, options.identityVersion);
         await assertIdentityVersion(store, options.identityVersion);
       }
-      await store.write(VERSION_PATH, { major: target, minor: 0 }, { expectedGeneration: 0 });
+      await store.write(STORE_VERSION_PATH, { major: target, minor: 0 }, { expectedGeneration: 0 });
       return { status: "current", major: target };
     }
     if (marker.data.major > target) {
@@ -262,7 +262,7 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
         validateChain(steps, pending.from, target);
         await known.apply({ store });
         try {
-          await store.write(VERSION_PATH, { major: pending.to, minor: 0 }, { expectedGeneration: marker.generation });
+          await store.write(STORE_VERSION_PATH, { major: pending.to, minor: 0 }, { expectedGeneration: marker.generation });
         } catch (error: unknown) {
           if (error instanceof RecordGenerationConflictError) await undoLeakedApply(pending);
           throw error;
@@ -272,7 +272,7 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
         throw new StoreVersionRefusedError("the version marker disagrees with the interrupted migration");
       }
       await store.write(
-        JOURNAL_PATH,
+        STORE_JOURNAL_PATH,
         { ...pending, phase: "committed" },
         { expectedGeneration: journal.generation },
       );
@@ -315,7 +315,7 @@ export async function openManagedStore(options: OpenManagedStoreOptions): Promis
         );
       }
       const begun: Journal = { phase: "begun", from: step.from, to: step.to, stepId: step.id, backups };
-      await store.write(JOURNAL_PATH, begun, {
+      await store.write(STORE_JOURNAL_PATH, begun, {
         expectedGeneration: journal.status === "ok" ? journal.generation : 0,
       });
       return "again";
@@ -353,9 +353,9 @@ export async function rollbackManagedStore(options: {
   throw new StoreVersionRefusedError("the store kept changing under a concurrent writer during rollback");
 
   async function rollbackOnce(): Promise<RollbackResult | "again"> {
-    const marker = await store.read(VERSION_PATH, isMarker, { failClosedOnQuarantine: true });
+    const marker = await store.read(STORE_VERSION_PATH, isMarker, { failClosedOnQuarantine: true });
     if (marker.status === "quarantined") throw new StoreVersionRefusedError("the version marker is malformed or quarantined");
-    const journal = await store.read(JOURNAL_PATH, isJournal, { failClosedOnQuarantine: true });
+    const journal = await store.read(STORE_JOURNAL_PATH, isJournal, { failClosedOnQuarantine: true });
     if (journal.status === "quarantined") throw new StoreVersionRefusedError("the migration journal is malformed or quarantined");
     if (marker.status === "absent" || journal.status === "absent") {
       throw new StoreVersionRefusedError("there is no migration to roll back");
@@ -376,7 +376,7 @@ export async function rollbackManagedStore(options: {
     // Fence the restore phase: journal `rolling-back` first, so an open refuses while
     // records are being restored and a crash here is finished by a retry.
     if (entry.phase === "begun" || entry.phase === "committed") {
-      await store.write(JOURNAL_PATH, { ...entry, phase: "rolling-back" }, { expectedGeneration: journal.generation });
+      await store.write(STORE_JOURNAL_PATH, { ...entry, phase: "rolling-back" }, { expectedGeneration: journal.generation });
       return "again";
     }
     await restoreBackups(store, entry.backups);
@@ -388,9 +388,9 @@ export async function rollbackManagedStore(options: {
     // generation, even when it already equals `from`, to fence an opener that read it
     // before rollback began.
     if (entry.phase === "rolling-back") {
-      await store.write(JOURNAL_PATH, { ...entry, phase: "rolled-back" }, { expectedGeneration: journal.generation });
+      await store.write(STORE_JOURNAL_PATH, { ...entry, phase: "rolled-back" }, { expectedGeneration: journal.generation });
     }
-    await store.write(VERSION_PATH, { major: entry.from, minor: 0 }, { expectedGeneration: marker.generation });
+    await store.write(STORE_VERSION_PATH, { major: entry.from, minor: 0 }, { expectedGeneration: marker.generation });
     return { status: "rolled-back", from: entry.from };
   }
 }
