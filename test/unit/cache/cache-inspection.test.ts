@@ -84,7 +84,7 @@ describe("cache inspection (G4.9)", () => {
     const inspector = (extra: { viewBudgetBytes?: number; isExcluded?: (p: string) => boolean } = {}) =>
       createCacheInspector({ root: home, now, capabilities, views, ...extra });
     return {
-      workspaceId, incarnationId, docsView, srcView, sessions, docsGrant, adminGrant, inspector,
+      workspaceId, incarnationId, docsView, srcView, sessions, capabilities, views, docsGrant, adminGrant, inspector,
       docs: (e = 0) => ctx(docsView, docsCtx, e), src: (e = 0) => ctx(srcView, srcCtx, e),
     };
   }
@@ -198,6 +198,43 @@ describe("cache inspection (G4.9)", () => {
     const result = await w.inspector().inspectView(w.docsGrant.credential, w.docsView, w.incarnationId);
     expect(calls).toBeGreaterThan(0);
     expect(result).toEqual({ ok: false, reason: "revoked" });
+  });
+
+  it("a workspace grant revoked while the scan is in flight discloses nothing", async () => {
+    const w = await seeded();
+    let calls = 0;
+    const seam = {
+      authorize: (credential: string, request: Parameters<ResourceCapabilityStore["authorize"]>[1]) => {
+        const result = w.capabilities.authorize(credential, request);
+        calls += 1;
+        // Revoke after the first (pre-scan) authorization succeeded, before the post-scan re-check.
+        if (calls === 1) w.sessions.revoke(w.adminGrant.grantId);
+        return result;
+      },
+    };
+    const result = await createCacheInspector({ root: home, now, capabilities: seam as unknown as ResourceCapabilityStore, views: w.views })
+      .inspectWorkspace(w.adminGrant.credential, w.workspaceId, w.incarnationId);
+    expect(calls).toBe(2);
+    expect(result).toEqual({ ok: false, reason: "revoked" });
+  });
+
+  it("a view grant replaced mid-scan with the same epoch and scope is refused", async () => {
+    const w = await seeded();
+    let calls = 0;
+    const seam = {
+      describe: (credential: string, viewId: string) => {
+        const r = w.views.describe(credential, viewId);
+        calls += 1;
+        if (calls === 2 && r.ok) {
+          return { ...r, visibilityContext: { ...r.visibilityContext, grantId: "grant_replacement" } };
+        }
+        return r;
+      },
+    };
+    const result = await createCacheInspector({ root: home, now, capabilities: w.capabilities, views: seam as unknown as WorkspaceViewRegistry })
+      .inspectView(w.docsGrant.credential, w.docsView, w.incarnationId);
+    expect(calls).toBe(2);
+    expect(result).toEqual({ ok: false, reason: "not-granted" });
   });
 
   it("fails closed on a quarantined floor and refuses an unattachable incarnation", async () => {
