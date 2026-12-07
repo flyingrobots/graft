@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Cache inspection (internal, G4.9)**: `createCacheInspector` gives an
+  authorized, redacted, read-only view of the durable derived cache.
+  `inspectView` (any `workspace-read` grant on that view) reports only that
+  view's artifacts as kind, ID, size, transform, input count and a state
+  (`servable`, `expired`, `stale-epoch`, `excluded-input`); `inspectWorkspace`
+  needs workspace authority and reports per-view counts and workspace usage, so
+  a docs-only view never receives source-wide facts. No path, snapshot,
+  payload or global total is returned, unknown and not-granted are identical,
+  a grant revoked mid-scan discloses nothing, and a quarantined record fails
+  closed. It deletes nothing. No public tool.
+
 - **Retention and budgets (internal, G4.8)**: `createRetainedCache` gates
   durable cache puts on a per-view, per-workspace and global byte budget
   (`budget-exceeded`, naming the tier) and misses `expired` past the
