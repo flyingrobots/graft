@@ -560,14 +560,11 @@ export function runHostConformance(host: HostUnderTest): void {
   });
 
   describe(`${host.name}: real-only groups`, () => {
-    realOnly("crash recovery: kill before admission recovers or reports indeterminate", "T7");
-    realOnly("crash recovery: kill after admission recovers or reports indeterminate", "T7");
-    realOnly("crash recovery: kill after commit before the response recovers the committed outcome", "T7");
+    // Crash recovery and corruption (T7) need a real WAL and a killable process:
+    // test/unit/echo-host/native-host.recovery.test.ts owns them.
     realOnly("ownership: concurrent start of two hosts for one repository", "T10");
     realOnly("ownership: alias path and linked worktree share one owner", "T10");
     realOnly("ownership: stale lease after host death", "T10");
     realOnly("ownership: daemon death and restart, and upgrade handover", "T10");
-    realOnly("corruption: a corrupt WAL fails closed and never initializes empty history", "T7");
-    realOnly("corruption: a corrupt manifest or package fails closed", "T7");
   });
 }

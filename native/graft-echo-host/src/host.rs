@@ -6,7 +6,7 @@
 
 use crate::frame::{Line, LineReader};
 use crate::generated::contract::__echo_wesley_generated::RecordOccurrenceVars;
-use crate::package::{Registered, Settlement};
+use crate::package::{Posture, RecoveredOccurrence, RecoveryRefused, Registered, Settlement};
 use crate::protocol::{
     has_unsafe_integer, recover_request_id, request_id, valid_request, KINDS, PROTOCOL,
 };
@@ -42,6 +42,8 @@ pub struct Faults {
     pub deferred: Vec<String>,
     pub indeterminate: Vec<String>,
     pub oversize_response: Vec<String>,
+    /// `(point, operation)`: the host aborts when a submission reaches the point.
+    pub crash: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -72,7 +74,7 @@ impl Default for Config {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stage {
     Admitted,
     Committed,
@@ -144,6 +146,55 @@ impl Host {
             effects: 0,
             diagnostics: Vec::new(),
         }
+    }
+
+    /// Rebuilds the occurrence index from the recovered WAL before any frame is
+    /// read. A pending submission is re-admitted and settled once through the
+    /// path a live submission takes; an outcome Echo cannot interpret is
+    /// `indeterminate`. The effect count becomes the number of committed
+    /// occurrence nodes, so it describes history rather than this process.
+    pub fn recover(&mut self) -> Result<(), RecoveryRefused> {
+        let recovered = self.registered.recovered()?;
+        self.restore(recovered)
+    }
+
+    fn restore(&mut self, recovered: Vec<RecoveredOccurrence>) -> Result<(), RecoveryRefused> {
+        for found in recovered {
+            let id = found.vars.occurrenceId.clone();
+            let key = json!([
+                found.vars.repository,
+                found.vars.context,
+                found.vars.operation,
+                found.vars.basis,
+                found.vars.inputDigest
+            ])
+            .to_string();
+            if self.occurrences.contains_key(&id) {
+                return Err(RecoveryRefused);
+            }
+            let stage = match found.posture {
+                Posture::Applied => Stage::Committed,
+                Posture::Rejected => Stage::Rejected,
+                Posture::Unknown => Stage::Indeterminate,
+                Posture::Pending => match self.registered.settle(found.submission) {
+                    Settlement::Applied => Stage::Committed,
+                    Settlement::Rejected => Stage::Rejected,
+                    Settlement::Undecided => Stage::Indeterminate,
+                },
+            };
+            self.occurrences.insert(
+                id,
+                Record {
+                    binding: key,
+                    stage,
+                },
+            );
+        }
+        self.effects = self.registered.occurrence_nodes() as u64;
+        if self.effects > 0 {
+            self.write_effects();
+        }
+        Ok(())
     }
 
     /// Feeds stdin bytes and queues the responses they produce.
@@ -339,6 +390,7 @@ impl Host {
             last: true,
             ..progress(stage)
         };
+        self.crash_point("before-admission", &operation);
         let submission = match self.registered.admit(&vars) {
             Ok(submission) => submission,
             Err(_) => {
@@ -362,6 +414,7 @@ impl Host {
             },
         );
         self.emit(progress("admitted"));
+        self.crash_point("after-admission", &operation);
         if faults.held.contains(&operation) {
             self.in_flight.insert(id);
             self.held.push(Held {
@@ -380,6 +433,7 @@ impl Host {
             self.emit(finish("indeterminate"));
         } else {
             self.settle(id, occurrence_id, submission);
+            self.crash_point("after-commit", &operation);
         }
     }
 
@@ -405,11 +459,31 @@ impl Host {
 
     fn count_effect(&mut self) {
         self.effects += 1;
+        self.write_effects();
+    }
+
+    fn write_effects(&self) {
         if let Some(path) = &self.config.effects_file {
             // Written before the terminal frame is queued, so a client that has
             // read the frame always sees the effect counted.
             let _ = std::fs::write(path, self.effects.to_string());
         }
+    }
+
+    /// Test seam: a deterministic crash. A default build never crashes here.
+    fn crash_point(&self, point: &str, operation: &str) {
+        #[cfg(feature = "test-hooks")]
+        if self
+            .config
+            .faults
+            .crash
+            .iter()
+            .any(|(p, o)| p == point && o == operation)
+        {
+            std::process::abort();
+        }
+        #[cfg(not(feature = "test-hooks"))]
+        let _ = (point, operation);
     }
 
     /// Lets held operations settle (test hook; a default build never holds).
@@ -487,4 +561,48 @@ fn binding_key(occurrence: &Map<String, Value>) -> String {
         field("inputDigest")
     ])
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package::{register, Storage};
+
+    fn found(id: &str, posture: Posture) -> RecoveredOccurrence {
+        RecoveredOccurrence {
+            vars: RecordOccurrenceVars {
+                occurrenceId: id.into(),
+                repository: "repo".into(),
+                context: "ctx".into(),
+                operation: "op".into(),
+                basis: None,
+                inputDigest: "d".repeat(64),
+            },
+            submission: [0u8; 32],
+            posture,
+        }
+    }
+
+    fn host() -> Host {
+        let registered = register(false, Storage::Memory).expect("registers");
+        Host::new(Config::default(), registered)
+    }
+
+    #[test]
+    fn an_outcome_echo_cannot_interpret_recovers_as_indeterminate() {
+        let mut h = host();
+        h.restore(vec![found("occ-a", Posture::Unknown)])
+            .expect("restores");
+        assert_eq!(h.occurrences["occ-a"].stage, Stage::Indeterminate);
+    }
+
+    #[test]
+    fn a_repeated_occurrence_id_refuses_recovery() {
+        let mut h = host();
+        let refused = h.restore(vec![
+            found("occ-b", Posture::Applied),
+            found("occ-b", Posture::Applied),
+        ]);
+        assert_eq!(refused, Err(RecoveryRefused));
+    }
 }
