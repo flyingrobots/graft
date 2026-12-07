@@ -52,6 +52,7 @@ import type {
   WorkspaceStatus,
 } from "./workspace-router.js";
 
+import type { HistoryFeatureSource } from "./history-feature-adapter.js";
 import type { z } from "zod";
 
 export type ToolHandler = (args: Record<string, unknown>, ctx: ToolContext) => McpToolResult | Promise<McpToolResult>;
@@ -87,6 +88,8 @@ export interface ToolContext {
   getWarp(): Promise<WarpContext>;
   getStructuralReadingPort(): StructuralReadingPort;
   getRepoState(): RepoObservation;
+  /** Managed-history source for gating history-backed tools; absent when the runtime has no managed store wired. */
+  getHistoryFeatureSource?(): HistoryFeatureSource | undefined;
   getCausalContext(): RuntimeCausalContext;
   getWorkspaceOverlayFooting(): Promise<RuntimeWorkspaceOverlayFooting | null>;
   getPersistedLocalHistorySummary(): Promise<PersistedLocalHistorySummary>;

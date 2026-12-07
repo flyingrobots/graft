@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Historical feature adapters (G7.8)**: `graft_dead_symbols`, `graft_churn`,
+  `graft_log` and `graft_blame` answer through binding selection and coverage
+  rules when the runtime supplies a managed-history source
+  (`ToolContext.getHistoryFeatureSource`). A docs-only, gapped or otherwise
+  insufficient binding is refused with `INSUFFICIENT_HISTORY_COVERAGE`
+  (never a repository-wide dead-symbol claim); ambiguous bindings are listed,
+  never merged; unavailable, corrupt or untracked workspaces are refused with
+  their code. A paused binding still answers, with `historyEvidence` marked
+  `frozen`. Refused calls never run the underlying reader. Without a source the
+  tools keep their repo-local behavior; the managed-store runtime wiring is
+  not part of this slice.
+
 - **Projection artifact envelope (internal, G11.4)**: `buildProjectionEnvelope`
   wraps the G4.1 artifact envelope with the document source snapshot, converter
   name, version and executable hash, projection options and their digest. The
