@@ -22,6 +22,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   re-check before history changes. Exclusion deletes nothing and `close` stays
   allowed. No public tool; include/exclude plans are G8.2.
 
+- **PDF page provenance (internal, G11.3)**: `projectPageProvenance` turns a
+  G11.2 conversion into a page map (1-based pages with UTF-16 offsets into the
+  converter text), `[graft:page N]` markers in a reading-aid text, coverage
+  (`full`, `partial`, `none`), layout confidence (`none`, `low`, `high`) and
+  warnings. The map comes from the converter's page separators and is refused
+  as `INCONSISTENT_CONVERSION` when the page count, text hash or coverage
+  disagrees with the text; marker-shaped page text only adds a warning.
+  Non-converted outcomes carry just the outcome name. `high` means no known
+  problem was detected, not that reading order was verified. `parsePageProvenance`
+  validates a stored record strictly. No public tool; the envelope is G11.4.
+
+- **Converter file-read restriction (internal, G11.1a)**: the macOS converter
+  sandbox now denies file-content reads and directory listings outside the
+  scratch directory, the converter's install roots (`installRoots`, default the
+  executable's directory; pdftotext uses its Homebrew prefix) and a fixed
+  system allowlist. The `fileReads` guarantee label is `allowlist-only`;
+  `unrestricted` no longer exists. Metadata (stat) and the names under `/`
+  stay visible. A converter that needs an undeclared file fails closed.
+  Closes #347.
+
 - **Paused and unavailable history receipts (internal, G7.7)**:
   `createHistoryEvidenceBuilder` returns one `history-evidence` record per
   historical answer. An assessed record names the binding, tracking scope,
@@ -165,6 +185,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   bounds report `truncated`. Nothing is cached or written to the target. The
   result is marked `current-snapshot`; the durable cache stays with G4.
   Internal modules only; no public tool.
+
+- **Workspace-routed `file_outline` (internal, G3.6)**:
+  `outlineThroughWorkspaceView` returns the parser outline of one file beneath
+  a `workspace-read` view with the gates of the routed `safe_read` (view scope,
+  grant binding, incarnation checked before and after) and a receipt under rule
+  `workspace-routed-outline`. The file is observed through the opened root, the
+  same bytes drive policy, decoding, outline and basis digest, and a second
+  observation must match: a rewritten or vanished file is reported `unstable`
+  with no symbols and no basis. Output is a fresh plain-data projection behind
+  a strict closed guard. Nothing is cached or written to the target; the
+  durable cache stays with G4. Internal modules only; no public tool.
 
 - **Pause and resume (internal, G6.8)**: `createPauseResumeService` pauses a
   managed history binding at any time and keeps its history readable and

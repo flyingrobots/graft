@@ -8,6 +8,7 @@ import {
   createPdfTextConverter,
   discoverPdftotext,
   findPdftotext,
+  pdftotextInstallRoots,
   type PdfTextResult,
 } from "../../../src/adapters/pdf-text-converter.js";
 import type {
@@ -641,5 +642,12 @@ describe.runIf(realPdftotext !== null)("adapters: pdftotext in the darwin conver
     const words = ["alpha", "bravo", "charlie", "delta"];
     const results = await Promise.all(words.map((w) => c.convert(textPdf([w]), LIMITS)));
     expect(results.map((r) => converted(r).text.trim())).toEqual(words);
+  });
+});
+
+describe("adapters: pdftotext install roots", () => {
+  it("uses the package-manager prefix for a Cellar binary and the parent of bin otherwise", () => {
+    expect(pdftotextInstallRoots("/opt/homebrew/Cellar/poppler/1.0/bin/pdftotext")).toEqual(["/opt/homebrew"]);
+    expect(pdftotextInstallRoots("/opt/tools/poppler/bin/pdftotext")).toEqual(["/opt/tools/poppler"]);
   });
 });
