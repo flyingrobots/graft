@@ -3,6 +3,8 @@ import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { readRetentionCachePolicy, type CachePolicy } from "../cache/cache-policy.js";
 import { encodeCanonicalCbor, type CborValue } from "../echo/canonical-cbor.js";
+import { isIncarnationRecord } from "./incarnation-records.js";
+import { isWorkspaceMetadata } from "./workspace-record-registry.js";
 
 /** The identity version `deriveWorkspaceId` hashes; changing it changes every derived workspace ID. */
 export const IDENTITY_VERSION = 1;
@@ -763,5 +765,100 @@ export async function observeGitWorkspace(input: ObserveGitWorkspaceInput): Prom
     await writeJsonAtomic(graftDir, paths.metadataPath, metadata);
     await writeJsonAtomic(graftDir, paths.incarnationMetadataPath, incarnation);
     return { workspaceId, incarnationId, metadata, paths };
+  });
+}
+
+export type RegistryRecordInspection =
+  | { readonly status: "absent" }
+  | { readonly status: "ok"; readonly sha256: string }
+  | { readonly status: "invalid" };
+
+export interface RegistryRecordKey {
+  readonly workspaceId: string;
+  /** Absent selects the workspace metadata; present selects that incarnation's metadata. */
+  readonly incarnationId?: string | undefined;
+}
+
+function registryRecordFile(graftDir: string, key: RegistryRecordKey): string {
+  const paths = registryPaths(graftDir, key.workspaceId, key.incarnationId ?? "wi_placeholder");
+  return key.incarnationId === undefined ? paths.metadataPath : paths.incarnationMetadataPath;
+}
+
+/**
+ * The validated record body for either writer format: plain registry JSON checked
+ * with the registry schema guard, or a record-store envelope whose envelope and
+ * body are both checked. Undefined when neither format validates.
+ */
+function registryBody(parsed: unknown, incarnation: boolean): Record<string, unknown> | undefined {
+  if (!isRecord(parsed)) return undefined;
+  if (Object.hasOwn(parsed, "generation") || Object.hasOwn(parsed, "data")) {
+    const generation = parsed["generation"];
+    if (parsed["schemaVersion"] !== 1 || typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 1) {
+      return undefined;
+    }
+    const data = parsed["data"];
+    const valid = incarnation ? isIncarnationRecord(data) : isWorkspaceMetadata(data);
+    return valid && isRecord(data) ? data : undefined;
+  }
+  const valid = incarnation ? isIncarnationMetadataRecord(parsed) : isWorkspaceMetadataRecord(parsed);
+  return valid ? parsed : undefined;
+}
+
+/** True when a `<file>.quarantine.*` sibling exists; read-only. */
+async function hasQuarantineSibling(file: string): Promise<boolean> {
+  const prefix = `${path.basename(file)}.quarantine.`;
+  try {
+    return (await fsp.readdir(path.dirname(file))).some((name) => name.startsWith(prefix));
+  } catch (error: unknown) {
+    if (hasErrorCode(error, "ENOENT")) return false;
+    throw error;
+  }
+}
+
+/**
+ * Read-only: fingerprints one registry metadata file as raw bytes without
+ * locking, creating or moving anything. A file that is unsafe, fails its schema,
+ * or whose identity fields do not match its key is `invalid`; a missing file
+ * with a quarantined sibling is `invalid`, not `absent`.
+ */
+export async function inspectRegistryRecord(graftDir: string, key: RegistryRecordKey): Promise<RegistryRecordInspection> {
+  const file = registryRecordFile(graftDir, key);
+  try {
+    const stat = await fsp.lstat(file);
+    if (stat.isSymbolicLink() || !stat.isFile()) return { status: "invalid" };
+    assertOwnedByCurrentUser(stat, file);
+    if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) return { status: "invalid" };
+    const raw = await fsp.readFile(file);
+    let fields: Record<string, unknown> | undefined;
+    try {
+      fields = registryBody(JSON.parse(raw.toString("utf8")), key.incarnationId !== undefined);
+    } catch {
+      return { status: "invalid" };
+    }
+    if (fields === undefined) return { status: "invalid" };
+    if (fields["workspaceId"] !== key.workspaceId) return { status: "invalid" };
+    if (key.incarnationId !== undefined && fields["incarnationId"] !== key.incarnationId) return { status: "invalid" };
+    return { status: "ok", sha256: crypto.createHash("sha256").update(raw).digest("hex") };
+  } catch (error: unknown) {
+    if (hasErrorCode(error, "ENOENT")) return (await hasQuarantineSibling(file)) ? { status: "invalid" } : { status: "absent" };
+    throw error;
+  }
+}
+
+/** Removes the registry metadata file only while its bytes still match the reviewed fingerprint. */
+export async function removeRegistryRecordIf(
+  graftDir: string,
+  key: RegistryRecordKey,
+  sha256: string,
+): Promise<"removed" | "absent" | "changed"> {
+  const resolved = path.resolve(graftDir);
+  const file = registryRecordFile(resolved, key);
+  const workspaceDir = registryPaths(resolved, key.workspaceId, "wi_placeholder").workspaceDir;
+  return withWorkspaceObservationLock(resolved, workspaceDir, async () => {
+    const seen = await inspectRegistryRecord(resolved, key);
+    if (seen.status === "absent") return "absent";
+    if (seen.status === "invalid" || seen.sha256 !== sha256) return "changed";
+    await fsp.rm(file);
+    return "removed";
   });
 }

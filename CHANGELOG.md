@@ -30,6 +30,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Forget plans (internal, G8.3, #165)**: `createWorkspaceForgetter` plans the
+  deletion of one workspace's Graft-managed registry, cache and history records
+  without mutating anything, then commits the reviewed plan through the
+  journal so the commit deletes exactly the reviewed set (its `executor` plugs
+  into the G5.7 commit engine as `forget`). The plan discloses audit residue
+  (consent receipts, plans, journal, claims, fence) and the exclusion posture;
+  forget never changes exclusion policy, so an excluded-and-forgotten location
+  stays excluded. Unreadable or mismatched records, active history,
+  provider data and an unreadable exclusion registry refuse planning; a plan is
+  stale if any target, the fence or the exclusion posture changed. Authorization
+  is rechecked before any result that reveals store state. No public tool yet.
+
 - **Ephemeral fallback (internal, G3.8, #128)**: `safeReadWithEphemeralFallback`
   runs the daemon path first and, only when it reports `daemon-unavailable`,
   `protocol-incompatible` or `store-unwritable`, reads in-process through the
