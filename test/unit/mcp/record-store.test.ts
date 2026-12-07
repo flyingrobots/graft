@@ -42,6 +42,16 @@ describe("record store", () => {
       return path.join(storeRoot, "a");
     }
 
+    it("a non-mutating read reports an invalid record as quarantined without locking or moving it", async () => {
+      const dir = corrupt();
+      const store = createRecordStore({ root: storeRoot });
+      const before = files(dir);
+      const result = await store.read("a/rec.json", isCounter, { quarantine: false });
+      expect(result.status).toBe("quarantined");
+      expect(files(dir)).toEqual(before);
+      expect(fs.readFileSync(path.join(dir, "rec.json"), "utf8")).toBe("{bad");
+    });
+
     it("reads a missing record with a quarantine sibling as quarantined, not absent", async () => {
       const dir = corrupt();
       const store = createRecordStore({ root: storeRoot });

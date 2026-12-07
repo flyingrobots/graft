@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Cache inspection (internal, G4.9)**: `createCacheInspector` gives an
+  authorized, redacted, read-only view of the durable derived cache.
+  `inspectView` (any `workspace-read` grant on that view) reports only that
+  view's artifacts as kind, ID, size, transform, input count and a state
+  (`servable`, `expired`, `stale-epoch`, `excluded-input`); `inspectWorkspace`
+  needs workspace authority and reports per-view counts and workspace usage, so
+  a docs-only view never receives source-wide facts. No path, snapshot,
+  payload or global total is returned, unknown and not-granted are identical,
+  a grant revoked mid-scan discloses nothing, and a quarantined record fails
+  closed. It deletes nothing. No public tool.
+
 - **Outage behavior (internal, G10.7)**: `resolveOutage` answers whether a
   hook allows or blocks a native read when the daemon or classifier is down.
   `off`, `advisory` and `balanced` always fail open; `strict` and
@@ -20,7 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   allow or block), and never throttles or touches state for a fail-closed block.
   No public tool or hook wiring yet (G10.4 to G10.6).
 
-||||||| 7d97de46
 - **Historical feature adapters (G7.8)**: `graft_dead_symbols`, `graft_churn`,
   `graft_log` and `graft_blame` answer through binding selection and coverage
   rules when the runtime supplies a managed-history source
