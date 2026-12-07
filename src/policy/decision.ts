@@ -4,13 +4,14 @@
 // Three separate layers answer one read question:
 //   1. authorization safety  - non-negotiable; nothing below can override it
 //   2. content governance    - the existing evaluatePolicy rules
-//   3. hook guidance         - advisory nudges; never blocks in this slice
+//   3. hook guidance         - nudges; only `balanced` can block, and only an
+//                              outline that safe_read can serve instead
 // ---------------------------------------------------------------------------
 import { z } from "zod";
 import { evaluatePolicy } from "./evaluate.js";
 import type { GovernorDepth, PolicyResult } from "./types.js";
 
-export const GUIDANCE_MODES = ["off", "advisory"] as const;
+export const GUIDANCE_MODES = ["off", "advisory", "balanced"] as const;
 export type GuidanceMode = (typeof GUIDANCE_MODES)[number];
 
 export interface AuthorizeInput {
@@ -29,7 +30,7 @@ export interface AuthorizationDecision {
 export interface GuidanceDecision {
   readonly layer: "guidance";
   readonly mode: GuidanceMode;
-  readonly action: "none" | "remind";
+  readonly action: "none" | "remind" | "block";
 }
 
 export interface ReadDecisionInput {
@@ -48,7 +49,7 @@ export interface ReadDecision {
   readonly authorization: AuthorizationDecision;
   readonly governance: PolicyResult | null;
   readonly guidance: GuidanceDecision | null;
-  readonly blockedBy: "authorization" | "governance" | null;
+  readonly blockedBy: "authorization" | "governance" | "guidance" | null;
 }
 
 function deny(reason: AuthorizationDecision["reason"]): AuthorizationDecision {
@@ -90,8 +91,12 @@ export function guideRead(mode: GuidanceMode, governance: PolicyResult): Guidanc
   if (!GUIDANCE_MODES.includes(mode)) {
     throw new Error(`Unsupported guidance mode: ${mode as string}`);
   }
-  const remind = mode === "advisory" && governance.projection !== "content";
-  return Object.freeze({ layer: "guidance", mode, action: remind ? "remind" : "none" });
+  let action: GuidanceDecision["action"] = "none";
+  if (mode !== "off" && governance.projection !== "content") {
+    // An outline has a safe alternative (safe_read); a refusal is already blocked by governance.
+    action = mode === "balanced" && governance.projection === "outline" ? "block" : "remind";
+  }
+  return Object.freeze({ layer: "guidance", mode, action });
 }
 
 export function decideRead(input: ReadDecisionInput): ReadDecision {
@@ -115,7 +120,7 @@ export function decideRead(input: ReadDecisionInput): ReadDecision {
     authorization,
     governance,
     guidance,
-    blockedBy: governance.projection === "refused" ? "governance" : null,
+    blockedBy: governance.projection === "refused" ? "governance" : guidance.action === "block" ? "guidance" : null,
   });
 }
 
@@ -144,8 +149,14 @@ export const ReadDecisionSchema = z.strictObject({
     .strictObject({
       layer: z.literal("guidance"),
       mode: z.enum(GUIDANCE_MODES),
-      action: z.enum(["none", "remind"]),
+      action: z.enum(["none", "remind", "block"]),
     })
     .nullable(),
-  blockedBy: z.enum(["authorization", "governance"]).nullable(),
-});
+  blockedBy: z.enum(["authorization", "governance", "guidance"]).nullable(),
+}).refine(
+  (d) => (d.blockedBy === "guidance") === (d.guidance?.action === "block" && d.governance?.projection !== "refused"),
+  "blockedBy guidance must match a blocking guidance action",
+).refine(
+  (d) => d.guidance?.action !== "block" || d.guidance.mode === "balanced",
+  "a guidance block requires balanced mode",
+);

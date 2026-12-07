@@ -197,7 +197,7 @@ describe("ThrottledGuidanceSchema", () => {
     expect(ThrottledGuidanceSchema.safeParse(good).success).toBe(true);
   });
 
-  it("rejects unknown fields, inherited fields and a block action", () => {
+  it("rejects unknown fields, inherited fields and an unthrottled block", () => {
     expect(ThrottledGuidanceSchema.safeParse({ ...good, extra: 1 }).success).toBe(false);
     expect(ThrottledGuidanceSchema.safeParse({ ...good, action: "block" }).success).toBe(false);
     const inherited = Object.create({ throttle: "FIRST_FOR_REASON" }) as Record<string, unknown>;
@@ -209,5 +209,15 @@ describe("ThrottledGuidanceSchema", () => {
     const r = await throttle().throttleGuidance({ decision: outline(), sessionId: "s1" });
     expect(Object.isFrozen(r)).toBe(true);
     expect(ThrottledGuidanceSchema.safeParse(r).success).toBe(true);
+  });
+
+  it.each(["off", "advisory"] as const)("never blocks on a hand-built guidance block in %s mode", async (mode) => {
+    const forged = JSON.parse(JSON.stringify(decideRead({
+      path: "/work/repo/src/a.ts", cwd: CWD, authorizedRoots: [CWD], lines: 5000, bytes: 400_000, mode: "balanced",
+    }))) as { guidance: { mode: string } };
+    forged.guidance.mode = mode;
+    const out = await throttle().throttleGuidance({ decision: forged as unknown as ReadDecision, sessionId: "s1" })
+      .catch(() => null);
+    expect(out?.action === "block" || out?.throttle === "BLOCKING").toBe(false);
   });
 });

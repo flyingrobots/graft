@@ -24,6 +24,7 @@ export const THROTTLE_CODES = [
   "ALREADY_REMINDED",
   "SESSION_CAP",
   "NOT_ELIGIBLE",
+  "BLOCKING",
   "STATE_QUARANTINED",
   "STATE_UNAVAILABLE",
 ] as const;
@@ -32,7 +33,7 @@ export type ThrottleCode = (typeof THROTTLE_CODES)[number];
 export interface ThrottledGuidance {
   readonly layer: "guidance";
   readonly mode: GuidanceMode;
-  readonly action: "none" | "remind";
+  readonly action: "none" | "remind" | "block";
   readonly throttle: ThrottleCode;
 }
 
@@ -77,7 +78,7 @@ function isSessionState(value: unknown): value is SessionState {
   );
 }
 
-function result(mode: GuidanceMode, action: "none" | "remind", throttle: ThrottleCode): ThrottledGuidance {
+function result(mode: GuidanceMode, action: ThrottledGuidance["action"], throttle: ThrottleCode): ThrottledGuidance {
   return Object.freeze({ layer: "guidance", mode, action, throttle });
 }
 
@@ -94,9 +95,12 @@ export const ThrottledGuidanceSchema = hasOwnShape.pipe(
   z.strictObject({
     layer: z.literal("guidance"),
     mode: z.enum(GUIDANCE_MODES),
-    action: z.enum(["none", "remind"]),
+    action: z.enum(["none", "remind", "block"]),
     throttle: z.enum(THROTTLE_CODES),
-  }),
+  }).refine(
+    (g) => (g.action === "block") === (g.throttle === "BLOCKING"),
+    "block and BLOCKING go together",
+  ),
 );
 
 function recordPath(sessionId: string): string {
@@ -118,6 +122,12 @@ export function createAdvisoryThrottle(options: AdvisoryThrottleOptions): Adviso
       if (/\p{Surrogate}/u.test(sessionId)) throw new TypeError("sessionId must be well-formed Unicode");
       const decision = ReadDecisionSchema.parse(input.decision);
       const guidance = decision.guidance;
+      // A block is policy, not a reminder: never throttled, never state-dependent.
+      // Defense in depth: off and advisory never block, whatever the decision claims.
+      if (guidance?.action === "block" && guidance.mode !== "balanced") {
+        return result(guidance.mode, "none", "NOT_ELIGIBLE");
+      }
+      if (guidance?.action === "block") return result(guidance.mode, "block", "BLOCKING");
       const reason = decision.governance?.reason;
       if (guidance?.action !== "remind" || reason === undefined) {
         return result(guidance?.mode ?? "off", "none", "NOT_ELIGIBLE");

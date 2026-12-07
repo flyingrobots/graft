@@ -127,6 +127,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   on quarantine and must match their key. Internal modules only; no public
   tool.
 
+- **Balanced hook mode (internal, G10.3)**: the policy-decision API gains a
+  `balanced` guidance mode. When governance projects a read to an outline
+  (line, session-depth or budget cap), guidance now blocks it
+  (`action: "block"`, `blockedBy: "guidance"`) because `safe_read` is the safe
+  alternative. Cheap reads stay native, refusals stay with governance (guidance
+  only reminds), and authorization denial still comes first. `off` and
+  `advisory` never block. `throttleGuidance` never throttles or caps a block
+  and never reads state for it (`BLOCKING`), so a store failure cannot turn a
+  block into an allow. This is a decision for instrumented clients, not
+  OS-level enforcement. The hooks are not wired to it yet. Internal module only.
+
 - **Advisory reminder throttle (internal, G10.2)**: `createAdvisoryThrottle`
   rate-limits G10.1 advisory guidance. An eligible outline or refusal reminds
   once per session and governance reason, up to a per-session cap (default 5),
