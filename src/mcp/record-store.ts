@@ -67,6 +67,11 @@ export interface RecordStore {
     relPath: string,
     options: { readonly expectedGeneration: number; readonly expectedDigest?: string | undefined },
   ): Promise<{ readonly status: "removed" | "absent" }>;
+  /**
+   * Run `body` while holding the owner-token lock of `relPath` (the same lock its
+   * writes take). Not reentrant: `body` must not write `relPath` itself.
+   */
+  withLock<R>(relPath: string, body: () => Promise<R>): Promise<R>;
   /** Move a record aside under its lock, keeping the bytes. Absent records report absent. */
   quarantine(relPath: string, reason: string): Promise<RecordReadResult<never>>;
 }
@@ -303,6 +308,12 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
         if (again.status !== "invalid") return again;
         return quarantine(file, again.reason);
       }));
+    },
+
+    async withLock(relPath, body) {
+      const { file, parts } = resolveRecord(relPath);
+      await ensureParents(file, parts);
+      return withLock(file, body);
     },
 
     async findQuarantine(relPath) {

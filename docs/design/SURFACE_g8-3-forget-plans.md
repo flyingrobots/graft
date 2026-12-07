@@ -66,7 +66,13 @@ exclusion policy.
   (`allowed` or `excluded`), `generations`, `digests`, `fingerprints`. A change of
   exclusion posture makes the plan stale, so the reviewed disclosure stays true;
   posture is read again after the fence write (refusing before any deletion) and
-  on recovery (quarantining instead of finishing). Unreadable records and failed
+  on recovery (quarantining instead of finishing). Exclusion changes and forget
+  are serialized on one per-workspace posture lock
+  (`exclusions/posture/<workspaceId>.json`, the record store's owner-token lock):
+  `exclude`/`include` hold it for the change, and forget commit and recovery hold
+  it from the posture recheck through the last deletion, so an include for the
+  workspace waits until the reviewed set is gone. Lock order is the posture lock,
+  then record locks. Unreadable records and failed
   directory listings are classified by category: they block only a selected
   category, and an unselected one discloses them in `retainedArtifacts` (a failed
   listing as `<category>/unlisted`). A plan past the commit parser's node bound

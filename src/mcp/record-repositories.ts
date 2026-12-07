@@ -122,6 +122,16 @@ export class ExclusionRegistryQuarantinedError extends Error {
 }
 
 const EXCLUSION_PATH = "exclusions/workspaces.json";
+
+/**
+ * The per-workspace posture lock. Exclusion changes for a workspace and forget's
+ * posture recheck and deletions hold it, so an include cannot take effect while a
+ * forget that reviewed the excluded posture is deleting. Lock order: this lock,
+ * then any record lock; never the reverse.
+ */
+export function exclusionPostureLockPath(workspaceId: string): string {
+  return `exclusions/posture/${typedId("workspace", workspaceId)}.json`;
+}
 const EXCLUSION_RETRIES = 50;
 
 function isExclusionRegistry(value: unknown): value is ExclusionRegistry {
@@ -270,8 +280,8 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
           ...(options?.quarantine === undefined ? {} : { quarantine: options.quarantine }),
         });
       },
-      exclude: (id, options) => changeExclusions(id, true, options),
-      include: (id, options) => changeExclusions(id, false, options),
+      exclude: async (id, options) => store.withLock(exclusionPostureLockPath(id), () => changeExclusions(id, true, options)),
+      include: async (id, options) => store.withLock(exclusionPostureLockPath(id), () => changeExclusions(id, false, options)),
     },
   };
 }

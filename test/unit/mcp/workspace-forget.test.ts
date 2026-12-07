@@ -593,7 +593,13 @@ describe("workspace forget plans", () => {
       await store.write(`workspaces/${WS}/history-bindings/${HB}.json`, { workspaceId: WS, historyBindingId: HB, historyStoreId: HS, lifecycle: "active" }, { expectedGeneration: 1 });
       await repos.exclusions.exclude(WS);
       const removals: string[] = [];
-      const f = forgetter({ hooks: { beforeFenceBump: () => repos.exclusions.include(WS), beforeRemove: (t) => { removals.push(t); } } });
+      // A writer that bypasses the posture lock: the post-fence recheck still refuses.
+      const bypassInclude = async (): Promise<void> => {
+        const cur = await store.read("exclusions/workspaces.json", (v): v is unknown => true);
+        if (cur.status !== "ok") throw new Error("expected exclusions");
+        await store.write("exclusions/workspaces.json", { excludedWorkspaceIds: [] }, { expectedGeneration: cur.generation });
+      };
+      const f = forgetter({ hooks: { beforeFenceBump: bypassInclude, beforeRemove: (t) => { removals.push(t); } } });
       const p = await plan(f);
       expect(p.preconditions["exclusion"]).toBe("excluded");
       const r = await f.commit({ plan: p, idempotencyKey: "k" });
@@ -603,15 +609,48 @@ describe("workspace forget plans", () => {
       expect(exists("workspaces", WS, "metadata.json")).toBe(true);
     });
 
+    it("an include attempted mid-deletion takes effect only after the reviewed binding is gone", async () => {
+      const binding = `history/${HB}/binding`;
+      const bindingFile = ["workspaces", WS, "history-bindings", `${HB}.json`];
+      await store.write(`workspaces/${WS}/history-bindings/${HB}.json`, { workspaceId: WS, historyBindingId: HB, historyStoreId: HS, lifecycle: "active" }, { expectedGeneration: 1 });
+      await repos.exclusions.exclude(WS);
+      let includeReturned = false;
+      let bindingPresentWhenIncludeReturned: boolean | undefined;
+      let include: Promise<void> | undefined;
+      const f = forgetter({
+        hooks: {
+          beforeRemove: async (t) => {
+            if (t !== `history/${HB}/claim/${HS}`) return;
+            // Mid-deletion: start an include and give it ample time to finish if it is not blocked.
+            include = repos.exclusions.include(WS).then(() => {
+              includeReturned = true;
+              bindingPresentWhenIncludeReturned = exists(...bindingFile);
+            });
+            await new Promise((r) => setTimeout(r, 200));
+            expect(includeReturned).toBe(false);
+          },
+        },
+      });
+      const r = await f.commit({ plan: await plan(f), idempotencyKey: "k" });
+      expect(r).toMatchObject({ status: "committed" });
+      if (r.status !== "committed") throw new Error("expected commit");
+      expect(r.deleted).toContain(binding);
+      await include;
+      expect(includeReturned).toBe(true);
+      expect(bindingPresentWhenIncludeReturned).toBe(false);
+      expect(await createExclusionPolicy(repos).status({ workspaceId: WS })).not.toBe("excluded");
+    });
+
     it("recovery does not delete when the workspace was included after the fence bump", async () => {
       await store.write(`workspaces/${WS}/history-bindings/${HB}.json`, { workspaceId: WS, historyBindingId: HB, historyStoreId: HS, lifecycle: "active" }, { expectedGeneration: 1 });
       await repos.exclusions.exclude(WS);
       const f = forgetter({
         journalStore: crashingStore(2),
-        hooks: { afterFenceBump: async () => { await repos.exclusions.include(WS); throw new Error("simulated crash"); } },
+        hooks: { afterFenceBump: () => { throw new Error("simulated crash"); } },
       });
       const p = await plan(f);
       await expect(f.commit({ plan: p, idempotencyKey: "k" })).rejects.toThrow("simulated crash");
+      await repos.exclusions.include(WS);
       const report = await forgetter().reconcile();
       expect(report.committed).toEqual([]);
       expect(exists("workspaces", WS, "history-bindings", `${HB}.json`)).toBe(true);

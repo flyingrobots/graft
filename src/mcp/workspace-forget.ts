@@ -14,7 +14,7 @@ import { guardedCommit, type Observation } from "../contracts/operation-precondi
 import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
 import { createMutationJournal, type ProbeOutcome, type RefusalReason } from "./mutation-journal.js";
 import { plainCopy, planFromPlain, type ExecutorInput, type ExecutorOutcome, type OperationExecutor } from "./operation-commit.js";
-import { createRecordRepositories, ExclusionRegistryQuarantinedError } from "./record-repositories.js";
+import { createRecordRepositories, exclusionPostureLockPath, ExclusionRegistryQuarantinedError } from "./record-repositories.js";
 import {
   RecordGenerationConflictError,
   RecordQuarantinedError,
@@ -718,7 +718,9 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         fence: { resource: fenceRel, generation: shape.fenceGeneration },
         subject,
         apply: async (ctx) => {
-          const guarded = await guardedCommit(planned, () => observePlan(shape), async () => {
+          // Hold the posture lock from the recheck through the last deletion: an include
+          // or exclude for this workspace waits until the reviewed set is gone.
+          const guarded = await store.withLock(exclusionPostureLockPath(ws), () => guardedCommit(planned, () => observePlan(shape), async () => {
             await hooks?.beforeFenceBump?.();
             await store.write(
               fenceRel,
@@ -734,7 +736,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
               throw new StalePlanSignal("exclusion posture changed after review");
             }
             return removeReviewed(ws, subject, true);
-          }, now());
+          }, now()));
           if (!guarded.ok) {
             stale = guarded.changed;
             throw new StalePlanSignal("stale plan");
@@ -810,9 +812,12 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         for (const t of subject.targets) {
           try { specFor(ws, t); } catch { return { outcome: "indeterminate" }; }
         }
-        // The posture may have changed between our fence bump and the crash; never finish then.
-        if ((await exclusionOf(ws)) !== subject.exclusion) return { outcome: "indeterminate" };
-        return { outcome: "applied", result: await removeReviewed(ws, subject, false) };
+        // The posture may have changed between our fence bump and the crash; never finish
+        // then. Recheck and delete under the posture lock, as commit does.
+        return store.withLock(exclusionPostureLockPath(ws), async (): Promise<ProbeOutcome> => {
+          if ((await exclusionOf(ws)) !== subject.exclusion) return { outcome: "indeterminate" };
+          return { outcome: "applied", result: await removeReviewed(ws, subject, false) };
+        });
       });
     },
   };
