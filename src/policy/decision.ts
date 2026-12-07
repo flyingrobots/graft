@@ -156,4 +156,7 @@ export const ReadDecisionSchema = z.strictObject({
 }).refine(
   (d) => (d.blockedBy === "guidance") === (d.guidance?.action === "block" && d.governance?.projection !== "refused"),
   "blockedBy guidance must match a blocking guidance action",
+).refine(
+  (d) => d.guidance?.action !== "block" || d.guidance.mode === "balanced",
+  "a guidance block requires balanced mode",
 );

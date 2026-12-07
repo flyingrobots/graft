@@ -210,4 +210,14 @@ describe("ThrottledGuidanceSchema", () => {
     expect(Object.isFrozen(r)).toBe(true);
     expect(ThrottledGuidanceSchema.safeParse(r).success).toBe(true);
   });
+
+  it.each(["off", "advisory"] as const)("never blocks on a hand-built guidance block in %s mode", async (mode) => {
+    const forged = JSON.parse(JSON.stringify(decideRead({
+      path: "/work/repo/src/a.ts", cwd: CWD, authorizedRoots: [CWD], lines: 5000, bytes: 400_000, mode: "balanced",
+    }))) as { guidance: { mode: string } };
+    forged.guidance.mode = mode;
+    const out = await throttle().throttleGuidance({ decision: forged as unknown as ReadDecision, sessionId: "s1" })
+      .catch(() => null);
+    expect(out?.action === "block" || out?.throttle === "BLOCKING").toBe(false);
+  });
 });

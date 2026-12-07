@@ -81,6 +81,23 @@ describe("balanced mode guidance", () => {
     expect(ReadDecisionSchema.safeParse(d).success).toBe(false);
   });
 
+  it.each(["off", "advisory"] as const)("rejects a hand-built guidance block in %s mode", (mode) => {
+    const d = JSON.parse(JSON.stringify(decideRead(input({ lines: 5000 })))) as {
+      guidance: { mode: string };
+    };
+    d.guidance.mode = mode;
+    expect(d.guidance).toMatchObject({ action: "block" });
+    expect(ReadDecisionSchema.safeParse(d).success).toBe(false);
+  });
+
+  it("keeps authorization blocks valid in every mode", () => {
+    for (const mode of ["off", "advisory", "balanced"] as const) {
+      const d = decideRead(input({ mode, path: "relative/a.ts" }));
+      expect(d.blockedBy).toBe("authorization");
+      expect(ReadDecisionSchema.safeParse(d).success).toBe(true);
+    }
+  });
+
   it("returns frozen results", () => {
     const d = decideRead(input({ lines: 5000 }));
     expect(Object.isFrozen(d)).toBe(true);
