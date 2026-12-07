@@ -16,7 +16,7 @@ import { repoLocalBindingPath } from "../../../src/mcp/repo-local-init.js";
 
 const PROVIDER = { kind: "echo-native", adapter: "echo" } as const;
 const NOW = "2026-12-06T00:00:00.000Z";
-const fastClock = { nowNs: (): bigint => BigInt(Date.now() + 60_000) * 1_000_000n, sleep: async (): Promise<void> => undefined };
+const fastClock = { nowNs: (): bigint => BigInt(Date.now() + 60_000) * 1_000_000n, sleep: (): Promise<void> => Promise.resolve() };
 
 describe("repo-local portable attachment validation", () => {
   let tmp: string;
@@ -113,7 +113,7 @@ describe("repo-local portable attachment validation", () => {
       ["an unconfirmed incarnation", () => seedIncarnation("suspect"), {}, "INCARNATION_NOT_CONFIRMED"],
       ["an unknown incarnation", () => seedIncarnation("unknown"), {}, "INCARNATION_NOT_CONFIRMED"],
       ["a replaced incarnation", () => seedIncarnation("replaced"), {}, "INCARNATION_NOT_CONFIRMED"],
-      ["an absent incarnation", async () => undefined, {}, "INCARNATION_NOT_CONFIRMED"],
+      ["an absent incarnation", () => Promise.resolve(), {}, "INCARNATION_NOT_CONFIRMED"],
       ["an incarnation for another root", () => seedIncarnation("confirmed", { evidence: { canonicalRoot: path.join(tmp, "elsewhere") } }), {}, "INCARNATION_ROOT_MISMATCH"],
       ["a different expected store id", () => seedIncarnation(), { expectedHistoryStoreId: generateTypedId("historyStore") }, "STORE_ID_MISMATCH"],
     ];
@@ -146,9 +146,9 @@ describe("repo-local portable attachment validation", () => {
     });
 
     const plantings: readonly (readonly [string, () => void])[] = [
-      ["a symlink in the store", () => fs.symlinkSync(tmp, path.join(provider(), "link"))],
+      ["a symlink in the store", () => { fs.symlinkSync(tmp, path.join(provider(), "link")); }],
       ["a FIFO in the store", () => { execFileSync("mkfifo", [path.join(provider(), "pipe")]); }],
-      ["a hard-linked file in the store", () => fs.linkSync(path.join(provider(), "data.bin"), path.join(tmp, "alias"))],
+      ["a hard-linked file in the store", () => { fs.linkSync(path.join(provider(), "data.bin"), path.join(tmp, "alias")); }],
       ["a symlinked provider directory", () => {
         const real = path.join(tmp, "real-provider");
         fs.renameSync(provider(), real);
@@ -181,8 +181,14 @@ describe("repo-local portable attachment validation", () => {
   });
 
   describe("authorization", () => {
-    it("refuses callers without relink on the workspace and the claimed binding, revealing nothing", async () => {
+    it("does not read the store for a caller with no authority at all", async () => {
       plantClone({ ...manifestOf(), extra: true });
+      const bare = sessions.issue({ roots: [repo], ttlMs: 3_600_000 });
+      expect(await service().attach(request({ credential: bare.credential }))).toEqual({ status: "refused", reason: "NOT_AUTHORIZED" });
+    });
+
+    it("refuses callers without relink on the workspace and the claimed binding, revealing nothing", async () => {
+      plantClone();
       const bare = sessions.issue({ roots: [repo], ttlMs: 3_600_000 });
       const other = sessions.issue({ roots: [repo], ttlMs: 3_600_000 });
       grant(caps, other.grantId, [generateTypedId("historyBinding")]);
@@ -196,10 +202,11 @@ describe("repo-local portable attachment validation", () => {
     });
 
     it("re-checks authorization before a refusal that reveals store state", async () => {
-      plantClone({ ...manifestOf(), extra: true });
+      plantClone();
       await seedIncarnation();
       const svc = service({ afterClaims: () => { sessions.revoke(grantId); } });
-      expect(await svc.attach(request())).toEqual({ status: "refused", reason: "NOT_AUTHORIZED" });
+      const wrongId = request({ expectedHistoryStoreId: generateTypedId("historyStore") });
+      expect(await svc.attach(wrongId)).toEqual({ status: "refused", reason: "NOT_AUTHORIZED" });
     });
 
     it("refuses a grant revoked before the write", async () => {
@@ -251,7 +258,7 @@ describe("repo-local portable attachment validation", () => {
       plantClone();
       const dir = path.join(home, "workspaces", ws, "incarnations", inc);
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, "metadata.json"), "{corrupt");
+      fs.writeFileSync(path.join(dir, "metadata.json"), "{corrupt", { mode: 0o600 });
       const before = snapshotHome();
       expect(await service().validate(request())).toEqual({ status: "refused", reason: "INCARNATION_NOT_CONFIRMED" });
       expect(snapshotHome()).toEqual(before);
@@ -272,7 +279,7 @@ describe("repo-local portable attachment validation", () => {
       fs.writeFileSync(at, JSON.stringify({
         schemaVersion: 1, generation: 1,
         data: { schemaVersion: 1, workspaceId: ws, historyBindingId: hb, historyStoreId: hs, storage: "repo-local", provider: { ...PROVIDER }, ...over },
-      }));
+      }), { mode: 0o600 });
     };
     it("refuses a binding that maps another store", async () => {
       plantClone();
@@ -324,6 +331,28 @@ describe("repo-local portable attachment validation", () => {
           const got = await records.get(ws, inc);
           if (got.status !== "ok") throw new Error("seed missing");
           await records.transition(ws, inc, "replaced", { expectedGeneration: got.generation, reason: "swap" });
+        },
+      });
+      expect(await svc.attach(request())).toEqual({ status: "refused", reason: "INCARNATION_CHANGED" });
+    });
+
+    it("does not report attached when the store changes after the write, and leaves the inert record", async () => {
+      plantClone();
+      await seedIncarnation();
+      const svc = service({ afterWrite: () => { fs.writeFileSync(path.join(provider(), "data.bin"), "tampered"); } });
+      expect(await svc.attach(request())).toEqual({ status: "refused", reason: "STORE_CHANGED" });
+      expect(fs.existsSync(bindingFile())).toBe(true);
+    });
+
+    it("does not report attached when the incarnation leaves confirmed after the write", async () => {
+      plantClone();
+      await seedIncarnation();
+      const records = createIncarnationRecords({ root: home });
+      const svc = service({
+        afterWrite: async () => {
+          const got = await records.get(ws, inc);
+          if (got.status !== "ok") throw new Error("seed missing");
+          await records.transition(ws, inc, "suspect", { expectedGeneration: got.generation, reason: "weak" });
         },
       });
       expect(await svc.attach(request())).toEqual({ status: "refused", reason: "INCARNATION_CHANGED" });
