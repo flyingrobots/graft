@@ -53,6 +53,14 @@ export interface HostRequest {
   readonly occurrence?: unknown;
 }
 
+/** An admitted read-only session: a fresh named projection, never a strand (B1' T13a). */
+export interface SessionAdmission {
+  readonly outcome: "admitted";
+  readonly sessionId: string;
+  readonly mode: "read-only";
+  readonly repositoryId: string;
+}
+
 export type HostFrame = Record<string, unknown>;
 
 export interface HostSupervisorOptions {
@@ -172,9 +180,9 @@ class RunningHost {
     }
   }
 
-  /** A refusal built here for a request that must not reach the host; `unauthorized` is the only one. */
-  refusal(): HostFrame {
-    return { protocol: "graft-echo-host/1", requestId: this.nextId++, stage: "refused", final: true, code: "unauthorized", body: {} };
+  /** A refusal built here for a request that must not reach the host. */
+  refusal(code: "unauthorized" | "unsupported" | "malformed" = "unauthorized"): HostFrame {
+    return { protocol: "graft-echo-host/1", requestId: this.nextId++, stage: "refused", final: true, code, body: {} };
   }
 
   send(request: HostRequest): Promise<HostFrame> {
@@ -244,6 +252,23 @@ export class HostSupervisor {
    */
   async indexerRequest(target: string, request: HostRequest): Promise<HostFrame> {
     return this.runningHost(target).send(request);
+  }
+
+  /**
+   * Session admission (B1' T13a). Decided here, never sent to the host, so no
+   * strand can be allocated: `{ mode: "read-only" }` is admitted; any
+   * divergent-context allocation is refused `unsupported` on this pin (the
+   * 65th like the first); anything else is refused `malformed`. The result is
+   * a fresh projection and nothing of the request is echoed.
+   */
+  admitSession(target: string, request: unknown): SessionAdmission | HostFrame {
+    const host = this.runningHost(target);
+    const snapshot = snapshotPlain(request);
+    const keys = snapshot === null ? [] : Object.keys(snapshot);
+    const mode = snapshot === null ? undefined : snapshot["mode"];
+    if (mode === "divergent") return host.refusal("unsupported");
+    if (mode !== "read-only" || keys.length !== 1) return host.refusal("malformed");
+    return { outcome: "admitted", sessionId: randomUUID(), mode: "read-only", repositoryId: host.entry.repositoryId };
   }
 
   private runningHost(target: string): RunningHost {

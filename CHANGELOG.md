@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Read-only session admission (internal, B1' T13a, #388)**:
+  `HostSupervisor.admitSession` admits `{ mode: "read-only" }` without
+  allocating a strand: the decision is made in the daemon and nothing is sent
+  to the host. Every divergent-context allocation is refused `unsupported`,
+  the 65th like the first, because the host never reaches the pin's
+  fork-capacity refusal; any other shape is refused `malformed`. The result is
+  a fresh named projection. Lazy strands and typed `exhausted` are T13b. No
+  public tool.
+
 - **Scoped status and list on the daemon route (#493)**: `startDaemonServer`
   accepts a host-supplied `scopedControlPlane` (`ControlPlaneDisclosure`) and
   then serves `POST /control/v1/status` and `POST /control/v1/list` on its
