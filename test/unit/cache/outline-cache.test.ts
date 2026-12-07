@@ -277,7 +277,7 @@ describe("outline cache (G4.4)", () => {
     await cache.put(w.docs.credential, w.docsView, w.request(), OUTLINE);
     const first = await cache.get(w.docs.credential, w.docsView, w.request());
     if (!first.ok || first.status !== "hit") throw new Error("expected hit");
-    (first.outline as { name: string }[])[0]!.name = "tampered";
+    (first.outline as unknown as { name: string }[])[0]!.name = "tampered";
     expect(await cache.get(w.docs.credential, w.docsView, w.request())).toMatchObject({ status: "hit", ...OUTLINE });
   });
 

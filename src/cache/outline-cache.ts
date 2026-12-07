@@ -267,7 +267,6 @@ function parseStored(stored: { readonly envelope: unknown; readonly payload: unk
   const outline = outlineOf({ outline: payload["outline"], jumpTable: payload["jumpTable"], partial: payload["partial"] });
   if (parser === null || outline === null) return null;
   const t = transformOf(parser);
-  if (envelope.envelope.transform.name !== t.name || envelope.envelope.transform.version !== t.version) return null;
   if (!checkArtifactAttach(envelope.envelope, { ...context, transform: t }).ok) return null;
   return { parser, ...outline };
 }
