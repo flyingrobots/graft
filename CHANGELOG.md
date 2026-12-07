@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Exclusion matching and precedence (internal, G8.1)**:
+  `createExclusionPolicy` decides each operation for a workspace location in
+  the exclusion registry. An excluded workspace and every view or history
+  binding under it block cache reads, historical queries, durable writes,
+  background maintenance and automatic prune with `WORKSPACE_EXCLUDED`, and
+  still allow ephemeral reads, status, planning and explicit deletion. An
+  unreadable registry blocks with `EXCLUSION_UNREADABLE`, and an unknown
+  operation is blocked. `createPolicyCache` takes an optional `exclusions`
+  policy (excluded: miss or refusal, re-checked after the artifact is read),
+  and session-bound maintenance always enforces it on open and update, with a
+  re-check before history changes. Exclusion deletes nothing and `close` stays
+  allowed. No public tool; include/exclude plans are G8.2.
+
 - **PDF page provenance (internal, G11.3)**: `projectPageProvenance` turns a
   G11.2 conversion into a page map (1-based pages with UTF-16 offsets into the
   converter text), `[graft:page N]` markers in a reading-aid text, coverage
