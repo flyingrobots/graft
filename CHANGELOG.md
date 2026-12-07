@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Workspace-routed `read_range` (internal, G3.5)**: `readRangeThroughWorkspaceView`
+  returns a bounded 1-based line range of one file beneath a `workspace-read`
+  view, through the same opener, policy, incarnation and receipt gates as the
+  routed `safe_read` and `file_outline` (receipt rule `workspace-routed-range`).
+  The range is validated before anything is opened (safe integers, start at
+  least 1, end not before start, start within the file), is capped at 250 lines
+  and clipped at end of file, and is cut from the same observed bytes as its
+  basis digest. A second observation confirms the bytes; a rewritten file is
+  reported `stable: false` with no content and no basis. Refused, missing and
+  non-UTF-8 paths carry only a reason. The result is a fresh plain-data
+  projection checked by a strict closed-shape guard. Authorization is decided
+  before any range refusal is revealed. Nothing is cached or written to the
+  target. No public tool wiring yet.
+
 - **Cache inspection (internal, G4.9)**: `createCacheInspector` gives an
   authorized, redacted, read-only view of the durable derived cache.
   `inspectView` (any `workspace-read` grant on that view) reports only that
