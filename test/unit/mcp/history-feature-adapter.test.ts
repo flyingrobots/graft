@@ -4,7 +4,6 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateTypedId } from "../../../src/identity/id-codec.js";
 import { getMcpOutputSchema } from "../../../src/contracts/output-schemas.js";
-import type { McpToolName } from "../../../src/contracts/capabilities.js";
 import { createHistoryBindingService, type HistoryBindingInput, type HistoryCoverage } from "../../../src/mcp/history-binding.js";
 import { createBindingSelector, type BindingSelector } from "../../../src/mcp/history-binding-selection.js";
 import { guardHistoryFeature, type HistoryFeatureSource } from "../../../src/mcp/history-feature-adapter.js";
@@ -86,10 +85,13 @@ describe("historical feature adapters", () => {
   ];
 
   const validates = (tool: ToolDefinition, body: Record<string, unknown>): boolean => {
-    const schema = getMcpOutputSchema(tool.name) as unknown as { options?: { omit(k: object): { safeParse(v: unknown): { success: boolean } } }[]; omit?: (k: object) => { safeParse(v: unknown): { success: boolean } } };
-    const drop = { _schema: true, _receipt: true, _workspace: true, tripwire: true };
-    const options = schema.options ?? [schema as { omit(k: object): { safeParse(v: unknown): { success: boolean } } }];
-    return options.some((o) => o.omit(drop).safeParse(body).success);
+    type Obj = { shape: Record<string, unknown>; omit(k: object): { safeParse(v: unknown): { success: boolean } } };
+    const schema = getMcpOutputSchema(tool.name) as unknown as { options?: Obj[] } & Obj;
+    const common = ["_schema", "_receipt", "_workspace", "tripwire"];
+    return (schema.options ?? [schema]).some((o) => {
+      const drop = Object.fromEntries(common.filter((k) => k in o.shape).map((k) => [k, true]));
+      return o.omit(drop).safeParse(body).success;
+    });
   };
 
   it("refuses a docs-only binding for dead-symbols and never runs the reader", async () => {
