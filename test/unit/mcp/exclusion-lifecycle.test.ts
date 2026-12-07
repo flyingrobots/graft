@@ -42,9 +42,9 @@ describe("include and exclude plans", () => {
     } = {},
   ): ExclusionLifecycle => createExclusionLifecycle({ root: home, now: () => clock, ...extra });
 
-  const trackPlan = (): OperationPlan => {
+  const trackPlan = (workspaceId = ws): OperationPlan => {
     const r = buildOperationPlan({
-      operation: "track", workspaceId: ws, incarnationId: inc,
+      operation: "track", workspaceId, incarnationId: inc,
       createdAt: "2026-06-19T00:00:00.000Z", expiresAt: "2026-06-19T01:00:00.000Z",
       preconditions: {},
       effects: { targets: ["docs/"], writeTargets: ["docs/"], targetRepoMutation: false, retainedArtifacts: [] },
@@ -56,7 +56,7 @@ describe("include and exclude plans", () => {
 
   const activation = (workspaceId = ws): ActivationInput => ({
     idempotencyKey: `act-${generateTypedId("historyBinding")}`,
-    plan: trackPlan(),
+    plan: trackPlan(workspaceId),
     maintenanceMode: "session-bound",
     binding: {
       historyBindingId: generateTypedId("historyBinding"),
@@ -82,7 +82,7 @@ describe("include and exclude plans", () => {
   const bindingFile = (id: string, workspaceId = ws): string =>
     path.join(home, "workspaces", workspaceId, "history-bindings", `${id}.json`);
   const readBinding = (id: string): Record<string, unknown> =>
-    JSON.parse(fs.readFileSync(bindingFile(id), "utf8")) as Record<string, unknown>;
+    (JSON.parse(fs.readFileSync(bindingFile(id), "utf8")) as { data: Record<string, unknown> }).data;
   const registryFile = (): string => path.join(home, "exclusions", "workspaces.json");
   const excluded = async (): Promise<readonly string[]> => {
     const r = await repos().exclusions.get();
@@ -178,7 +178,7 @@ describe("include and exclude plans", () => {
       const l = lifecycle();
       await l.commit({ plan: await plannedExclude(l), idempotencyKey: "k" });
       expect(readBinding(mine)["lifecycle"]).toBe("paused");
-      expect(JSON.parse(fs.readFileSync(bindingFile(theirs, otherWs), "utf8")) as Record<string, unknown>).toMatchObject({ lifecycle: "active" });
+      expect((JSON.parse(fs.readFileSync(bindingFile(theirs, otherWs), "utf8")) as { data: unknown }).data).toMatchObject({ lifecycle: "active" });
       expect(await excluded()).toEqual([ws]);
     });
   });
@@ -284,7 +284,8 @@ describe("include and exclude plans", () => {
       const l = lifecycle();
       const plan = await plannedExclude(l);
       await repos().exclusions.exclude(otherWs);
-      expect(await l.commit({ plan, idempotencyKey: "k" })).toMatchObject({ status: "refused", reason: "OPERATION_PLAN_STALE" });
+      // The registry is the fence, so any registry change stales a plan reviewed before it.
+      expect(await l.commit({ plan, idempotencyKey: "k" })).toMatchObject({ status: "refused", reason: "FENCE_STALE" });
       expect(await excluded()).toEqual([otherWs]);
     });
 
@@ -378,7 +379,7 @@ describe("include and exclude plans", () => {
   describe("fail closed", () => {
     it("refuses to plan on a corrupt registry and leaves it in place", async () => {
       fs.mkdirSync(path.dirname(registryFile()), { recursive: true });
-      fs.writeFileSync(registryFile(), "{ not json");
+      fs.writeFileSync(registryFile(), "{ not json", { mode: 0o600 });
       const before = snapshot();
       expect(await lifecycle().planExclude({ workspaceId: ws, incarnationId: inc })).toEqual({ status: "refused", reason: "EXCLUSION_UNREADABLE" });
       expect(await lifecycle().planInclude({ workspaceId: ws, incarnationId: inc })).toEqual({ status: "refused", reason: "EXCLUSION_UNREADABLE" });
@@ -411,7 +412,7 @@ describe("include and exclude plans", () => {
       const l = lifecycle();
       const plan = await plannedExclude(l);
       fs.mkdirSync(path.dirname(registryFile()), { recursive: true });
-      fs.writeFileSync(registryFile(), "[]");
+      fs.writeFileSync(registryFile(), "[]", { mode: 0o600 });
       const out = await l.commit({ plan, idempotencyKey: "k" });
       expect(out).toMatchObject({ status: "refused" });
       expect(fs.readFileSync(registryFile(), "utf8")).toBe("[]");
