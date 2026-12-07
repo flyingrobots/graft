@@ -237,9 +237,15 @@ export class OperationExplainer {
         if (this.options.opened.resolve(grantId, scope.objectId) === null) return NOT_GRANTED;
         break;
       case "declared-workspace":
+        // No live resource backs a host-declared workspace: the only liveness
+        // check is the authenticated grant above, plus the receipt-to-grant binding.
         break;
     }
-    return { ok: true, explanation: project(held) };
+    try {
+      return { ok: true, explanation: project(held) };
+    } catch {
+      return NOT_GRANTED; // a malformed stored record fails closed
+    }
   }
 }
 

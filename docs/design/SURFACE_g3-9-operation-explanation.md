@@ -25,7 +25,11 @@ control-plane answer.
   grant is live. Forgetting or releasing the resource the receipt named (an
   opened handle released, a view no longer held) makes the explanation refuse.
 - Explanation reads the retained record and re-authorizes against live state.
-  It does not reconstruct from audit data.
+  It does not reconstruct from audit data. A host-declared workspace has no
+  live resource to re-check, so that scope is gated only by grant liveness and
+  the receipt-to-grant binding.
+- A stored record that fails closed-shape parsing explains nothing
+  (not-granted); it never throws.
 
 ## Decisions
 
