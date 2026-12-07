@@ -935,6 +935,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Mutation-journal test flake under load (#502)**: the "aborts a prepared
+  operation" test waited a fixed 20 ms for the prepare write, so under load
+  reconcile ran first and teardown removed the store under the pending
+  operation (ENOENT). The test now waits for the apply callback to be entered,
+  which happens only after the prepared record is durable. No production change.
+
 - **Rollback restore fence (internal, #473)**: `rollbackManagedStore` now
   journals `rolling-back` before restoring records, and opens refuse while it
   is in that state, so a crash mid-restore can no longer leave the store
