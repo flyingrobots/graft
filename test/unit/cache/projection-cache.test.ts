@@ -2,7 +2,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionGrantRegistry } from "../../../src/daemon/session-auth.js";
 import { ResourceCapabilityStore } from "../../../src/daemon/resource-capabilities.js";
 import { WorkspaceViewRegistry } from "../../../src/daemon/workspace-views.js";
@@ -18,6 +18,16 @@ import { buildProjectionEnvelope } from "../../../src/cache/projection-envelope.
 import { assertProjectionCacheShape, createProjectionCache } from "../../../src/cache/projection-cache.js";
 import { projectPageProvenance } from "../../../src/adapters/pdf-page-provenance.js";
 import type { PdfTextResult } from "../../../src/adapters/pdf-text-converter.js";
+
+const attach = vi.hoisted(() => ({ forceMismatch: false }));
+vi.mock("../../../src/cache/projection-envelope.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/cache/projection-envelope.js")>();
+  return {
+    ...actual,
+    checkProjectionAttach: (...a: Parameters<typeof actual.checkProjectionAttach>) =>
+      attach.forceMismatch ? { ok: false as const, reason: "converter-mismatch" as const } : actual.checkProjectionAttach(...a),
+  };
+});
 
 const START = Date.parse("2026-12-06T00:00:00.000Z");
 const SNAPSHOT = { fileIdentity: "dev1:ino9", size: 1234, mtimeNs: "1700000000123456789", sha256: null, stability: "stable" } as const;
@@ -198,6 +208,41 @@ describe("projection cache (G11.5)", () => {
     fs.writeFileSync(file, JSON.stringify(stored));
     const got = await cache.get(w.docs.credential, w.docsView, w.request());
     expect(got).toEqual({ ok: true, status: "quarantined" });
+  });
+
+  it("a record that parses under its key but fails the attach re-check is quarantined, not a miss", async () => {
+    const w = await world();
+    const cache = w.projection();
+    await cache.put(w.docs.credential, w.docsView, w.request(), provenance());
+    // Content addressing makes a well-formed disagreeing record unforgeable, so the re-check is forced to fail.
+    attach.forceMismatch = true;
+    const got = await cache.get(w.docs.credential, w.docsView, w.request());
+    assertProjectionCacheShape(got);
+    attach.forceMismatch = false;
+    expect(got).toEqual({ ok: true, status: "quarantined" });
+    expect(await cache.get(w.docs.credential, w.docsView, w.request())).toMatchObject({ status: "hit" });
+  });
+
+  it("a grant revoked while the store throws gets the authorization refusal, not the store error", async () => {
+    const w = await world();
+    const boom = new Error("store exploded");
+    const cache = createProjectionCache({
+      views: w.views,
+      cache: {
+        get: async () => { w.sessions.revoke(w.docs.grantId); throw boom; },
+        put: async () => { w.sessions.revoke(w.docs.grantId); throw boom; },
+      },
+    });
+    expect(await cache.get(w.docs.credential, w.docsView, w.request())).toEqual({ ok: false, reason: "revoked" });
+    const w2 = await world();
+    const cache2 = createProjectionCache({
+      views: w2.views,
+      cache: { get: async () => { throw boom; }, put: async () => { w2.sessions.revoke(w2.docs.grantId); throw boom; } },
+    });
+    expect(await cache2.put(w2.docs.credential, w2.docsView, w2.request(), provenance())).toEqual({ ok: false, reason: "revoked" });
+    const w3 = await world();
+    const live = createProjectionCache({ views: w3.views, cache: { get: async () => { throw boom; }, put: async () => { throw boom; } } });
+    await expect(live.get(w3.docs.credential, w3.docsView, w3.request())).rejects.toBe(boom);
   });
 
   it("concurrent puts of one projection create it once", async () => {
