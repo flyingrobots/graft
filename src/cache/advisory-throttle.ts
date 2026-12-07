@@ -124,7 +124,7 @@ export function createAdvisoryThrottle(options: AdvisoryThrottleOptions): Adviso
       const guidance = decision.guidance;
       // A block is policy, not a reminder: never throttled, never state-dependent.
       // Defense in depth: off and advisory never block, whatever the decision claims.
-      if (guidance?.action === "block" && guidance.mode !== "balanced") {
+      if (guidance?.action === "block" && guidance.mode !== "balanced" && guidance.mode !== "strict") {
         return result(guidance.mode, "none", "NOT_ELIGIBLE");
       }
       if (guidance?.action === "block") return result(guidance.mode, "block", "BLOCKING");

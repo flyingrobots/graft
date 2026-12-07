@@ -81,3 +81,30 @@ describe("balanced throttle", () => {
     expect(ThrottledGuidanceSchema.safeParse({ ...base, action: "remind", throttle: "BLOCKING" }).success).toBe(false);
   });
 });
+
+describe("strict throttle", () => {
+  it("blocks every repeat without touching state, even with a failing store", async () => {
+    const calls: string[] = [];
+    const store = {
+      ...createRecordStore({ root }),
+      read: () => {
+        calls.push("read");
+        return Promise.reject(new Error("disk"));
+      },
+    } as unknown as RecordStore;
+    const t = createAdvisoryThrottle({ root, store, maxPerSession: 0 });
+    for (let i = 0; i < 3; i += 1) {
+      const r = await t.throttleGuidance({ decision: decide({ mode: "strict", lines: 100, bytes: 4000 }), sessionId: "s1" });
+      expect(r).toMatchObject({ mode: "strict", action: "block", throttle: "BLOCKING" });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("never blocks off or advisory on the same read", async () => {
+    const t = createAdvisoryThrottle({ root });
+    for (const mode of ["off", "advisory"] as const) {
+      const r = await t.throttleGuidance({ decision: decide({ mode, lines: 100, bytes: 4000 }), sessionId: "s1" });
+      expect(r.action).not.toBe("block");
+    }
+  });
+});
