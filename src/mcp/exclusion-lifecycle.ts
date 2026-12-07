@@ -25,8 +25,6 @@ import {
 const DEFAULT_TTL_MS = 15 * 60 * 1000;
 const REGISTRY_FENCE = "exclusions/workspaces.json";
 const KEY_PREFIX = "exclusion-lifecycle/";
-const EXCLUSION_TARGET = /^exclusion\/(ws_[0-9a-f]{32})$/;
-const BINDING_TARGET = /^binding\/(hb_[0-9a-f]{32})$/;
 
 export type ExclusionPhase = "plan" | "commit" | "disclose";
 export type ExclusionKind = "exclude" | "include";
@@ -191,7 +189,7 @@ export function createExclusionLifecycle(options: ExclusionLifecycleOptions): Ex
   const bindings = createHistoryBindingService(repos, now);
 
   const authorized = async (workspaceId: string, phase: ExclusionPhase): Promise<boolean> =>
-    options.authorize === undefined ? true : (await options.authorize(workspaceId, phase)) === true;
+    options.authorize === undefined ? true : await options.authorize(workspaceId, phase);
 
   /** Read-only registry read: an unreadable registry is never treated as empty. */
   async function readRegistry(workspaceId: string): Promise<{ generation: number; excluded: boolean }> {
