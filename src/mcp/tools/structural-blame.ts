@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ToolDefinition, ToolHandler } from "../context.js";
 import { structuralBlameFromGraph } from "../../warp/warp-structural-blame.js";
+import { guardHistoryFeature } from "../history-feature-adapter.js";
 import { toJsonObject } from "../../operations/result-dto.js";
 
 export const structuralBlameTool: ToolDefinition = {
@@ -25,6 +26,8 @@ export const structuralBlameTool: ToolDefinition = {
 
       const symbolName = symbol.trim();
       const filePath = typeof rawPath === "string" ? rawPath : undefined;
+      const guard = await guardHistoryFeature(ctx.getHistoryFeatureSource?.(), "symbol-history");
+      if (guard.status === "refused") return ctx.respond("graft_blame", { ...guard.body });
       const warp = await ctx.getWarp();
 
       const blame = await structuralBlameFromGraph(
@@ -52,6 +55,7 @@ export const structuralBlameTool: ToolDefinition = {
           ...(v.startLine !== undefined ? { startLine: v.startLine } : {}),
           ...(v.endLine !== undefined ? { endLine: v.endLine } : {}),
         })),
+        ...(guard.status === "proceed" ? { historyEvidence: guard.evidence } : {}),
       }));
     };
   },

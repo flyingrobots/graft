@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ToolDefinition, ToolHandler } from "../context.js";
+import { guardHistoryFeature } from "../history-feature-adapter.js";
 
 export const deadSymbolsTool: ToolDefinition = {
   name: "graft_dead_symbols",
@@ -15,6 +16,8 @@ export const deadSymbolsTool: ToolDefinition = {
   createHandler(): ToolHandler {
     return async (args, ctx) => {
       const maxCommits = args["maxCommits"];
+      const guard = await guardHistoryFeature(ctx.getHistoryFeatureSource?.(), "dead-symbol");
+      if (guard.status === "refused") return ctx.respond("graft_dead_symbols", { ...guard.body });
       const reading = await ctx.getStructuralReadingPort().findDeadSymbols({
         ...(typeof maxCommits === "number" ? { maxCommits } : {}),
       });
@@ -38,6 +41,7 @@ export const deadSymbolsTool: ToolDefinition = {
       return ctx.respond("graft_dead_symbols", {
         ...(typeof maxCommits === "number" ? { maxCommits } : {}),
         symbols: sorted,
+        ...(guard.status === "proceed" ? { historyEvidence: guard.evidence } : {}),
         total: sorted.length,
         residualPosture: reading.residualPosture,
         ...(coverage !== undefined ? { currentTreeCoverage: coverage } : {}),
