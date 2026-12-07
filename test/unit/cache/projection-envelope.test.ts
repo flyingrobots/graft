@@ -63,8 +63,11 @@ function build(e: ProjectionExpectation): ProjectionEnvelope {
   return buildProjectionEnvelope(e);
 }
 
+// Tests mutate loosely typed JSON copies to forge stored records.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Loose = any;
 const PROSE = "The quick brown fox jumps over the lazy dog near the river bank.";
-function provenance(version = CONVERTER.version) {
+function provenance(version: string = CONVERTER.version) {
   const text = `${PROSE}\n\f`;
   const result = {
     outcome: "converted", convertedFormat: "text", text, pages: 1, textCoverage: "full", warnings: [],
@@ -121,27 +124,27 @@ describe("projection envelope shape", () => {
 });
 
 describe("projection envelope parsing", () => {
-  function forged(mutate: (copy: Record<string, any>) => void): unknown {
+  function forged(mutate: (copy: Loose) => void): unknown {
     const c = contexts();
-    const copy = JSON.parse(JSON.stringify(build(expectation(c.docsView, c.docsContext)))) as Record<string, any>;
+    const copy = JSON.parse(JSON.stringify(build(expectation(c.docsView, c.docsContext)))) as Loose;
     mutate(copy);
     return copy;
   }
 
-  it.each<[string, (copy: Record<string, any>) => void]>([
-    ["unknown top-level field", (x) => { x["extra"] = 1; }],
-    ["unknown nested converter field", (x) => { x["converter"]["extra"] = 1; }],
-    ["unknown options field", (x) => { x["options"]["extra"] = 1; }],
-    ["unknown limits field", (x) => { x["options"]["limits"]["extra"] = 1; }],
-    ["unknown artifact field", (x) => { x["artifact"]["extra"] = 1; }],
-    ["numeric workspace id", (x) => { x["artifact"]["workspaceId"] = 7; }],
-    ["wrong kind", (x) => { x["kind"] = "page-provenance"; }],
-    ["converter version changed without options digest", (x) => { x["converter"]["version"] = "9"; }],
-    ["options changed without digest", (x) => { x["options"]["limits"]["timeoutMs"] = 1; }],
-    ["options digest forged", (x) => { x["optionsDigest"] = `sha256:${"0".repeat(64)}`; }],
-    ["transform name changed", (x) => { x["artifact"]["transform"]["name"] = "tree-sitter-outline"; }],
-    ["two inputs", (x) => { x["artifact"]["inputs"].push({ ...x["artifact"]["inputs"][0], workspaceRelativePath: "docs/b.pdf" }); }],
-    ["artifact id forged", (x) => { x["artifact"]["artifactId"] = `art_${"0".repeat(32)}`; }],
+  it.each<[string, (copy: Loose) => void]>([
+    ["unknown top-level field", (x) => { x.extra = 1; }],
+    ["unknown nested converter field", (x) => { x.converter.extra = 1; }],
+    ["unknown options field", (x) => { x.options.extra = 1; }],
+    ["unknown limits field", (x) => { x.options.limits.extra = 1; }],
+    ["unknown artifact field", (x) => { x.artifact.extra = 1; }],
+    ["numeric workspace id", (x) => { x.artifact.workspaceId = 7; }],
+    ["wrong kind", (x) => { x.kind = "page-provenance"; }],
+    ["converter version changed without options digest", (x) => { x.converter.version = "9"; }],
+    ["options changed without digest", (x) => { x.options.limits.timeoutMs = 1; }],
+    ["options digest forged", (x) => { x.optionsDigest = `sha256:${"0".repeat(64)}`; }],
+    ["transform name changed", (x) => { x.artifact.transform.name = "tree-sitter-outline"; }],
+    ["two inputs", (x) => { x.artifact.inputs.push({ ...x.artifact.inputs[0], workspaceRelativePath: "docs/b.pdf" }); }],
+    ["artifact id forged", (x) => { x.artifact.artifactId = `art_${"0".repeat(32)}`; }],
   ])("rejects %s", (_name, mutate) => {
     expect(parseProjectionEnvelope(forged(mutate))).toBeNull();
   });
@@ -275,17 +278,17 @@ describe("stored projection record", () => {
     const id = env.artifact.artifactId;
     expect(() => toStoredProjection(env, provenance("1.0.0"))).toThrow(RangeError);
     expect(() => toStoredProjection(env, { kind: "page-provenance", schemaVersion: 1, outcome: "not_converted", conversion: "failed" })).toThrow(RangeError);
-    const good = JSON.parse(JSON.stringify(toStoredProjection(env, provenance()))) as Record<string, any>;
+    const good = JSON.parse(JSON.stringify(toStoredProjection(env, provenance()))) as Loose;
     expect(parseStoredProjection({ ...good, extra: 1 }, id)).toBeNull();
-    expect(parseStoredProjection({ ...good, payload: { ...good["payload"], extra: 1 } }, id)).toBeNull();
+    expect(parseStoredProjection({ ...good, payload: { ...good.payload, extra: 1 } }, id)).toBeNull();
     const swapped = structuredClone(good);
-    swapped["payload"]["provenance"]["converter"]["version"] = "2.0.0";
+    swapped.payload.provenance.converter.version = "2.0.0";
     expect(parseStoredProjection(swapped, id)).toBeNull();
     const mismatchedEnvelope = structuredClone(good);
-    mismatchedEnvelope["envelope"]["transform"]["version"] = "x";
+    mismatchedEnvelope.envelope.transform.version = "x";
     expect(parseStoredProjection(mismatchedEnvelope, id)).toBeNull();
     const nested = structuredClone(good);
-    nested["payload"]["projection"]["converter"]["version"] = "9";
+    nested.payload.projection.converter.version = "9";
     expect(parseStoredProjection(nested, id)).toBeNull();
   });
 
@@ -293,8 +296,8 @@ describe("stored projection record", () => {
     const c = contexts();
     const env = build(expectation(c.docsView, c.docsContext));
     const other = build(expectation(c.srcView, c.srcContext));
-    const good = JSON.parse(JSON.stringify(toStoredProjection(env, provenance()))) as Record<string, any>;
-    good["payload"]["projection"] = JSON.parse(JSON.stringify(other));
+    const good = JSON.parse(JSON.stringify(toStoredProjection(env, provenance()))) as Loose;
+    good.payload.projection = JSON.parse(JSON.stringify(other));
     expect(parseStoredProjection(good, env.artifact.artifactId)).toBeNull();
   });
 });
