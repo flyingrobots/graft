@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Projection artifact envelope (internal, G11.4)**: `buildProjectionEnvelope`
+  wraps the G4.1 artifact envelope with the document source snapshot, converter
+  name, version and executable hash, projection options and their digest. The
+  transform version derives from the converter and options, so changing either
+  yields a new artifact ID and a named attach miss (`source-`, `converter-` or
+  `options-mismatch`, after the workspace, incarnation, view, policy and
+  visibility checks). Projections store under the G4.2 `documents` partition per
+  incarnation and view. `parseProjectionEnvelope` and `parseStoredProjection`
+  deep-copy and validate once, reject unknown, inherited, accessor and
+  mistyped fields, return fresh records, and require a stored record to match
+  its key and converter; only `projected` provenance is storable. No public
+  tool and no cache reads yet (G11.5).
+
 - **Retention and budgets (internal, G4.8)**: `createRetainedCache` gates
   durable cache puts on a per-view, per-workspace and global byte budget
   (`budget-exceeded`, naming the tier) and misses `expired` past the
