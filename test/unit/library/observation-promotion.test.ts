@@ -69,7 +69,7 @@ beforeEach(() => {
   mkdirSync(plainDir, { recursive: true });
   writeFileSync(join(plainDir, "a.md"), "x\n");
 });
-afterEach(() => rmSync(scratch, { recursive: true, force: true }));
+afterEach(() => { rmSync(scratch, { recursive: true, force: true }); });
 
 describe("decidePromotion", () => {
   it("promotes git and opened non-git roots and keeps every other posture ephemeral", () => {
@@ -87,11 +87,11 @@ describe("observeAfterSuccess", () => {
     let clock = NOW;
     const d = build({}, () => clock);
     const grant = d.sessions.issue({ roots: [gitDir, plainDir], ttlMs: 1000 });
-    const git = await observeAfterSuccess(d.deps, request(grant.credential), async () => ok);
+    const git = await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(ok));
     const plain = await observeAfterSuccess(
       d.deps,
       request(grant.credential, { resolutionKind: "scoped-directory-workspace", grantRoot: plainDir, canonicalRoot: plainDir, gitCommonDir: undefined, displayName: "notes" }),
-      async () => ok,
+      () => Promise.resolve(ok),
     );
     expect(git.outcome).toBe(ok);
     expect(git.promotion).toEqual({
@@ -101,7 +101,7 @@ describe("observeAfterSuccess", () => {
     expect(isPromotionOutcome(git.promotion)).toBe(true);
 
     clock = LATER;
-    const again = await observeAfterSuccess(d.deps, request(grant.credential), async () => ok);
+    const again = await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(ok));
     expect(again.promotion).toMatchObject({ status: "registered", change: "observed", workspaceId: idFor(gitDir) });
     const stored = await d.workspaces.get(idFor(gitDir));
     if (stored.status !== "ok") throw new Error("expected record");
@@ -121,9 +121,9 @@ describe("observeAfterSuccess", () => {
     let clock = LATER;
     const d = build({}, () => clock);
     const grant = d.sessions.issue({ roots: [gitDir], ttlMs: 1000 });
-    await observeAfterSuccess(d.deps, request(grant.credential), async () => ok);
+    await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(ok));
     clock = NOW;
-    const again = await observeAfterSuccess(d.deps, request(grant.credential), async () => ok);
+    const again = await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(ok));
     expect(again.promotion).toMatchObject({ status: "registered", change: "observed" });
     const stored = await d.workspaces.get(idFor(gitDir));
     expect(stored.status === "ok" && stored.data.lastObservedAt).toBe(LATER);
@@ -132,9 +132,9 @@ describe("observeAfterSuccess", () => {
   it("registers nothing for a failed operation, an ad hoc file, no-store, or an unknown posture, and writes nothing under home", async () => {
     const d = build();
     const grant = d.sessions.issue({ roots: [gitDir], ttlMs: 1000 });
-    const failedRun = await observeAfterSuccess(d.deps, request(grant.credential), async () => failed);
-    const adHoc = await observeAfterSuccess(d.deps, request(grant.credential, { resolutionKind: "object-only-operation" }), async () => ok);
-    const noStore = await observeAfterSuccess(d.deps, request(grant.credential, { cachePolicy: "no-store" }), async () => ok);
+    const failedRun = await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(failed));
+    const adHoc = await observeAfterSuccess(d.deps, request(grant.credential, { resolutionKind: "object-only-operation" }), () => Promise.resolve(ok));
+    const noStore = await observeAfterSuccess(d.deps, request(grant.credential, { cachePolicy: "no-store" }), () => Promise.resolve(ok));
     expect(failedRun.promotion).toEqual({ status: "not-promoted", reason: "operation-failed" });
     expect(adHoc.promotion).toEqual({ status: "not-promoted", reason: "ad-hoc-ephemeral" });
     expect(noStore.promotion).toEqual({ status: "not-promoted", reason: "no-store" });
@@ -145,13 +145,13 @@ describe("observeAfterSuccess", () => {
     const d = build();
     const grant = d.sessions.issue({ roots: [gitDir], ttlMs: 1000 });
     await d.repos.exclusions.exclude(idFor(gitDir));
-    const excluded = await observeAfterSuccess(d.deps, request(grant.credential), async () => ok);
+    const excluded = await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(ok));
     expect(excluded.promotion).toEqual({ status: "not-promoted", reason: "excluded" });
     expect((await d.workspaces.list()).workspaces).toEqual([]);
 
     writeFileSync(join(home, "exclusions", "workspaces.json"), "{not json");
     const before = readdirSync(join(home, "exclusions")).sort();
-    const corrupt = await observeAfterSuccess(d.deps, request(grant.credential), async () => ok);
+    const corrupt = await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(ok));
     expect(corrupt.promotion).toEqual({ status: "not-promoted", reason: "exclusions-unavailable" });
     expect(readdirSync(join(home, "exclusions")).sort()).toEqual(before);
     expect((await d.workspaces.list()).workspaces).toEqual([]);
@@ -160,14 +160,14 @@ describe("observeAfterSuccess", () => {
   it("refuses a root the grant was not issued, a revoked grant and an unknown credential", async () => {
     const d = build();
     const grant = d.sessions.issue({ roots: [plainDir], ttlMs: 1000 });
-    const notIssued = await observeAfterSuccess(d.deps, request(grant.credential), async () => ok);
+    const notIssued = await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(ok));
     expect(notIssued.promotion).toEqual({ status: "not-promoted", reason: "authorization-lost" });
-    const mismatch = await observeAfterSuccess(d.deps, request(grant.credential, { grantRoot: plainDir }), async () => ok);
+    const mismatch = await observeAfterSuccess(d.deps, request(grant.credential, { grantRoot: plainDir }), () => Promise.resolve(ok));
     expect(mismatch.promotion).toEqual({ status: "not-promoted", reason: "invalid-observation" });
-    expect((await observeAfterSuccess(d.deps, request("nope"), async () => ok)).promotion)
+    expect((await observeAfterSuccess(d.deps, request("nope"), () => Promise.resolve(ok))).promotion)
       .toEqual({ status: "not-promoted", reason: "authorization-lost" });
     d.sessions.revoke(grant.grantId);
-    expect((await observeAfterSuccess(d.deps, request(grant.credential, { grantRoot: plainDir, canonicalRoot: plainDir }), async () => ok)).promotion)
+    expect((await observeAfterSuccess(d.deps, request(grant.credential, { grantRoot: plainDir, canonicalRoot: plainDir }), () => Promise.resolve(ok))).promotion)
       .toEqual({ status: "not-promoted", reason: "authorization-lost" });
     expect(homeEntries()).toEqual([]);
   });
@@ -183,7 +183,7 @@ describe("observeAfterSuccess", () => {
         return result;
       },
     };
-    const out = await observeAfterSuccess({ ...d.deps, exclusions }, request(grant.credential), async () => ok);
+    const out = await observeAfterSuccess({ ...d.deps, exclusions }, request(grant.credential), () => Promise.resolve(ok));
     expect(out.promotion).toEqual({ status: "not-promoted", reason: "authorization-lost" });
   });
 
@@ -197,7 +197,7 @@ describe("observeAfterSuccess", () => {
         return result;
       },
     };
-    const out = await observeAfterSuccess({ ...d.deps, exclusions }, request(grant.credential), async () => ok);
+    const out = await observeAfterSuccess({ ...d.deps, exclusions }, request(grant.credential), () => Promise.resolve(ok));
     expect(out.promotion).toEqual({ status: "not-promoted", reason: "authorization-lost" });
     expect(homeEntries()).toEqual([]);
   });
@@ -212,23 +212,23 @@ describe("observeAfterSuccess", () => {
         return d.workspaces.create(metadata);
       },
     };
-    const out = await observeAfterSuccess({ ...d.deps, workspaces }, request(grant.credential), async () => ok);
+    const out = await observeAfterSuccess({ ...d.deps, workspaces }, request(grant.credential), () => Promise.resolve(ok));
     expect(out.promotion).toEqual({ status: "not-promoted", reason: "excluded" });
   });
 
   it("fails closed on a quarantined workspace or incarnation record", async () => {
     const d = build();
     const grant = d.sessions.issue({ roots: [gitDir], ttlMs: 1000 });
-    const first = await observeAfterSuccess(d.deps, request(grant.credential), async () => ok);
+    const first = await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(ok));
     if (first.promotion.status !== "registered") throw new Error("expected registration");
     const id = first.promotion.workspaceId;
     await d.incarnations.quarantine(id, first.promotion.incarnationId, "test");
-    const quarantinedIncarnation = await observeAfterSuccess(d.deps, request(grant.credential), async () => ok);
+    const quarantinedIncarnation = await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(ok));
     expect(quarantinedIncarnation.promotion).toEqual({ status: "not-promoted", reason: "workspace-unavailable" });
     expect((await d.incarnations.get(id, first.promotion.incarnationId)).status).toBe("quarantined");
 
     await d.workspaces.quarantine(id, "test");
-    const quarantinedWorkspace = await observeAfterSuccess(d.deps, request(grant.credential), async () => ok);
+    const quarantinedWorkspace = await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(ok));
     expect(quarantinedWorkspace.promotion).toEqual({ status: "not-promoted", reason: "workspace-unavailable" });
     expect((await d.workspaces.list()).workspaces).toEqual([]);
   });
@@ -236,13 +236,13 @@ describe("observeAfterSuccess", () => {
   it("recreates a missing incarnation record under the recorded id and never revives a replaced one", async () => {
     const d = build();
     const grant = d.sessions.issue({ roots: [gitDir], ttlMs: 1000 });
-    const first = await observeAfterSuccess(d.deps, request(grant.credential), async () => ok);
+    const first = await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(ok));
     if (first.promotion.status !== "registered") throw new Error("expected registration");
     const { workspaceId: id, incarnationId } = first.promotion;
     const current = await d.incarnations.get(id, incarnationId);
     if (current.status !== "ok") throw new Error("expected incarnation");
     await d.incarnations.transition(id, incarnationId, "replaced", { expectedGeneration: current.generation, reason: "test" });
-    const afterReplace = await observeAfterSuccess(d.deps, request(grant.credential), async () => ok);
+    const afterReplace = await observeAfterSuccess(d.deps, request(grant.credential), () => Promise.resolve(ok));
     expect(afterReplace.promotion).toMatchObject({ status: "registered", change: "observed", incarnationStatus: "replaced" });
     const record = await d.incarnations.get(id, incarnationId);
     expect(record.status === "ok" && record.data.incarnationStatus).toBe("replaced");
@@ -266,8 +266,8 @@ describe("observeAfterSuccess", () => {
     };
     const deps = { ...d.deps, workspaces };
     const [a, b] = await Promise.all([
-      observeAfterSuccess(deps, request(grant.credential), async () => ok),
-      observeAfterSuccess(deps, request(grant.credential), async () => ok),
+      observeAfterSuccess(deps, request(grant.credential), () => Promise.resolve(ok)),
+      observeAfterSuccess(deps, request(grant.credential), () => Promise.resolve(ok)),
     ]);
     const changes = [a, b].map((r) => (r.promotion.status === "registered" ? r.promotion.change : r.promotion.reason)).sort();
     expect(changes).toEqual(["created", "observed"]);
@@ -279,8 +279,8 @@ describe("observeAfterSuccess", () => {
   it("an unwritable home degrades to ephemeral and does not fail the operation", async () => {
     const d = build();
     const grant = d.sessions.issue({ roots: [gitDir], ttlMs: 1000 });
-    const workspaces = { ...d.workspaces, create: async () => { throw new Error(`EACCES ${home}`); } };
-    const out = await observeAfterSuccess({ ...d.deps, workspaces }, request(grant.credential), async () => ok);
+    const workspaces = { ...d.workspaces, create: () => Promise.reject(new Error(`EACCES ${home}`)) };
+    const out = await observeAfterSuccess({ ...d.deps, workspaces }, request(grant.credential), () => Promise.resolve(ok));
     expect(out.outcome).toBe(ok);
     expect(out.promotion).toEqual({ status: "not-promoted", reason: "store-unavailable" });
     expect(JSON.stringify(out.promotion)).not.toContain(home);
@@ -291,19 +291,19 @@ describe("observeAfterSuccess", () => {
     const grant = d.sessions.issue({ roots: [gitDir], ttlMs: 1000 });
     const poisoned = JSON.parse(`{"__proto__":{"polluted":true}}`) as Record<string, unknown>;
     for (const [key, value] of Object.entries(request(grant.credential))) poisoned[key] = value;
-    const a = await observeAfterSuccess(d.deps, poisoned as unknown as ObservationRequest, async () => ok);
+    const a = await observeAfterSuccess(d.deps, poisoned as unknown as ObservationRequest, () => Promise.resolve(ok));
     expect(a.promotion).toEqual({ status: "not-promoted", reason: "invalid-observation" });
-    const extra = await observeAfterSuccess(d.deps, request(grant.credential, { extra: "x" }), async () => ok);
+    const extra = await observeAfterSuccess(d.deps, request(grant.credential, { extra: "x" }), () => Promise.resolve(ok));
     expect(extra.promotion).toEqual({ status: "not-promoted", reason: "invalid-observation" });
-    const numeric = await observeAfterSuccess(d.deps, request(grant.credential, { displayName: 7 }), async () => ok);
+    const numeric = await observeAfterSuccess(d.deps, request(grant.credential, { displayName: 7 }), () => Promise.resolve(ok));
     expect(numeric.promotion).toEqual({ status: "not-promoted", reason: "invalid-observation" });
 
     const live = request(grant.credential);
     const mutable = live as unknown as Record<string, unknown>;
-    const out = await observeAfterSuccess(d.deps, live, async () => {
+    const out = await observeAfterSuccess(d.deps, live, () => {
       mutable["canonicalRoot"] = plainDir;
       mutable["displayName"] = "changed";
-      return ok;
+      return Promise.resolve(ok);
     });
     expect(out.promotion).toMatchObject({ status: "registered", workspaceId: idFor(gitDir) });
     expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
@@ -312,7 +312,7 @@ describe("observeAfterSuccess", () => {
   it("requires a git common dir for git workspaces", async () => {
     const d = build();
     const grant = d.sessions.issue({ roots: [gitDir], ttlMs: 1000 });
-    const out = await observeAfterSuccess(d.deps, request(grant.credential, { gitCommonDir: undefined }), async () => ok);
+    const out = await observeAfterSuccess(d.deps, request(grant.credential, { gitCommonDir: undefined }), () => Promise.resolve(ok));
     expect(out.promotion).toEqual({ status: "not-promoted", reason: "invalid-observation" });
   });
 });

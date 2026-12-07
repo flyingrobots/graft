@@ -292,7 +292,7 @@ export async function observeAfterSuccess<T extends { readonly ok: boolean }>(
 ): Promise<{ readonly outcome: T; readonly promotion: PromotionOutcome }> {
   const snap = snapshot(request);
   const outcome = await run();
-  if (outcome.ok !== true) return { outcome, promotion: notPromoted("operation-failed") };
+  if (!outcome.ok) return { outcome, promotion: notPromoted("operation-failed") };
   return { outcome, promotion: await promote(deps, snap) };
 }
 
