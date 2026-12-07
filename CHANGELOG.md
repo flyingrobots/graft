@@ -20,6 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a grant revoked mid-scan discloses nothing, and a quarantined record fails
   closed. It deletes nothing. No public tool.
 
+- **Outage behavior (internal, G10.7)**: `resolveOutage` answers whether a
+  hook allows or blocks a native read when the daemon or classifier is down.
+  `off`, `advisory` and `balanced` always fail open; `strict` and
+  `hook-lockdown` follow a validated fail-open or fail-closed config and default
+  to fail-open. Every decision reports `osEnforced: false`: a block comes from
+  the instrumented client hook, never an OS sandbox. `createOutageNoticeThrottle`
+  warns once per session and outage kind through a durable record that survives
+  restart, fails closed on a quarantined record (no warning, never a changed
+  allow or block), and never throttles or touches state for a fail-closed block.
+  No public tool or hook wiring yet (G10.4 to G10.6).
+
 - **Historical feature adapters (G7.8)**: `graft_dead_symbols`, `graft_churn`,
   `graft_log` and `graft_blame` answer through binding selection and coverage
   rules when the runtime supplies a managed-history source
