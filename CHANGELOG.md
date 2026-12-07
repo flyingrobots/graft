@@ -22,6 +22,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   its key and converter; only `projected` provenance is storable. No public
   tool and no cache reads yet (G11.5).
 
+- **Aggregate provenance (internal, G4.6)**: `createAggregateCache` wraps the
+  epoch cache for map and index artifacts. A path-partitioned aggregate is
+  filtered to the paths the requester may currently see (no count or path of
+  omitted entries is returned); an opaque aggregate is regenerated (a miss)
+  rather than filtered; any allowed input whose snapshot changed or vanished
+  regenerates, so a same-path replacement never reuses old facts. A stored
+  payload that does not match its envelope inputs is a miss. Results are fresh
+  projections and caller values are copied once. No public tool.
+
+- **Strict mode (internal, G10.4)**: the `strict` guidance mode blocks a
+  content read unless it is clearly small (default 50 lines and 2048 bytes,
+  inclusive) or its workspace-relative path matches an explicit allowlist
+  (`.ext`, `dir/`, or exact path; no globs). Outlines are blocked as in
+  `balanced`, refusals stay with governance, and a strict block is never
+  throttled or state-dependent. Invalid options throw instead of widening
+  policy. Not hook wiring and not OS enforcement.
 - **Retention and budgets (internal, G4.8)**: `createRetainedCache` gates
   durable cache puts on a per-view, per-workspace and global byte budget
   (`budget-exceeded`, naming the tier) and misses `expired` past the
