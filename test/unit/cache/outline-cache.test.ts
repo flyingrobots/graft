@@ -187,7 +187,7 @@ describe("outline cache (G4.4)", () => {
     const id = outlineArtifactId({ workspaceId: w.workspaceId, workspaceViewId: w.docsView, visibilityContext: d.visibilityContext, ...w.request() });
     const file = path.join(home, artifactPath(w.workspaceId, w.incarnationId, "outlines", id));
     const stored = JSON.parse(fs.readFileSync(file, "utf8")) as Loose;
-    stored.data.payload.payload.parser.version = "6.6.6";
+    stored.data.payload.payload.payload.parser.version = "6.6.6";
     fs.writeFileSync(file, JSON.stringify(stored));
     expect(await cache.get(w.docs.credential, w.docsView, w.request())).toEqual({ ok: true, status: "quarantined" });
   });
@@ -201,7 +201,7 @@ describe("outline cache (G4.4)", () => {
     const id = outlineArtifactId({ workspaceId: w.workspaceId, workspaceViewId: w.docsView, visibilityContext: d.visibilityContext, ...w.request() });
     const file = path.join(home, artifactPath(w.workspaceId, w.incarnationId, "outlines", id));
     const stored = JSON.parse(fs.readFileSync(file, "utf8")) as Loose;
-    stored.data.payload.payload.extra = 1;
+    stored.data.payload.payload.payload.extra = 1;
     fs.writeFileSync(file, JSON.stringify(stored));
     expect(await cache.get(w.docs.credential, w.docsView, w.request())).toEqual({ ok: true, status: "quarantined" });
   });
