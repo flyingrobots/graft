@@ -28,7 +28,8 @@ process.stdin.on("data", (c) => {
 process.stdin.on("end", () => process.exit(0));
 `;
 
-describe("HostSupervisor session admission (B1' T13a)", () => {
+// Each test spawns a host process; allow for a loaded machine.
+describe("HostSupervisor session admission (B1' T13a)", { timeout: 30_000 }, () => {
   let root: string;
   let repo: string;
   let log: string;
