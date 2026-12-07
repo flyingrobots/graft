@@ -7,7 +7,7 @@
 // projections that have passed the closed-shape check.
 
 import type * as http from "node:http";
-import { assertDisclosureShape, type ControlPlaneDisclosure } from "../daemon/control-plane-disclosure.js";
+import type { ControlPlaneDisclosure } from "../daemon/control-plane-disclosure.js";
 
 export const CONTROL_STATUS_PATH = "/control/v1/status";
 export const CONTROL_LIST_PATH = "/control/v1/list";
@@ -16,7 +16,7 @@ const CONTROL_PREFIX = "/control/";
 export const CONTROL_ROUTE_LIMITS = { bodyBytes: 4096, inFlight: 32, timeoutMs: 5000, urlBytes: 2048 } as const;
 
 type Service = Pick<ControlPlaneDisclosure, "status" | "list">;
-type Projected = { readonly ok: boolean; readonly [key: string]: unknown };
+interface Projected { readonly ok: boolean; readonly [key: string]: unknown }
 
 const INTERNAL: Projected = { ok: false, reason: "internal" };
 const BEARER = /^Bearer ([A-Za-z0-9_\-.~+/=]{1,512})$/u;
@@ -60,9 +60,8 @@ function projectStatus(value: unknown): Projected {
   } as unknown as Projected;
 }
 
-/** Validate once, then rebuild from named own fields. Throws on any other shape. */
+/** Validate and rebuild in one pass from named own fields. Throws on any other shape. */
 function project(result: unknown): Projected {
-  assertDisclosureShape(result);
   if (typeof result !== "object" || result === null) throw new TypeError("result");
   if (Object.hasOwn(result, "ok") && (result as { ok: unknown }).ok === false) {
     const r = exact(result, ["ok", "reason"]);
@@ -141,7 +140,7 @@ export function createDaemonDisclosureRoute(service: Service) {
       }
       if (req.method !== "POST") { reply(res, 405, { ok: false, reason: "method-not-allowed" }); return true; }
       if (url.search !== "") { reply(res, 400, { ok: false, reason: "invalid-request" }); return true; }
-      const header = req.headers["authorization"];
+      const header = req.headers.authorization;
       const credential = typeof header === "string" ? BEARER.exec(header)?.[1] : undefined;
       if (credential === undefined) { reply(res, 401, { ok: false, reason: "unknown" }); req.resume(); return true; }
       if (responses.size >= CONTROL_ROUTE_LIMITS.inFlight) { reply(res, 503, { ok: false, reason: "busy" }); req.resume(); return true; }

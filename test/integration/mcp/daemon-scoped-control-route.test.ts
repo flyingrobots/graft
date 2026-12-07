@@ -212,6 +212,14 @@ describe("scoped control plane through the daemon entry point", () => {
     expect((await list(socket, "c")).status).toBe(500);
   });
 
+  it("refuses a result whose required field is inherited rather than own", async () => {
+    const mixed = Object.assign(Object.create({ rootDisclosure: "redacted" }) as object,
+      { kind: "workspace", id: WS, root: null, padding: "redacted" });
+    const socket = await stub({ status: () => ({ ok: true, status: mixed }), list: () => ({ ok: true, resources: [] }) });
+    const s = await status(socket, "c", { kind: "workspace", id: WS });
+    expect([s.status, s.json]).toEqual([500, { ok: false, reason: "internal" }]);
+  });
+
   it("projects a valid result into a fresh object that keeps no extra stored state", async () => {
     const stored = { ok: true, status: { kind: "history-binding", id: "hb_1" } };
     const socket = await stub({ status: () => stored, list: () => ({ ok: true, resources: [{ kind: "view", id: "v1" }] }) });
