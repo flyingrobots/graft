@@ -19,6 +19,7 @@ import {
   RecordGenerationConflictError,
   RecordQuarantinedError,
   createRecordStore,
+  recordDigest,
   type RecordStore,
 } from "./record-store.js";
 import { inspectRegistryRecord, removeRegistryRecordIf } from "./workspace-registry.js";
@@ -32,7 +33,8 @@ const ARTIFACT_QUARANTINE = /^art_[0-9a-f]{32}\.json\.quarantine\./;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const SELECT_KEYS = ["registry", "cache", "history"] as const;
 const REQUEST_KEYS = ["workspaceId", "incarnationId", "select"] as const;
-const PRECONDITION_KEYS = ["fenceGeneration", "exclusion", "generations", "fingerprints"] as const;
+const PRECONDITION_KEYS = ["fenceGeneration", "exclusion", "generations", "digests", "fingerprints"] as const;
+const SUBJECT_KEYS = ["targets", "generations", "digests", "fingerprints", "exclusion"] as const;
 const MAX_ENTRIES = 100_000;
 
 export type ForgetCategory = (typeof SELECT_KEYS)[number];
@@ -63,6 +65,8 @@ export interface WorkspaceForgetterOptions {
   /** Test seam: the store the journal writes through. */
   readonly journalStore?: RecordStore;
   readonly hooks?: ForgetHooks;
+  /** Test seam: narrows the commit parser's node bound that plans are checked against. */
+  readonly maxPlanNodes?: number;
 }
 
 export type ForgetPlanRefusal =
@@ -70,6 +74,8 @@ export type ForgetPlanRefusal =
   | "MALFORMED_REQUEST"
   | "FENCE_UNREADABLE"
   | "EXCLUSION_UNREADABLE"
+  /** The plan would exceed the commit parser's size bound, so it could never be committed. */
+  | "PLAN_TOO_LARGE"
   | PlanRejection;
 export type ForgetBlockedReason = "STATE_UNREADABLE" | "HISTORY_ACTIVE" | "PROVIDER_DATA_PRESENT";
 
@@ -108,7 +114,11 @@ export interface WorkspaceForgetter {
 interface Subject {
   readonly targets: readonly string[];
   readonly generations: Readonly<Record<string, number>>;
+  /** Content digest per record target: generations restart at 1, so they alone are not identity. */
+  readonly digests: Readonly<Record<string, string>>;
   readonly fingerprints: Readonly<Record<string, string>>;
+  /** The reviewed exclusion posture, rechecked after the fence write and on recovery. */
+  readonly exclusion: ExclusionPosture;
 }
 interface ForgetResult {
   readonly deleted: readonly string[];
@@ -120,7 +130,7 @@ type Spec =
 type Observed =
   | { readonly status: "absent" }
   | { readonly status: "unreadable" }
-  | { readonly status: "record"; readonly generation: number; readonly data: Record<string, unknown> }
+  | { readonly status: "record"; readonly generation: number; readonly digest: string; readonly data: Record<string, unknown> }
   | { readonly status: "raw"; readonly sha256: string };
 
 class FenceUnreadableError extends Error {}
@@ -274,12 +284,15 @@ function specFor(ws: string, name: string): Spec {
 const orderTargets = (ws: string, names: readonly string[]): string[] =>
   [...names].sort((a, b) => specFor(ws, a).rank - specFor(ws, b).rank || byCodeUnit(a, b));
 
+const isDigestMap = (v: unknown): boolean =>
+  isPlain(v) && Object.values(v).every((f) => typeof f === "string" && SHA256_HEX.test(f));
+
 function isSubject(value: unknown): value is Subject {
-  if (!isPlain(value) || !hasExactKeys(value, ["targets", "generations", "fingerprints"])) return false;
-  const { targets, generations, fingerprints } = value;
-  return isStringArray(targets) && isPlain(generations) && isPlain(fingerprints)
+  if (!isPlain(value) || !hasExactKeys(value, SUBJECT_KEYS)) return false;
+  const { targets, generations, digests, fingerprints, exclusion } = value;
+  return isStringArray(targets) && isPlain(generations) && isDigestMap(digests) && isDigestMap(fingerprints)
     && Object.values(generations).every((g) => Number.isSafeInteger(g))
-    && Object.values(fingerprints).every((f) => typeof f === "string" && SHA256_HEX.test(f));
+    && (exclusion === "allowed" || exclusion === "excluded");
 }
 
 function isForgetResult(value: unknown): value is ForgetResult {
@@ -333,18 +346,24 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     }
   }
 
+  /** Read-only. A record that cannot be inspected (unsafe mode, owner, I/O) is `unreadable`, never thrown. */
   async function observeName(ws: string, name: string): Promise<Observed> {
     const spec = specFor(ws, name);
-    if (spec.mode === "raw") {
-      const seen = await inspectRegistryRecord(root, { workspaceId: ws, incarnationId: spec.incarnationId });
-      if (seen.status === "absent") return { status: "absent" };
-      return seen.status === "ok" ? { status: "raw", sha256: seen.sha256 } : { status: "unreadable" };
+    try {
+      if (spec.mode === "raw") {
+        const seen = await inspectRegistryRecord(root, { workspaceId: ws, incarnationId: spec.incarnationId });
+        if (seen.status === "absent") return { status: "absent" };
+        return seen.status === "ok" ? { status: "raw", sha256: seen.sha256 } : { status: "unreadable" };
+      }
+      const guard = (v: unknown): v is Record<string, unknown> => spec.guard(v);
+      const read = await store.read(spec.rel, guard, { failClosedOnQuarantine: true, quarantine: false });
+      if (read.status === "absent") return { status: "absent" };
+      if (read.status === "quarantined") return { status: "unreadable" };
+      return { status: "record", generation: read.generation, digest: recordDigest(read.data), data: read.data };
+    } catch (error: unknown) {
+      if (error instanceof Error) return { status: "unreadable" };
+      throw error;
     }
-    const guard = (v: unknown): v is Record<string, unknown> => spec.guard(v);
-    const read = await store.read(spec.rel, guard, { failClosedOnQuarantine: true, quarantine: false });
-    if (read.status === "absent") return { status: "absent" };
-    if (read.status === "quarantined") return { status: "unreadable" };
-    return { status: "record", generation: read.generation, data: read.data };
   }
 
   async function removeExact(ws: string, name: string, subject: Subject): Promise<void> {
@@ -357,14 +376,45 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       return;
     }
     const generation = subject.generations[name];
-    if (generation === undefined) throw new RangeError("No reviewed generation for target");
+    const digest = subject.digests[name];
+    if (generation === undefined || digest === undefined) throw new RangeError("No reviewed generation for target");
     try {
-      await store.remove(spec.rel, { expectedGeneration: generation });
+      // The digest is checked under the record lock: a record recreated at the same
+      // generation with other data is refused, never deleted.
+      await store.remove(spec.rel, { expectedGeneration: generation, expectedDigest: digest });
     } catch (error: unknown) {
       if (!(error instanceof RecordGenerationConflictError)) throw error;
       const peek = await store.read(spec.rel, (v): v is unknown => v !== undefined, { failClosedOnQuarantine: true, quarantine: false });
       if (peek.status !== "absent") throw error;
     }
+  }
+
+  /**
+   * Removes the reviewed set in dependency order. A binding whose store claim could
+   * not be removed is kept (and reported failed), so a fresh plan can still reach
+   * the claim through the binding's `historyStoreId`.
+   */
+  async function removeReviewed(ws: string, subject: Subject, withHooks: boolean): Promise<ForgetResult> {
+    const deleted: string[] = [];
+    const failed: string[] = [];
+    const keptClaims = new Set<string>();
+    for (const target of orderTargets(ws, subject.targets)) {
+      const parts = target.split("/");
+      if (parts[0] === "history" && parts[2] === "binding" && keptClaims.has(seg(parts, 1))) {
+        failed.push(target);
+        continue;
+      }
+      try {
+        if (withHooks) await hooks?.beforeRemove?.(target);
+        await removeExact(ws, target, subject);
+        deleted.push(target);
+      } catch {
+        failed.push(target);
+        if (parts[0] === "history" && parts[2] === "claim") keptClaims.add(seg(parts, 1));
+      }
+      if (withHooks) await hooks?.afterRemove?.(target);
+    }
+    return { deleted, failed };
   }
 
   const journal = createMutationJournal({
@@ -382,6 +432,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     readonly names: Record<ForgetCategory, string[]>;
     readonly unreadable: Record<ForgetCategory, string[]>;
     readonly generations: Record<string, number>;
+    readonly digests: Record<string, string>;
     readonly fingerprints: Record<string, string>;
     readonly activeBindings: string[];
     readonly providerData: string[];
@@ -392,7 +443,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const found: Discovery = {
       names: { registry: [], cache: [], history: [] },
       unreadable: { registry: [], cache: [], history: [] },
-      generations: {}, fingerprints: {}, activeBindings: [], providerData: [], cachePruneFence: false,
+      generations: {}, digests: {}, fingerprints: {}, activeBindings: [], providerData: [], cachePruneFence: false,
     };
     const base = `workspaces/${ws}`;
     let budget = 0;
@@ -403,6 +454,16 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const unreadable = (category: ForgetCategory, name: string): void => {
       if (!found.unreadable[category].includes(name)) found.unreadable[category].push(name);
     };
+    /** Lists a directory; a listing that fails marks each owning category unlisted instead of aborting. */
+    const list = async (dir: string, categories: readonly ForgetCategory[]): Promise<readonly string[]> => {
+      try {
+        return await store.listNames(dir);
+      } catch (error: unknown) {
+        if (!(error instanceof Error)) throw error;
+        for (const c of categories) unreadable(c, `${c}/unlisted`);
+        return [];
+      }
+    };
     const consider = async (name: string): Promise<Observed> => {
       take();
       const spec = specFor(ws, name);
@@ -410,14 +471,14 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       if (seen.status === "unreadable") unreadable(spec.category, name);
       if (seen.status === "record" || seen.status === "raw") {
         found.names[spec.category].push(name);
-        if (seen.status === "record") found.generations[name] = seen.generation;
+        if (seen.status === "record") { found.generations[name] = seen.generation; found.digests[name] = seen.digest; }
         else found.fingerprints[name] = seen.sha256;
       }
       return seen;
     };
     const jsonIds = async (dir: string, valid: (id: string) => boolean, category: ForgetCategory): Promise<string[]> => {
       const ids: string[] = [];
-      for (const n of await store.listNames(dir)) {
+      for (const n of await list(dir, [category])) {
         if (n.includes(".json.quarantine.")) { unreadable(category, `${category}/quarantined`); continue; }
         if (!n.endsWith(".json")) continue;
         const id = n.slice(0, -5);
@@ -428,7 +489,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
 
     await consider("registry/workspace");
     const incarnations: string[] = [];
-    for (const n of await store.listNames(`${base}/incarnations`)) {
+    for (const n of await list(`${base}/incarnations`, ["registry", "cache"])) {
       if (n.includes(".quarantine.")) { unreadable("registry", "registry/quarantined"); continue; }
       if (typed(n, "incarnation")) incarnations.push(n);
     }
@@ -437,13 +498,13 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       await consider(`registry/incarnation/${inc}`);
       for (const kind of CACHE_KINDS) {
         const dir = `${base}/incarnations/${inc}/cache/${kind}`;
-        for (const n of await store.listNames(dir)) {
+        for (const n of await list(dir, ["cache"])) {
           if (ARTIFACT_QUARANTINE.test(n)) { unreadable("cache", "cache/quarantined"); continue; }
           const m = ARTIFACT_FILE.exec(n);
           if (m?.[1] !== undefined) await consider(`cache/${inc}/${kind}/${m[1]}`);
         }
       }
-      if ((await store.listNames(`${base}/incarnations/${inc}/cache`)).includes("prune-fence.json")) found.cachePruneFence = true;
+      if ((await list(`${base}/incarnations/${inc}/cache`, ["cache"])).includes("prune-fence.json")) found.cachePruneFence = true;
     }
     for (const id of await jsonIds(`${base}/views`, (i) => typed(i, "view"), "registry")) await consider(`registry/view/${id}`);
     for (const id of await jsonIds(`${base}/observations`, (i) => FREE_ID.test(i), "registry")) await consider(`registry/observation/${id}`);
@@ -462,10 +523,10 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     for (const hb of await jsonIds(`${base}/maintenance`, (i) => typed(i, "historyBinding"), "history")) {
       await consider(`history/${hb}/maintenance`);
     }
-    for (const n of await store.listNames(`${base}/history`)) {
+    for (const n of await list(`${base}/history`, ["history"])) {
       if (!typed(n, "historyBinding")) continue;
       await consider(`history/${n}/manifest`);
-      if ((await store.listNames(`${base}/history/${n}/provider`)).length > 0) found.providerData.push(`history/${n}/manifest`);
+      if ((await list(`${base}/history/${n}/provider`, ["history"])).length > 0) found.providerData.push(`history/${n}/manifest`);
     }
     for (const c of SELECT_KEYS) found.names[c].sort(byCodeUnit);
     return found;
@@ -473,7 +534,14 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
 
   async function receiptResiduals(ws: string): Promise<ResidualRecord[]> {
     const out: ResidualRecord[] = [];
-    for (const name of await store.listNames("consent")) {
+    let names: readonly string[];
+    try {
+      names = await store.listNames("consent");
+    } catch (error: unknown) {
+      if (!(error instanceof Error)) throw error;
+      return [{ kind: "consent-audit-unreadable", retentionDays: 0, containsAbsolutePaths: true }];
+    }
+    for (const name of names) {
       const m = /^([a-z][a-z0-9_]{2,127})\.json(\.quarantine\..+)?$/.exec(name);
       const id = m?.[1];
       if (id === undefined) continue;
@@ -516,13 +584,17 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       }
     }
     const targets = chosen.flatMap((c) => found.names[c]);
-    const retained = SELECT_KEYS.filter((c) => !select[c]).flatMap((c) => found.names[c]);
+    // Unselected state stays; what could not be read is disclosed as retained too.
+    const retained = SELECT_KEYS.filter((c) => !select[c]).flatMap((c) => [...found.names[c], ...[...found.unreadable[c]].sort(byCodeUnit)]);
     const generations: Record<string, number> = {};
+    const digests: Record<string, string> = {};
     const fingerprints: Record<string, string> = {};
     for (const t of targets) {
       const g = found.generations[t];
+      const d = found.digests[t];
       const f = found.fingerprints[t];
       if (g !== undefined) generations[t] = g;
+      if (d !== undefined) digests[t] = d;
       if (f !== undefined) fingerprints[t] = f;
     }
     const residuals: ResidualRecord[] = [...FIXED_RESIDUALS, ...(await receiptResiduals(ws))];
@@ -534,12 +606,19 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       incarnationId,
       createdAt: created.toISOString(),
       expiresAt: new Date(created.getTime() + ttlMs).toISOString(),
-      preconditions: { fenceGeneration, exclusion, generations, fingerprints },
+      preconditions: { fenceGeneration, exclusion, generations, digests, fingerprints },
       effects: { targets, writeTargets: targets, targetRepoMutation: false, retainedArtifacts: retained },
       residualRecords: residuals,
       approval: { scope: "workspace_forget", audience: approvalAudience },
     });
     if (!built.ok) return { status: "refused", reason: built.reason };
+    // The commit side reads the plan through `plainCopy`; a plan past its bound could never commit.
+    try {
+      plainCopy(built.plan, options.maxPlanNodes);
+    } catch (error: unknown) {
+      if (error instanceof RangeError) return { status: "refused", reason: "PLAN_TOO_LARGE" };
+      throw error;
+    }
     return { status: "planned", plan: built.plan, exclusion };
   }
 
@@ -567,10 +646,12 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const fence = pre["fenceGeneration"];
     const exclusion = pre["exclusion"];
     const gens = pre["generations"];
+    const sums = pre["digests"];
     const prints = pre["fingerprints"];
     if (typeof fence !== "number" || !Number.isSafeInteger(fence) || (exclusion !== "allowed" && exclusion !== "excluded")) return undefined;
-    if (!isPlain(gens) || !isPlain(prints)) return undefined;
+    if (!isPlain(gens) || !isPlain(sums) || !isPlain(prints)) return undefined;
     const generations: Record<string, number> = {};
+    const digests: Record<string, string> = {};
     const fingerprints: Record<string, string> = {};
     try {
       for (const t of targets) {
@@ -581,25 +662,35 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
           fingerprints[t] = f;
         } else {
           const g = Object.hasOwn(gens, t) ? gens[t] : undefined;
+          const d = Object.hasOwn(sums, t) ? sums[t] : undefined;
           if (typeof g !== "number" || !Number.isSafeInteger(g)) return undefined;
+          if (typeof d !== "string" || !SHA256_HEX.test(d)) return undefined;
           generations[t] = g;
+          digests[t] = d;
         }
       }
     } catch {
       return undefined;
     }
-    if (Object.keys(gens).length !== Object.keys(generations).length || Object.keys(prints).length !== Object.keys(fingerprints).length) return undefined;
-    return { workspaceId: plan.workspaceId, subject: { targets: [...targets], generations, fingerprints }, fenceGeneration: fence, planned: plan };
+    if (Object.keys(gens).length !== Object.keys(generations).length || Object.keys(sums).length !== Object.keys(digests).length
+      || Object.keys(prints).length !== Object.keys(fingerprints).length) return undefined;
+    return {
+      workspaceId: plan.workspaceId,
+      subject: { targets: [...targets], generations, digests, fingerprints, exclusion },
+      fenceGeneration: fence,
+      planned: plan,
+    };
   }
 
   async function observePlan(shape: Shape): Promise<Observation> {
     const ws = shape.workspaceId;
     const present: string[] = [];
     const generations: Record<string, number> = {};
+    const digests: Record<string, string> = {};
     const fingerprints: Record<string, string> = {};
     for (const t of shape.subject.targets) {
       const seen = await observeName(ws, t);
-      if (seen.status === "record") { present.push(t); generations[t] = seen.generation; }
+      if (seen.status === "record") { present.push(t); generations[t] = seen.generation; digests[t] = seen.digest; }
       else if (seen.status === "raw") { present.push(t); fingerprints[t] = seen.sha256; }
     }
     return {
@@ -610,6 +701,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         fenceGeneration: (await readFence(ws)).generation,
         exclusion: await exclusionOf(ws),
         generations,
+        digests,
         fingerprints,
       },
     };
@@ -634,19 +726,14 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
               { expectedGeneration: ctx.fence.generation, failClosedOnQuarantine: true },
             );
             await hooks?.afterFenceBump?.();
-            const deleted: string[] = [];
-            const failed: string[] = [];
-            for (const target of orderTargets(ws, subject.targets)) {
-              try {
-                await hooks?.beforeRemove?.(target);
-                await removeExact(ws, target, subject);
-                deleted.push(target);
-              } catch {
-                failed.push(target);
-              }
-              await hooks?.afterRemove?.(target);
+            // An include or exclude can land between the posture read and the fence write.
+            // Recheck after the fence write: a change refuses before anything is deleted, and
+            // the journal records the operation as aborted, so recovery does not roll it forward.
+            if ((await exclusionOf(ws)) !== subject.exclusion) {
+              stale = ["precondition:exclusion"];
+              throw new StalePlanSignal("exclusion posture changed after review");
             }
-            return { deleted, failed } satisfies ForgetResult;
+            return removeReviewed(ws, subject, true);
           }, now());
           if (!guarded.ok) {
             stale = guarded.changed;
@@ -723,17 +810,9 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         for (const t of subject.targets) {
           try { specFor(ws, t); } catch { return { outcome: "indeterminate" }; }
         }
-        const deleted: string[] = [];
-        const failed: string[] = [];
-        for (const target of orderTargets(ws, subject.targets)) {
-          try {
-            await removeExact(ws, target, subject);
-            deleted.push(target);
-          } catch {
-            failed.push(target);
-          }
-        }
-        return { outcome: "applied", result: { deleted, failed } };
+        // The posture may have changed between our fence bump and the crash; never finish then.
+        if ((await exclusionOf(ws)) !== subject.exclusion) return { outcome: "indeterminate" };
+        return { outcome: "applied", result: await removeReviewed(ws, subject, false) };
       });
     },
   };

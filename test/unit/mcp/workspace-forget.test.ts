@@ -689,14 +689,20 @@ describe("workspace forget plans", () => {
     });
 
     it("refuses a plan the commit parser could not accept", async () => {
-      const dir = rel("workspaces", WS, "observations");
-      const body = (id: string): string => JSON.stringify({ schemaVersion: 1, generation: 1, data: { workspaceId: WS, observationId: id } });
-      for (let i = 0; i < 26_000; i += 1) {
-        const id = `bulk_${String(i)}`;
-        fs.writeFileSync(path.join(dir, `${id}.json`), body(id), { mode: 0o600 });
-      }
-      const f = forgetter();
-      expect(await f.plan(request({ registry: true, cache: false, history: false }))).toEqual({ status: "refused", reason: "PLAN_TOO_LARGE" });
-    }, 120_000);
+      const at = (maxPlanNodes: number): WorkspaceForgetter =>
+        createWorkspaceForgetter({ root: home, now: () => T0, authorize: () => true, maxPlanNodes });
+      const nodes = (v: unknown): number => {
+        let n = 1;
+        if (typeof v === "object" && v !== null) for (const x of Object.values(v as Record<string, unknown>)) n += nodes(x);
+        return n;
+      };
+      const cacheOnly = { registry: false, cache: true, history: false };
+      const fits = await at(100_000).plan(request(cacheOnly));
+      if (fits.status !== "planned") throw new Error("expected a plan");
+      const size = nodes(fits.plan);
+      // The whole plan counts (retained artifacts and residuals included), at the exact bound.
+      expect((await at(size).plan(request(cacheOnly))).status).toBe("planned");
+      expect(await at(size - 1).plan(request(cacheOnly))).toEqual({ status: "refused", reason: "PLAN_TOO_LARGE" });
+    });
   });
 });

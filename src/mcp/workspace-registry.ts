@@ -3,6 +3,8 @@ import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { readRetentionCachePolicy, type CachePolicy } from "../cache/cache-policy.js";
 import { encodeCanonicalCbor, type CborValue } from "../echo/canonical-cbor.js";
+import { isIncarnationRecord } from "./incarnation-records.js";
+import { isWorkspaceMetadata } from "./workspace-record-registry.js";
 
 /** The identity version `deriveWorkspaceId` hashes; changing it changes every derived workspace ID. */
 export const IDENTITY_VERSION = 1;
@@ -782,19 +784,42 @@ function registryRecordFile(graftDir: string, key: RegistryRecordKey): string {
   return key.incarnationId === undefined ? paths.metadataPath : paths.incarnationMetadataPath;
 }
 
-/** The record body whether it is plain registry JSON or a record-store envelope. */
-function registryBody(parsed: unknown): unknown {
-  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-    && Object.hasOwn(parsed, "generation") && Object.hasOwn(parsed, "data")) {
-    return (parsed as Record<string, unknown>)["data"];
+/**
+ * The validated record body for either writer format: plain registry JSON checked
+ * with the registry schema guard, or a record-store envelope whose envelope and
+ * body are both checked. Undefined when neither format validates.
+ */
+function registryBody(parsed: unknown, incarnation: boolean): Record<string, unknown> | undefined {
+  if (!isRecord(parsed)) return undefined;
+  if (Object.hasOwn(parsed, "generation") || Object.hasOwn(parsed, "data")) {
+    const generation = parsed["generation"];
+    if (parsed["schemaVersion"] !== 1 || typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 1) {
+      return undefined;
+    }
+    const data = parsed["data"];
+    const valid = incarnation ? isIncarnationRecord(data) : isWorkspaceMetadata(data);
+    return valid && isRecord(data) ? data : undefined;
   }
-  return parsed;
+  const valid = incarnation ? isIncarnationMetadataRecord(parsed) : isWorkspaceMetadataRecord(parsed);
+  return valid ? parsed : undefined;
+}
+
+/** True when a `<file>.quarantine.*` sibling exists; read-only. */
+async function hasQuarantineSibling(file: string): Promise<boolean> {
+  const prefix = `${path.basename(file)}.quarantine.`;
+  try {
+    return (await fsp.readdir(path.dirname(file))).some((name) => name.startsWith(prefix));
+  } catch (error: unknown) {
+    if (hasErrorCode(error, "ENOENT")) return false;
+    throw error;
+  }
 }
 
 /**
  * Read-only: fingerprints one registry metadata file as raw bytes without
- * locking, creating or moving anything. A file that is unsafe or whose identity
- * fields do not match its key is `invalid`.
+ * locking, creating or moving anything. A file that is unsafe, fails its schema,
+ * or whose identity fields do not match its key is `invalid`; a missing file
+ * with a quarantined sibling is `invalid`, not `absent`.
  */
 export async function inspectRegistryRecord(graftDir: string, key: RegistryRecordKey): Promise<RegistryRecordInspection> {
   const file = registryRecordFile(graftDir, key);
@@ -804,19 +829,18 @@ export async function inspectRegistryRecord(graftDir: string, key: RegistryRecor
     assertOwnedByCurrentUser(stat, file);
     if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) return { status: "invalid" };
     const raw = await fsp.readFile(file);
-    let body: unknown;
+    let fields: Record<string, unknown> | undefined;
     try {
-      body = registryBody(JSON.parse(raw.toString("utf8")));
+      fields = registryBody(JSON.parse(raw.toString("utf8")), key.incarnationId !== undefined);
     } catch {
       return { status: "invalid" };
     }
-    if (typeof body !== "object" || body === null || Array.isArray(body)) return { status: "invalid" };
-    const fields = body as Record<string, unknown>;
+    if (fields === undefined) return { status: "invalid" };
     if (fields["workspaceId"] !== key.workspaceId) return { status: "invalid" };
     if (key.incarnationId !== undefined && fields["incarnationId"] !== key.incarnationId) return { status: "invalid" };
     return { status: "ok", sha256: crypto.createHash("sha256").update(raw).digest("hex") };
   } catch (error: unknown) {
-    if (hasErrorCode(error, "ENOENT")) return { status: "absent" };
+    if (hasErrorCode(error, "ENOENT")) return (await hasQuarantineSibling(file)) ? { status: "invalid" } : { status: "absent" };
     throw error;
   }
 }

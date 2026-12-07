@@ -59,9 +59,14 @@ export interface RecordStore {
   /**
    * Delete a record under its lock if it is at `expectedGeneration` (0 means "expected absent").
    * The generation restarts at 1 if the record is written again, so only restore-style
-   * callers that own the record's lifecycle should remove.
+   * callers that own the record's lifecycle should remove. With `expectedDigest` the
+   * record's `recordDigest` must also match under the lock, so a record recreated at
+   * the same generation with other data is refused, not deleted.
    */
-  remove(relPath: string, options: { readonly expectedGeneration: number }): Promise<{ readonly status: "removed" | "absent" }>;
+  remove(
+    relPath: string,
+    options: { readonly expectedGeneration: number; readonly expectedDigest?: string | undefined },
+  ): Promise<{ readonly status: "removed" | "absent" }>;
   /** Move a record aside under its lock, keeping the bytes. Absent records report absent. */
   quarantine(relPath: string, reason: string): Promise<RecordReadResult<never>>;
 }
@@ -85,6 +90,19 @@ export class RecordGenerationConflictError extends Error {
     );
     this.name = "RecordGenerationConflictError";
   }
+}
+
+/** A guarded remove found the record at the expected generation but holding other data. */
+export class RecordDigestConflictError extends Error {
+  public constructor(public readonly relPath: string) {
+    super(`Record digest conflict for ${relPath}: the record holds other data`);
+    this.name = "RecordDigestConflictError";
+  }
+}
+
+/** Content digest of a record's data, as `read` returns it; stable for unchanged bytes. */
+export function recordDigest(data: unknown): string {
+  return crypto.createHash("sha256").update(JSON.stringify({ data })).digest("hex");
 }
 
 function hasErrorCode(error: unknown, code: string): boolean {
@@ -312,7 +330,7 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
       return withLock(file, () => quarantine(file, reason));
     },
 
-    async remove(relPath, { expectedGeneration }) {
+    async remove(relPath, { expectedGeneration, expectedDigest }) {
       const { file } = resolveRecord(relPath);
       try {
         await fsp.lstat(file);
@@ -334,6 +352,9 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
           throw new RecordGenerationConflictError(relPath, expectedGeneration, actual);
         }
         if (current.status === "absent") return { status: "absent" as const };
+        if (expectedDigest !== undefined && recordDigest(current.data) !== expectedDigest) {
+          throw new RecordDigestConflictError(relPath);
+        }
         await fsp.rm(file);
         await fsyncDirectory(path.dirname(file));
         return { status: "removed" as const };

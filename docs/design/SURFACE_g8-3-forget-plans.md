@@ -46,9 +46,12 @@ exclusion policy.
 - Registry metadata (`metadata.json` of the workspace and of each incarnation)
   is not always a record-store envelope (the registry writes plain JSON), so it
   is fingerprinted as raw bytes (SHA-256) with a check that its identity fields
-  match its path, and removed only while the fingerprint still matches, under
+  match its path and that it passes the registry schema for its writer format
+  (plain registry JSON, or a record-store envelope with a valid body), and removed only while the fingerprint still matches, under
   the registry's own workspace lock (`workspace-registry.ts`, an already
-  allowlisted boundary). Other targets use record generations.
+  allowlisted boundary). Other targets use record generations plus a content
+  digest of the record data, checked under the record lock on removal, because a
+  generation restarts at 1 when a deleted record is recreated.
 - Fail closed: a quarantined, malformed or mismatched record, or a quarantine
   sibling, in a selected category refuses planning with `STATE_UNREADABLE` and
   the target names. A history category with a binding that is `active` while the
@@ -60,8 +63,15 @@ exclusion policy.
 - Plan: operation `forget`, targets sorted by the G5.1 builder, `writeTargets`
   equal to targets, no target-repo mutation, `retainedArtifacts` the exact names
   of unselected categories. Preconditions: `fenceGeneration`, `exclusion`
-  (`allowed` or `excluded`), `generations`, `fingerprints`. A change of exclusion
-  posture makes the plan stale, so the reviewed disclosure stays true.
+  (`allowed` or `excluded`), `generations`, `digests`, `fingerprints`. A change of
+  exclusion posture makes the plan stale, so the reviewed disclosure stays true;
+  posture is read again after the fence write (refusing before any deletion) and
+  on recovery (quarantining instead of finishing). Unreadable records and failed
+  directory listings are classified by category: they block only a selected
+  category, and an unselected one discloses them in `retainedArtifacts` (a failed
+  listing as `<category>/unlisted`). A plan past the commit parser's node bound
+  refuses `PLAN_TOO_LARGE`. A binding whose store claim could not be removed is
+  kept and reported failed, so a fresh plan still finds the claim.
 - Residual disclosure (`residualRecords`): consent audit receipts of the
   workspace (read-only scan, unreadable ones disclosed as
   `consent-audit-unreadable` with absolute paths assumed), plus the operation
