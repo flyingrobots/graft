@@ -40,6 +40,8 @@ export interface RepoLocalAttachInput {
 export interface RepoLocalAttachHooks {
   /** After the manifest was read and before the claimed binding is authorized. */
   readonly afterClaims?: (() => void | Promise<void>) | undefined;
+  /** After a refusal was decided and before authorization is re-checked for it. */
+  readonly beforeRefusal?: (() => void | Promise<void>) | undefined;
   /** After validation passed and before the final re-check and write. */
   readonly beforeWrite?: (() => void | Promise<void>) | undefined;
   /** After the binding record was written, before the final re-check. */
@@ -239,8 +241,10 @@ export function createRepoLocalAttachService(options: {
     const deny: RepoLocalAttachResult = { status: "refused", reason: "NOT_AUTHORIZED" };
     if (!authorized(input.credential, input.workspaceId)) return deny;
     /** Re-check authorization before returning anything that reveals store state. */
-    const refuse = (reason: RepoLocalAttachRefusal, historyBindingId?: string): RepoLocalAttachResult =>
-      !authorized(input.credential, input.workspaceId, historyBindingId) ? deny : { status: "refused", reason };
+    const refuse = async (reason: RepoLocalAttachRefusal, historyBindingId?: string): Promise<RepoLocalAttachResult> => {
+      await hooks?.beforeRefusal?.();
+      return !authorized(input.credential, input.workspaceId, historyBindingId) ? deny : { status: "refused", reason };
+    };
     const project = <S extends "valid" | "attached" | "already-attached">(status: S, c: Claims, digest: string):
       { readonly status: S } & RepoLocalAttachment => ({
       status, workspaceId: input.workspaceId, historyBindingId: c.historyBindingId, historyStoreId: c.historyStoreId,

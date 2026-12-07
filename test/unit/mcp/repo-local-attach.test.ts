@@ -209,6 +209,14 @@ describe("repo-local portable attachment validation", () => {
       expect(await svc.attach(wrongId)).toEqual({ status: "refused", reason: "NOT_AUTHORIZED" });
     });
 
+    it("re-checks authorization before every refusal that reveals store state", async () => {
+      plantClone();
+      await seedIncarnation("suspect");
+      const svc = service({ beforeRefusal: () => { sessions.revoke(grantId); } });
+      expect(await svc.attach(request())).toEqual({ status: "refused", reason: "NOT_AUTHORIZED" });
+      expect(await service().attach(request())).toEqual({ status: "refused", reason: "NOT_AUTHORIZED" });
+    });
+
     it("refuses a grant revoked before the write", async () => {
       plantClone();
       await seedIncarnation();
