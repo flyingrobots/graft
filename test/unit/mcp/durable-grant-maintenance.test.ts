@@ -131,6 +131,15 @@ describe("durable-grant maintenance", () => {
     expect(await open().grants.grant(key)).toMatchObject({ state: "expired" });
   });
 
+  it("refuses an expired grant as expired even when consent is also revoked, before any authorizing write", async () => {
+    const { key, binding } = await activate();
+    await install(key, { expiresAt: iso(10) });
+    const o = open();
+    await o.consent.revoke({ workspaceId: ws, consentAuthorityRecordId: binding.consentAuthorityRecordId });
+    clock = new Date(iso(10));
+    expect(await codeOf(o.grants.update({ ...key, update: later(11) }))).toBe("GRANT_EXPIRED");
+  });
+
   it("pauses automatically on revocation, with no update landing", async () => {
     const { key } = await activate();
     await install(key);
@@ -351,7 +360,10 @@ describe("durable-grant maintenance", () => {
       const p = await resumePlan();
       return open().pr.resume({ ...key, ...p });
     };
+    const generationBefore = (await open().pr.status(key)).bindingGeneration;
     expect(await attempt()).toMatchObject({ status: "refused", detail: expect.stringMatching(/grant/i) });
+    // Refused before any write: the binding record was never resumed and re-paused.
+    expect((await open().pr.status(key)).bindingGeneration).toBe(generationBefore);
     expect((await queryOf(key)).binding.lifecycle).toBe("paused");
     await install(key, { expiresAt: iso(60), revocationEpoch: 1 });
     expect(await attempt()).toMatchObject({ status: "committed" });

@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Durable-grant maintenance (internal, G6.7, #152)**:
+  `createDurableGrantMaintenance` keeps a `durable-grant` binding up to date
+  between sessions while a host-issued grant is live. The grant record carries
+  an opaque grant ID, an expiry and a revocation epoch (never a bearer token).
+  An expired or revoked grant pauses the binding automatically
+  (`authority-expired`), bound to the grant version observed so a concurrent
+  renewal is not paused; frozen history stays readable. A lower epoch never
+  replaces a grant and a revoked epoch never reactivates. `grant` is read-only
+  and returns a fresh projection. Resuming a durable-grant binding now needs a
+  live grant. Quarantined records fail closed.
+
 - **Include and exclude plans (internal, G8.2, #164)**:
   `createExclusionLifecycle` plans an `exclude` or `include` without writing
   or moving any record, and commits the reviewed plan through the journal. The
