@@ -30,6 +30,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Deterministic observation promotion (internal, G3.4, #124)**:
+  `observeAfterSuccess` runs an operation and, only when it succeeded, registers
+  the workspace it ran in under Graft home: a Git workspace under a granted
+  root or an explicitly opened non-Git root. An ad hoc file or object operation,
+  a failed operation, a `no-store` workspace and an excluded workspace register
+  nothing, and the target repository never gains `.graft`. Workspace ids are
+  derived, the first incarnation id is derived from the workspace id (racing
+  first observations converge on one record set), and the incarnation starts
+  `unknown`, so no durable state can attach yet. A repeat observation only moves
+  `lastObservedAt` forward through a generation-fenced write (new
+  `WorkspaceRecordRegistry.touchObserved`, plus `hasQuarantined`). Quarantined
+  workspace or incarnation records and an unreadable exclusion registry fail
+  closed. The grant is re-checked before every write and before any refusal
+  that reveals store state, and exclusion is re-checked after the write. The
+  request is deep-copied once as plain data; the outcome is a closed shape
+  (`isPromotionOutcome`). A promotion that cannot complete never fails the
+  operation. No public tool, MCP or CLI wiring.
+
 - **Ephemeral fallback (internal, G3.8, #128)**: `safeReadWithEphemeralFallback`
   runs the daemon path first and, only when it reports `daemon-unavailable`,
   `protocol-incompatible` or `store-unwritable`, reads in-process through the
