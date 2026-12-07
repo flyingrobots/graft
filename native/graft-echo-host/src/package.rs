@@ -423,4 +423,48 @@ mod tests {
         assert_eq!(settled, Settlement::Undecided);
         assert_eq!(r.occurrence_nodes(), 0);
     }
+
+    fn wal_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("graft-t7-unit-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_pending_submission_recovers_as_pending_and_settles_once() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = wal_dir("pending");
+        let submission = {
+            let mut first = register(false, Storage::Directory(dir.clone())).expect("registers");
+            first.admit(&vars(3)).expect("admits")
+        };
+        let mut second = register(false, Storage::Directory(dir.clone())).expect("recovers");
+        let found = second.recovered().expect("reads the WAL");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].posture, Posture::Pending);
+        assert_eq!(found[0].vars, vars(3));
+        assert_eq!(found[0].submission, submission);
+        assert_eq!(second.settle(submission), Settlement::Applied);
+        assert_eq!(second.occurrence_nodes(), 1);
+        drop(second);
+        let third = register(false, Storage::Directory(dir.clone())).expect("recovers");
+        assert_eq!(
+            third.recovered().expect("reads")[0].posture,
+            Posture::Applied
+        );
+        assert_eq!(third.occurrence_nodes(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_wal_path_that_is_a_file_refuses_recovery_and_is_left_alone() {
+        let dir = wal_dir("file");
+        std::fs::write(&dir, "not a wal").expect("writes");
+        assert!(matches!(
+            register(false, Storage::Directory(dir.clone())),
+            Err(StartRefused::Recovery)
+        ));
+        assert_eq!(std::fs::read_to_string(&dir).expect("reads"), "not a wal");
+        let _ = std::fs::remove_file(dir);
+    }
 }

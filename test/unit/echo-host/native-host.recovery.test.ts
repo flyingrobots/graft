@@ -206,7 +206,7 @@ function defineSuite(): void {
       expect(snapshot(dir)).toEqual(before);
     });
 
-    it("refuses a WAL that is not a directory of records, and creates no history in its place", async () => {
+    it("refuses a WAL that is not a directory of records, and creates no history in its place", () => {
       const parent = walDir();
       const notADirectory = path.join(parent, "wal");
       fs.writeFileSync(notADirectory, "not a wal");

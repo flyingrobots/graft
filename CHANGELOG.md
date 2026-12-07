@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Occurrence recovery (internal, B1' T7)**: a native host restarted over a
+  WAL rebuilds its occurrence index before it reads a frame. Committed and
+  rejected occurrences keep their stage, a submission Echo accepted but never
+  decided (`AcceptedPending`) is re-admitted and settled once under its
+  original submission identity, and an outcome Echo cannot interpret is
+  `indeterminate`. A resubmission after a crash adds no second effect, and a
+  changed binding is still `occurrence-conflict`. A WAL, record or storage path
+  the host cannot read stops it with exit code 4 and leaves the files
+  untouched, so no empty history replaces a damaged one; a package that does
+  not verify keeps exit code 3 and is checked before the WAL is opened. A torn
+  tail record is discarded by Echo and the host serves the history before it.
+  Measured recovery cost is about 0.8 to 1.2 ms per occurrence node when each
+  occurrence has its own tick, far above the Table 1a bulk-tick budget of
+  65 microseconds; see the T7 design packet. No Graft caller submits mutations
+  yet.
+
 - **Cache inspection (internal, G4.9)**: `createCacheInspector` gives an
   authorized, redacted, read-only view of the durable derived cache.
   `inspectView` (any `workspace-read` grant on that view) reports only that
