@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Object-only `safe_read` (internal, G3.1)**: `safeReadThroughFileObject`
+  reads one authorized file object through the same single-observation policy
+  as an opened-root read. The object id resolves only for the credential's own
+  grant, so another session's object, a root id, a released id and an unknown id
+  yield no read and no receipt. The receipt names only the `file-object` scope
+  (no workspace), nothing is registered or written to the host, and authority is
+  re-checked after the read so a revoked grant or released object discloses
+  nothing, not even a refusal. An object has no name: policy runs against a fixed
+  label, so name-based policy cannot apply and a caller cannot supply a policy
+  path. The result is a closed projection with no path, and a refused read
+  carries no digest or size. `createFileObjectReader` bounds a host-opened
+  descriptor by both reported size and bytes read and refuses non-regular files
+  before reading. No public tool.
+
 - **Workspace-routed `read_range` (internal, G3.5)**: `readRangeThroughWorkspaceView`
   returns a bounded 1-based line range of one file beneath a `workspace-read`
   view, through the same opener, policy, incarnation and receipt gates as the
