@@ -1,0 +1,108 @@
+---
+title: "G8.3 forget plans"
+legend: SURFACE
+cycle: SURFACE_g8-3-forget-plans
+---
+
+# G8.3 forget plans
+
+Issue: flyingrobots/graft#165. Contract: "Exclusion, preservation, and
+deletion", "Normative state transitions" and "Forget" in
+`SURFACE_graft-managed-workspace-store.md`; roadmap row G8.3. Builds on the
+G5.1 plan, G5.3 precondition engine, G5.4 journal, G5.6 prune consumer pattern,
+G5.7 commit engine and the G8.1 exclusion registry.
+
+## Hill
+
+Forget is planned first and mutates nothing. Committing the reviewed plan
+deletes exactly the reviewed Graft-managed registry, cache and history records
+of one workspace, never a record outside the set, never twice, and a restart
+mid-commit rolls forward or quarantines. The plan separately discloses the
+audit residue that survives and the exclusion posture, and forget never changes
+exclusion policy.
+
+## Decisions
+
+- Module `src/mcp/workspace-forget.ts`: `createWorkspaceForgetter`
+  (`plan`, `commit`, `executor`, `reconcile`). `executor` is the G5.7
+  `OperationExecutor` for `forget`, so the generic and `workspace_forget`
+  commit paths run the same code. Public tool wiring and CLI are out of scope.
+- Request: exactly `{ workspaceId, incarnationId, select }`, `select` exactly
+  `{ registry, cache, history }` booleans. The caller object is copied once into
+  a null-prototype object with `defineProperty` (an own `__proto__` key survives
+  to validation and is rejected as unknown). `incarnationId` is the incarnation
+  the operator reviewed; it satisfies the plan schema and the approval binding,
+  while the plan covers every incarnation of the workspace.
+- Authorization is a required host seam `authorize(workspaceId)`. It runs before
+  planning and again before any result that reveals store state (a plan, a
+  blocker list, a stale `changed` list); a denial returns only `UNAUTHORIZED`.
+- Targets are exact names, none an absolute path: `registry/workspace`,
+  `registry/incarnation/<id>`, `registry/view/<id>`, `registry/observation/<id>`,
+  `cache/<incarnation>/<kind>/<artifact>`, `history/<binding>/binding`,
+  `.../maintenance`, `.../manifest`, `.../claim/<store>`, `history/consent/<id>`.
+  Every record is read by key with an identity guard (its own IDs equal the
+  path's), `failClosedOnQuarantine` and `quarantine: false`, so planning and
+  observing never move anything aside.
+- Registry metadata (`metadata.json` of the workspace and of each incarnation)
+  is not always a record-store envelope (the registry writes plain JSON), so it
+  is fingerprinted as raw bytes (SHA-256) with a check that its identity fields
+  match its path, and removed only while the fingerprint still matches, under
+  the registry's own workspace lock (`workspace-registry.ts`, an already
+  allowlisted boundary). Other targets use record generations.
+- Fail closed: a quarantined, malformed or mismatched record, or a quarantine
+  sibling, in a selected category refuses planning with `STATE_UNREADABLE` and
+  the target names. A history category with a binding that is `active` while the
+  workspace is not excluded refuses `HISTORY_ACTIVE` (maintenance must be paused
+  or fenced by exclusion first). A non-empty provider directory refuses
+  `PROVIDER_DATA_PRESENT`: the record store cannot delete an opaque provider tree
+  (purge, G8.4, owns that). An unreadable exclusion registry refuses
+  `EXCLUSION_UNREADABLE` because the posture cannot be disclosed.
+- Plan: operation `forget`, targets sorted by the G5.1 builder, `writeTargets`
+  equal to targets, no target-repo mutation, `retainedArtifacts` the exact names
+  of unselected categories. Preconditions: `fenceGeneration`, `exclusion`
+  (`allowed` or `excluded`), `generations`, `fingerprints`. A change of exclusion
+  posture makes the plan stale, so the reviewed disclosure stays true.
+- Residual disclosure (`residualRecords`): consent audit receipts of the
+  workspace (read-only scan, unreadable ones disclosed as
+  `consent-audit-unreadable` with absolute paths assumed), plus the operation
+  plan, operation journal, commit claim and forget fence, and the cache prune
+  fence when present. `retentionDays: 0` means no automatic expiry. No tombstone
+  is kept. Empty store directories may remain; they hold IDs, no records.
+- Fence: record `forget-fences/<workspaceId>.json` outside the forgotten tree
+  (a fence inside it would be deleted and its generation restart). Commit runs
+  `journal.execute`; inside `apply` `guardedCommit` rechecks fence, exclusion and
+  every target's generation or fingerprint; any difference refuses
+  `OPERATION_PLAN_STALE` and deletes nothing. Apply bumps the fence by CAS, then
+  deletes in dependency order (binding last, workspace metadata last overall). A
+  failed removal is reported in `failed` (status `partial`); the plan is spent.
+- Outputs are fresh named-field projections (`deleted`, `failed`, `exclusion`,
+  `targets`); stored journal results are re-validated on replay.
+- Restart: probe fence unchanged is `not-applied`; advanced by this operation is
+  roll-forward of the remaining subject at the reviewed generation or
+  fingerprint; any other state is `indeterminate` and quarantines.
+- Approval (G5.2) and consent (G5.5) are enforced by the G5.7 engine before
+  `commit`.
+
+## Non-goals
+
+Include and exclude plans (G8.2), purge (G8.4), registry prune (G8.5),
+replacement quarantine (G8.7), forgetting corrupt or quarantined state (needs an
+operator repair path), deleting provider data trees, repo-local `.graft`
+removal, tombstone-retaining mode, tool and CLI wiring. No new production
+`node:path` import.
+
+## Acceptance
+
+Plan mutates nothing (including a corrupt record, which stays in place);
+commit deletes exactly the plan set and leaves unselected categories, other
+workspaces, other incarnations' unselected state, exclusion entry and audit
+receipts; an artifact that appears after planning survives; stale generation,
+changed fingerprint, vanished target, fence move, exclusion change and expired
+plan refuse with no deletion; retry replays; concurrent commits of one plan
+delete once; rival plan refused; crash after fence bump rolls forward, crash
+before bump aborts; indeterminate quarantines; unreadable state, active history,
+provider data and unreadable exclusion registry refuse; authorization denial,
+including a denial arriving mid-plan, reveals nothing; hostile request shapes
+(unknown, inherited, `__proto__`, non-boolean) are rejected; the exclusion
+entry is unchanged by forget and an excluded-and-forgotten location stays
+excluded.
