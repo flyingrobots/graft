@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Scoped status and list on the daemon route (#493)**: `startDaemonServer`
+  accepts a host-supplied `scopedControlPlane` (`ControlPlaneDisclosure`) and
+  then serves `POST /control/v1/status` and `POST /control/v1/list` on its
+  restricted socket. The credential travels only as `Authorization: Bearer`.
+  A narrowed grant gets redacted detail with no parent root or count; refusals
+  stay distinct (`401` unknown, expired or revoked, `403` not-granted, `400`
+  invalid request) and unknown and not-granted remain identical. Bodies are
+  bounded, answers are fresh validated projections, and without the option no
+  `/control/` path is served, so existing behavior is unchanged. The daemon
+  has no production grant issuer yet; the host supplies the service.
+
 - **Projection cache (internal, G11.5)**: `createProjectionCache` stores and
   reuses G11.4 document projections through the retained cache stack. A hit
   needs the caller's live grant (workspace and visibility context come from
