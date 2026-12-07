@@ -116,8 +116,8 @@ function isBindingInput(v: unknown): v is RepoLocalBindingInput {
     && isProvider(v["provider"]);
 }
 
-const providerDirOf = (historyBindingId: string): string => `history/${historyBindingId}/provider`;
-const bindingPath = (k: RepoLocalBindingKey): string => `workspaces/${k.workspaceId}/history/${k.historyBindingId}/binding.json`;
+export const repoLocalProviderDirOf = (historyBindingId: string): string => `history/${historyBindingId}/provider`;
+export const repoLocalBindingPath = (k: RepoLocalBindingKey): string => `workspaces/${k.workspaceId}/history/${k.historyBindingId}/binding.json`;
 export const repoLocalBindFenceResource = (k: RepoLocalBindingKey): string =>
   `repo-local-bind/${k.workspaceId}/${k.historyBindingId}`;
 
@@ -128,7 +128,7 @@ function isManifest(v: unknown): v is RepoLocalManifest {
   const parts = v["providerDir"].split("/");
   return parts.length === 3 && parts[0] === "history" && isTyped(parts[1], "historyBinding") && parts[2] === "provider";
 }
-function bindingGuard(key: RepoLocalBindingKey): (v: unknown) => v is RepoLocalBindingRecord {
+export function repoLocalBindingGuard(key: RepoLocalBindingKey): (v: unknown) => v is RepoLocalBindingRecord {
   return (v): v is RepoLocalBindingRecord => isObject(v) && hasExactKeys(v, BINDING_KEYS)
     && v["schemaVersion"] === 1 && v["storage"] === "repo-local"
     && v["workspaceId"] === key.workspaceId && v["historyBindingId"] === key.historyBindingId
@@ -164,7 +164,7 @@ async function ensureRealDir(dir: string): Promise<void> {
   assertOwned(stat.uid, dir);
 }
 
-async function readManifestFile(repoRoot: string): Promise<RepoLocalManifestRead> {
+export async function readRepoLocalManifestFile(repoRoot: string): Promise<RepoLocalManifestRead> {
   const graftDir = path.join(repoRoot, ".graft");
   try {
     const dir = await fsp.lstat(graftDir);
@@ -208,7 +208,7 @@ export function createRepoLocalInitService(options: {
   const store = createRecordStore({ root: options.root });
 
   const readBinding = (key: RepoLocalBindingKey) =>
-    store.read(bindingPath(key), bindingGuard(key), { failClosedOnQuarantine: true });
+    store.read(repoLocalBindingPath(key), repoLocalBindingGuard(key), { failClosedOnQuarantine: true });
 
   async function fenceGeneration(key: RepoLocalBindingKey): Promise<number> {
     const read = await readBinding(key);
@@ -228,10 +228,10 @@ export function createRepoLocalInitService(options: {
       }
       return false;
     };
-    const present = confirm(await readManifestFile(repoRoot));
+    const present = confirm(await readRepoLocalManifestFile(repoRoot));
     const graftDir = path.join(repoRoot, ".graft");
     for (const dir of [graftDir, path.join(graftDir, "history"), path.join(graftDir, "history", historyBindingId),
-      path.join(graftDir, ...providerDirOf(historyBindingId).split("/"))]) {
+      path.join(graftDir, ...repoLocalProviderDirOf(historyBindingId).split("/"))]) {
       await ensureRealDir(dir);
     }
     if (present) return;
@@ -249,7 +249,7 @@ export function createRepoLocalInitService(options: {
         await fsp.link(temp, path.join(graftDir, "manifest.json"));
       } catch (error: unknown) {
         if (!hasCode(error, "EEXIST")) throw error;
-        confirm(await readManifestFile(repoRoot));
+        confirm(await readRepoLocalManifestFile(repoRoot));
       }
     } finally {
       await fsp.rm(temp, { force: true });
@@ -258,7 +258,7 @@ export function createRepoLocalInitService(options: {
 
   async function writeBinding(record: RepoLocalBindingRecord): Promise<void> {
     try {
-      await store.write(bindingPath(record), record, { expectedGeneration: 0, failClosedOnQuarantine: true });
+      await store.write(repoLocalBindingPath(record), record, { expectedGeneration: 0, failClosedOnQuarantine: true });
     } catch (error: unknown) {
       if (!(error instanceof RecordGenerationConflictError)) throw error;
       const existing = await readBinding(record);
@@ -306,7 +306,7 @@ export function createRepoLocalInitService(options: {
     const b = input.binding;
     const manifest: RepoLocalManifest = {
       schemaVersion: 1, kind: MANIFEST_KIND, historyStoreId: b.historyStoreId,
-      provider: { kind: b.provider.kind, adapter: b.provider.adapter }, providerDir: providerDirOf(b.historyBindingId),
+      provider: { kind: b.provider.kind, adapter: b.provider.adapter }, providerDir: repoLocalProviderDirOf(b.historyBindingId),
     };
     const record: RepoLocalBindingRecord = {
       schemaVersion: 1, workspaceId: b.workspaceId, historyBindingId: b.historyBindingId,
@@ -343,7 +343,7 @@ export function createRepoLocalInitService(options: {
     readBinding,
     async readManifest(repoRoot) {
       if (typeof repoRoot !== "string" || !path.isAbsolute(repoRoot)) return { status: "invalid", reason: "repoRoot must be absolute" };
-      return readManifestFile(repoRoot);
+      return readRepoLocalManifestFile(repoRoot);
     },
   };
 }

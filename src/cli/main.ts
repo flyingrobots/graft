@@ -28,6 +28,7 @@ import { runInit } from "./init.js";
 import { runLocalHistoryDag } from "./local-history-dag.js";
 import { runMigrateLocalHistory } from "./migrate-local-history.js";
 import { emitPeerCommand, invokePeerCommand, writeLine, type Writer } from "./peer-command.js";
+import { runStoreDoctor } from "./store-doctor.js";
 import { runReviewCooldown } from "./review-cooldown.js";
 import { GRAFT_VERSION } from "../version.js";
 import { inspectLocalDaemon, type InspectDaemonOptions } from "../adapters/local-daemon-inspection-client.js";
@@ -40,6 +41,8 @@ export { resolveEntrypointArgs } from "./command-parser.js";
 export interface RunCliOptions {
   cwd?: string | undefined;
   graphRoot?: string | undefined;
+  /** Managed store root for `doctor store`; defaults to the per-user Graft root. */
+  storeRoot?: string | undefined;
   args?: readonly string[] | undefined;
   stdout?: Writer | undefined;
   stderr?: Writer | undefined;
@@ -68,6 +71,8 @@ function renderHelp(writer: Writer): void {
   writeLine(writer, "  daemon          Start the local MCP daemon");
   writeLine(writer, "  daemon status   Show read-only daemon status");
   writeLine(writer, "  daemon inspect  Capture bounded read-only daemon relationships (--json; --session/--workspace/--repo <id>)");
+  writeLine(writer, "  protocol-version  Print the client and daemon protocol versions as JSON");
+  writeLine(writer, "  doctor store    Check managed store integrity without changing it (--json)");
   writeLine(writer, "  review          Show a structural review summary for a ref range");
   writeLine(writer);
 
@@ -134,6 +139,12 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
     }
     writeLine(stdout, json ? JSON.stringify(result) : renderDaemonInspection(result, new Date().toISOString()));
     if (result.status !== "ok") process.exitCode = 1;
+    return;
+  }
+
+  // Storage diagnostics read only the managed store: no git, repo or daemon needed.
+  if (argv[0] === "doctor" && argv[1] === "store") {
+    await runStoreDoctor({ args: argv.slice(2), stdout, stderr, root: options.storeRoot });
     return;
   }
 
