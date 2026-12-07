@@ -142,10 +142,10 @@ function copyPlain(value: unknown, budget: { n: number }, depth = 0): unknown {
   return out;
 }
 
-const plainCopy = (value: unknown): unknown => copyPlain(value, { n: 0 });
+export const plainCopy = (value: unknown): unknown => copyPlain(value, { n: 0 });
 
 /** Strict plan validation over plain data: unknown keys, digest and ID all checked. */
-function planFromPlain(value: unknown): OperationPlan | undefined {
+export function planFromPlain(value: unknown): OperationPlan | undefined {
   try {
     const parsed = parseOperationPlan(encodeCanonicalCbor(value as CborValue));
     return parsed.ok ? parsed.plan : undefined;

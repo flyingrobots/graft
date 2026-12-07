@@ -98,7 +98,8 @@ export interface RecordRepositories {
   /** Append-only consent receipts: create and get only. */
   readonly receipts: KeyedRepository<ReceiptKey, JsonObject>;
   readonly exclusions: {
-    get(): Promise<RecordReadResult<ExclusionRegistry>>;
+    /** `readOnly` never moves an invalid registry aside; it reads as quarantined in place. */
+    get(options?: { readonly readOnly?: boolean }): Promise<RecordReadResult<ExclusionRegistry>>;
     exclude(workspaceId: string): Promise<void>;
     include(workspaceId: string): Promise<void>;
   };
@@ -228,10 +229,12 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
       identity: (k) => ({ receiptId: k.receiptId }),
     })),
     exclusions: {
-      get: async () => {
+      get: async (options) => {
         await refuseIfQuarantined();
-        const result = await store.read(EXCLUSION_PATH, isExclusionRegistry, { failClosedOnQuarantine: true });
-        return result;
+        return store.read(EXCLUSION_PATH, isExclusionRegistry, {
+          failClosedOnQuarantine: true,
+          ...(options?.readOnly === true ? { quarantine: false } : {}),
+        });
       },
       exclude: (id) => changeExclusions(id, true),
       include: (id) => changeExclusions(id, false),

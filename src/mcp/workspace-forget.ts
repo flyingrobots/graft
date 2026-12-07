@@ -1,0 +1,741 @@
+// G8.3 forget plans. Plans the deletion of one workspace's Graft-managed
+// registry, cache and history records without mutating anything, then commits
+// the reviewed plan through the G5.4 journal so the commit deletes precisely
+// the reviewed set. See docs/design/SURFACE_g8-3-forget-plans.md.
+
+import { storedGuard, CACHE_KINDS, artifactPath } from "../cache/incarnation-cache.js";
+import {
+  buildOperationPlan,
+  type OperationPlan,
+  type PlanRejection,
+  type ResidualRecord,
+} from "../contracts/operation-plan.js";
+import { guardedCommit, type Observation } from "../contracts/operation-precondition-engine.js";
+import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
+import { createMutationJournal, type ProbeOutcome, type RefusalReason } from "./mutation-journal.js";
+import { plainCopy, planFromPlain, type ExecutorInput, type ExecutorOutcome, type OperationExecutor } from "./operation-commit.js";
+import { createRecordRepositories, ExclusionRegistryQuarantinedError } from "./record-repositories.js";
+import {
+  RecordGenerationConflictError,
+  RecordQuarantinedError,
+  createRecordStore,
+  type RecordStore,
+} from "./record-store.js";
+import { inspectRegistryRecord, removeRegistryRecordIf } from "./workspace-registry.js";
+
+const DEFAULT_TTL_MS = 15 * 60 * 1000;
+const KEY_PREFIX = "workspace-forget/";
+const FENCE_RESOURCE = /^forget-fences\/([A-Za-z0-9_]+)\.json$/;
+const FREE_ID = /^[a-z][a-z0-9_]{2,127}$/;
+const ARTIFACT_FILE = /^(art_[0-9a-f]{32})\.json$/;
+const ARTIFACT_QUARANTINE = /^art_[0-9a-f]{32}\.json\.quarantine\./;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const SELECT_KEYS = ["registry", "cache", "history"] as const;
+const REQUEST_KEYS = ["workspaceId", "incarnationId", "select"] as const;
+const PRECONDITION_KEYS = ["fenceGeneration", "exclusion", "generations", "fingerprints"] as const;
+const MAX_ENTRIES = 100_000;
+
+export type ForgetCategory = (typeof SELECT_KEYS)[number];
+export type ExclusionPosture = "allowed" | "excluded";
+
+export interface ForgetSelection {
+  readonly registry: boolean;
+  readonly cache: boolean;
+  readonly history: boolean;
+}
+
+export interface ForgetHooks {
+  /** Test seams. `beforeRemove` runs inside the per-target failure boundary; the others propagate. */
+  readonly beforeFenceBump?: () => void | Promise<void>;
+  readonly afterFenceBump?: () => void | Promise<void>;
+  readonly beforeRemove?: (target: string) => void | Promise<void>;
+  readonly afterRemove?: (target: string) => void | Promise<void>;
+}
+
+export interface WorkspaceForgetterOptions {
+  readonly root: string;
+  readonly now: () => Date;
+  /** Host decision: may the caller forget this workspace (full workspace authority or `registry-admin`). */
+  readonly authorize: (workspaceId: string) => boolean | Promise<boolean>;
+  readonly ttlMs?: number;
+  /** Audience the host's approval token must name; defaults to `graft-daemon`. */
+  readonly approvalAudience?: string;
+  /** Test seam: the store the journal writes through. */
+  readonly journalStore?: RecordStore;
+  readonly hooks?: ForgetHooks;
+}
+
+export type ForgetPlanRefusal =
+  | "UNAUTHORIZED"
+  | "MALFORMED_REQUEST"
+  | "FENCE_UNREADABLE"
+  | "EXCLUSION_UNREADABLE"
+  | PlanRejection;
+export type ForgetBlockedReason = "STATE_UNREADABLE" | "HISTORY_ACTIVE" | "PROVIDER_DATA_PRESENT";
+
+export type ForgetPlanOutcome =
+  | { readonly status: "planned"; readonly plan: OperationPlan; readonly exclusion: ExclusionPosture }
+  | { readonly status: "refused"; readonly reason: ForgetPlanRefusal }
+  | { readonly status: "blocked"; readonly reason: ForgetBlockedReason; readonly targets: readonly string[] };
+
+export type ForgetCommitRefusal = RefusalReason | "UNAUTHORIZED" | "PLAN_NOT_FORGET" | "FENCE_UNREADABLE" | "EXCLUSION_UNREADABLE";
+
+export type ForgetCommitOutcome =
+  | {
+    readonly status: "committed" | "partial";
+    readonly replayed: boolean;
+    readonly deleted: readonly string[];
+    readonly failed: readonly string[];
+  }
+  | { readonly status: "refused"; readonly reason: ForgetCommitRefusal; readonly changed?: readonly string[]; readonly detail?: string };
+
+export interface ForgetReconcileReport {
+  readonly committed: readonly string[];
+  readonly aborted: readonly string[];
+  readonly quarantined: readonly string[];
+  readonly corrupt: readonly string[];
+}
+
+export interface WorkspaceForgetter {
+  /** Read-only: no record is created, moved aside or removed. */
+  plan(request: unknown): Promise<ForgetPlanOutcome>;
+  commit(input: { plan: unknown; idempotencyKey: string }): Promise<ForgetCommitOutcome>;
+  /** The G5.7 executor for `forget`. */
+  readonly executor: OperationExecutor;
+  reconcile(): Promise<ForgetReconcileReport>;
+}
+
+interface Subject {
+  readonly targets: readonly string[];
+  readonly generations: Readonly<Record<string, number>>;
+  readonly fingerprints: Readonly<Record<string, string>>;
+}
+interface ForgetResult {
+  readonly deleted: readonly string[];
+  readonly failed: readonly string[];
+}
+type Spec =
+  | { readonly mode: "record"; readonly rank: number; readonly category: ForgetCategory; readonly rel: string; readonly guard: (v: unknown) => boolean }
+  | { readonly mode: "raw"; readonly rank: number; readonly category: "registry"; readonly incarnationId: string | undefined };
+type Observed =
+  | { readonly status: "absent" }
+  | { readonly status: "unreadable" }
+  | { readonly status: "record"; readonly generation: number; readonly data: Record<string, unknown> }
+  | { readonly status: "raw"; readonly sha256: string };
+
+class FenceUnreadableError extends Error {}
+class ExclusionUnreadableError extends Error {}
+class StalePlanSignal extends Error {}
+
+const isPlain = (v: unknown): v is Record<string, unknown> => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const proto: unknown = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
+const hasExactKeys = (v: Record<string, unknown>, keys: readonly string[]): boolean => {
+  const own = Object.keys(v);
+  return own.length === keys.length && keys.every((k) => Object.hasOwn(v, k));
+};
+const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
+const byCodeUnit = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b));
+
+function typed(value: unknown, kind: IdKind): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    decodeTypedId(value, kind);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Copies caller data once into a null-prototype object, so an own `__proto__` key stays an ordinary key. */
+function copyFields(raw: unknown): Record<string, unknown> | undefined {
+  if (!isPlain(raw)) return undefined;
+  const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  for (const key of Reflect.ownKeys(raw)) {
+    if (typeof key !== "string") return undefined;
+    const d = Object.getOwnPropertyDescriptor(raw, key);
+    if (d === undefined || !("value" in d) || d.enumerable !== true) return undefined;
+    Object.defineProperty(out, key, { value: d.value, enumerable: true, writable: true, configurable: true });
+  }
+  return out;
+}
+
+interface Request {
+  readonly workspaceId: string;
+  readonly incarnationId: string;
+  readonly select: ForgetSelection;
+}
+
+function parseRequest(raw: unknown): Request | undefined {
+  const top = copyFields(raw);
+  if (top === undefined || !hasExactKeys(top, REQUEST_KEYS)) return undefined;
+  const sel = copyFields(top["select"]);
+  if (sel === undefined || !hasExactKeys(sel, SELECT_KEYS)) return undefined;
+  const { workspaceId, incarnationId } = top;
+  if (!typed(workspaceId, "workspace") || !typed(incarnationId, "incarnation")) return undefined;
+  const flags = SELECT_KEYS.map((k) => sel[k]);
+  if (!flags.every((f): f is boolean => typeof f === "boolean")) return undefined;
+  return { workspaceId, incarnationId, select: { registry: flags[0] ?? false, cache: flags[1] ?? false, history: flags[2] ?? false } };
+}
+
+const identityGuard = (fields: Readonly<Record<string, string>>) => (v: unknown): boolean =>
+  isPlain(v) && Object.entries(fields).every(([k, id]) => Object.hasOwn(v, k) && v[k] === id);
+
+function bindingGuard(workspaceId: string, bindingId: string) {
+  return (v: unknown): boolean =>
+    identityGuard({ workspaceId, historyBindingId: bindingId })(v)
+    && typed((v as Record<string, unknown>)["historyStoreId"], "historyStore")
+    && ((v as Record<string, unknown>)["lifecycle"] === "active" || (v as Record<string, unknown>)["lifecycle"] === "paused");
+}
+
+function seg(parts: readonly string[], i: number): string {
+  const v = parts[i];
+  if (v === undefined) throw new RangeError("Malformed forget target");
+  return v;
+}
+
+/** Resolves a target name to how it is stored and guarded; throws on any malformed name. */
+function specFor(ws: string, name: string): Spec {
+  const parts = name.split("/");
+  const base = `workspaces/${ws}`;
+  const need = (kind: IdKind, i: number): string => {
+    const id = seg(parts, i);
+    if (!typed(id, kind)) throw new RangeError("Malformed forget target");
+    return id;
+  };
+  const free = (i: number): string => {
+    const id = seg(parts, i);
+    if (!FREE_ID.test(id)) throw new RangeError("Malformed forget target");
+    return id;
+  };
+  const arity = (n: number): void => {
+    if (parts.length !== n) throw new RangeError("Malformed forget target");
+  };
+  switch (seg(parts, 0)) {
+    case "registry": {
+      const kind = seg(parts, 1);
+      if (kind === "workspace") { arity(2); return { mode: "raw", rank: 8, category: "registry", incarnationId: undefined }; }
+      if (kind === "incarnation") { arity(3); return { mode: "raw", rank: 7, category: "registry", incarnationId: need("incarnation", 2) }; }
+      if (kind === "view") {
+        arity(3);
+        const id = need("view", 2);
+        return { mode: "record", rank: 6, category: "registry", rel: `${base}/views/${id}.json`, guard: identityGuard({ workspaceId: ws, viewId: id }) };
+      }
+      if (kind === "observation") {
+        arity(3);
+        const id = free(2);
+        return { mode: "record", rank: 6, category: "registry", rel: `${base}/observations/${id}.json`, guard: identityGuard({ workspaceId: ws, observationId: id }) };
+      }
+      break;
+    }
+    case "cache": {
+      arity(4);
+      const inc = need("incarnation", 1);
+      const kind = seg(parts, 2);
+      const art = seg(parts, 3);
+      if (!(CACHE_KINDS as readonly string[]).includes(kind) || !/^art_[0-9a-f]{32}$/.test(art)) break;
+      const k = kind as (typeof CACHE_KINDS)[number];
+      return { mode: "record", rank: 0, category: "cache", rel: artifactPath(ws, inc, k, art), guard: storedGuard(ws, inc, art) };
+    }
+    case "history": {
+      if (seg(parts, 1) === "consent") {
+        arity(3);
+        const id = need("consentAuthority", 2);
+        return { mode: "record", rank: 4, category: "history", rel: `${base}/consent-authority/${id}.json`, guard: identityGuard({ workspaceId: ws, consentAuthorityRecordId: id }) };
+      }
+      const hb = need("historyBinding", 1);
+      const what = seg(parts, 2);
+      if (what === "binding") {
+        arity(3);
+        return { mode: "record", rank: 5, category: "history", rel: `${base}/history-bindings/${hb}.json`, guard: bindingGuard(ws, hb) };
+      }
+      if (what === "maintenance") {
+        arity(3);
+        return { mode: "record", rank: 1, category: "history", rel: `${base}/maintenance/${hb}.json`, guard: identityGuard({ workspaceId: ws, historyBindingId: hb }) };
+      }
+      if (what === "manifest") {
+        arity(3);
+        return { mode: "record", rank: 2, category: "history", rel: `${base}/history/${hb}/store.json`, guard: identityGuard({ workspaceId: ws, historyBindingId: hb }) };
+      }
+      if (what === "claim") {
+        arity(4);
+        const hs = need("historyStore", 3);
+        return { mode: "record", rank: 3, category: "history", rel: `history-stores/${hs}.json`, guard: identityGuard({ historyStoreId: hs, historyBindingId: hb, workspaceId: ws }) };
+      }
+      break;
+    }
+    default:
+  }
+  throw new RangeError("Malformed forget target");
+}
+
+const orderTargets = (ws: string, names: readonly string[]): string[] =>
+  [...names].sort((a, b) => specFor(ws, a).rank - specFor(ws, b).rank || byCodeUnit(a, b));
+
+function isSubject(value: unknown): value is Subject {
+  if (!isPlain(value) || !hasExactKeys(value, ["targets", "generations", "fingerprints"])) return false;
+  const { targets, generations, fingerprints } = value;
+  return isStringArray(targets) && isPlain(generations) && isPlain(fingerprints)
+    && Object.values(generations).every((g) => Number.isSafeInteger(g))
+    && Object.values(fingerprints).every((f) => typeof f === "string" && SHA256_HEX.test(f));
+}
+
+function isForgetResult(value: unknown): value is ForgetResult {
+  return isPlain(value) && hasExactKeys(value, ["deleted", "failed"]) && isStringArray(value["deleted"]) && isStringArray(value["failed"]);
+}
+
+const fencePath = (ws: string): string => {
+  decodeTypedId(ws, "workspace");
+  return `forget-fences/${ws}.json`;
+};
+
+function fenceGuard(workspaceId: string) {
+  return (v: unknown): v is { workspaceId: string; lastOperationId: string } =>
+    isPlain(v) && hasExactKeys(v, ["workspaceId", "lastOperationId"]) && v["workspaceId"] === workspaceId && typeof v["lastOperationId"] === "string";
+}
+
+const FIXED_RESIDUALS: readonly ResidualRecord[] = [
+  { kind: "operation-plan", retentionDays: 0, containsAbsolutePaths: false },
+  { kind: "operation-journal", retentionDays: 0, containsAbsolutePaths: false },
+  { kind: "commit-claim", retentionDays: 0, containsAbsolutePaths: false },
+  { kind: "forget-fence", retentionDays: 0, containsAbsolutePaths: false },
+];
+
+export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): WorkspaceForgetter {
+  const { root, now, hooks } = options;
+  const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
+  const approvalAudience = options.approvalAudience ?? "graft-daemon";
+  const store = createRecordStore({ root });
+  const repos = createRecordRepositories(store);
+
+  const authorized = async (ws: string): Promise<boolean> => {
+    const verdict: unknown = await options.authorize(ws);
+    return verdict === true;
+  };
+
+  async function readFence(ws: string): Promise<{ generation: number; lastOperationId: string | undefined }> {
+    const read = await store.read(fencePath(ws), fenceGuard(ws), { failClosedOnQuarantine: true, quarantine: false });
+    if (read.status === "quarantined") throw new FenceUnreadableError(read.reason);
+    if (read.status === "absent") return { generation: 0, lastOperationId: undefined };
+    return { generation: read.generation, lastOperationId: read.data.lastOperationId };
+  }
+
+  async function exclusionOf(ws: string): Promise<ExclusionPosture> {
+    try {
+      const read = await repos.exclusions.get({ readOnly: true });
+      if (read.status === "quarantined") throw new ExclusionUnreadableError(read.reason);
+      return read.status === "ok" && read.data.excludedWorkspaceIds.includes(ws) ? "excluded" : "allowed";
+    } catch (error: unknown) {
+      if (error instanceof ExclusionRegistryQuarantinedError) throw new ExclusionUnreadableError(error.reason);
+      throw error;
+    }
+  }
+
+  async function observeName(ws: string, name: string): Promise<Observed> {
+    const spec = specFor(ws, name);
+    if (spec.mode === "raw") {
+      const seen = await inspectRegistryRecord(root, { workspaceId: ws, incarnationId: spec.incarnationId });
+      if (seen.status === "absent") return { status: "absent" };
+      return seen.status === "ok" ? { status: "raw", sha256: seen.sha256 } : { status: "unreadable" };
+    }
+    const guard = (v: unknown): v is Record<string, unknown> => spec.guard(v);
+    const read = await store.read(spec.rel, guard, { failClosedOnQuarantine: true, quarantine: false });
+    if (read.status === "absent") return { status: "absent" };
+    if (read.status === "quarantined") return { status: "unreadable" };
+    return { status: "record", generation: read.generation, data: read.data };
+  }
+
+  async function removeExact(ws: string, name: string, subject: Subject): Promise<void> {
+    const spec = specFor(ws, name);
+    if (spec.mode === "raw") {
+      const sha = subject.fingerprints[name];
+      if (sha === undefined) throw new RangeError("No reviewed fingerprint for target");
+      const done = await removeRegistryRecordIf(root, { workspaceId: ws, incarnationId: spec.incarnationId }, sha);
+      if (done === "changed") throw new Error("registry record changed since review");
+      return;
+    }
+    const generation = subject.generations[name];
+    if (generation === undefined) throw new RangeError("No reviewed generation for target");
+    try {
+      await store.remove(spec.rel, { expectedGeneration: generation });
+    } catch (error: unknown) {
+      if (!(error instanceof RecordGenerationConflictError)) throw error;
+      const peek = await store.read(spec.rel, (v): v is unknown => v !== undefined, { failClosedOnQuarantine: true, quarantine: false });
+      if (peek.status !== "absent") throw error;
+    }
+  }
+
+  const journal = createMutationJournal({
+    store: options.journalStore ?? store,
+    fenceReader: async (resource) => {
+      const m = FENCE_RESOURCE.exec(resource);
+      const ws = m?.[1];
+      if (ws === undefined) throw new FenceUnreadableError("unrecognized fence resource");
+      return (await readFence(ws)).generation;
+    },
+    now,
+  });
+
+  interface Discovery {
+    readonly names: Record<ForgetCategory, string[]>;
+    readonly unreadable: Record<ForgetCategory, string[]>;
+    readonly generations: Record<string, number>;
+    readonly fingerprints: Record<string, string>;
+    readonly activeBindings: string[];
+    readonly providerData: string[];
+    cachePruneFence: boolean;
+  }
+
+  async function discover(ws: string): Promise<Discovery> {
+    const found: Discovery = {
+      names: { registry: [], cache: [], history: [] },
+      unreadable: { registry: [], cache: [], history: [] },
+      generations: {}, fingerprints: {}, activeBindings: [], providerData: [], cachePruneFence: false,
+    };
+    const base = `workspaces/${ws}`;
+    let budget = 0;
+    const take = (): void => {
+      budget += 1;
+      if (budget > MAX_ENTRIES) throw new RangeError("workspace holds too many records to forget in one plan");
+    };
+    const unreadable = (category: ForgetCategory, name: string): void => {
+      if (!found.unreadable[category].includes(name)) found.unreadable[category].push(name);
+    };
+    const consider = async (name: string): Promise<Observed> => {
+      take();
+      const spec = specFor(ws, name);
+      const seen = await observeName(ws, name);
+      if (seen.status === "unreadable") unreadable(spec.category, name);
+      if (seen.status === "record" || seen.status === "raw") {
+        found.names[spec.category].push(name);
+        if (seen.status === "record") found.generations[name] = seen.generation;
+        else found.fingerprints[name] = seen.sha256;
+      }
+      return seen;
+    };
+    const jsonIds = async (dir: string, valid: (id: string) => boolean, category: ForgetCategory): Promise<string[]> => {
+      const ids: string[] = [];
+      for (const n of await store.listNames(dir)) {
+        if (n.includes(".json.quarantine.")) { unreadable(category, `${category}/quarantined`); continue; }
+        if (!n.endsWith(".json")) continue;
+        const id = n.slice(0, -5);
+        if (valid(id)) ids.push(id);
+      }
+      return ids.sort(byCodeUnit);
+    };
+
+    await consider("registry/workspace");
+    const incarnations: string[] = [];
+    for (const n of await store.listNames(`${base}/incarnations`)) {
+      if (n.includes(".quarantine.")) { unreadable("registry", "registry/quarantined"); continue; }
+      if (typed(n, "incarnation")) incarnations.push(n);
+    }
+    incarnations.sort(byCodeUnit);
+    for (const inc of incarnations) {
+      await consider(`registry/incarnation/${inc}`);
+      for (const kind of CACHE_KINDS) {
+        const dir = `${base}/incarnations/${inc}/cache/${kind}`;
+        for (const n of await store.listNames(dir)) {
+          if (ARTIFACT_QUARANTINE.test(n)) { unreadable("cache", "cache/quarantined"); continue; }
+          const m = ARTIFACT_FILE.exec(n);
+          if (m?.[1] !== undefined) await consider(`cache/${inc}/${kind}/${m[1]}`);
+        }
+      }
+      if ((await store.listNames(`${base}/incarnations/${inc}/cache`)).includes("prune-fence.json")) found.cachePruneFence = true;
+    }
+    for (const id of await jsonIds(`${base}/views`, (i) => typed(i, "view"), "registry")) await consider(`registry/view/${id}`);
+    for (const id of await jsonIds(`${base}/observations`, (i) => FREE_ID.test(i), "registry")) await consider(`registry/observation/${id}`);
+
+    for (const id of await jsonIds(`${base}/consent-authority`, (i) => typed(i, "consentAuthority"), "history")) {
+      await consider(`history/consent/${id}`);
+    }
+    const bindingIds = await jsonIds(`${base}/history-bindings`, (i) => typed(i, "historyBinding"), "history");
+    for (const hb of bindingIds) {
+      const seen = await consider(`history/${hb}/binding`);
+      if (seen.status === "record") {
+        if (seen.data["lifecycle"] === "active") found.activeBindings.push(`history/${hb}/binding`);
+        await consider(`history/${hb}/claim/${String(seen.data["historyStoreId"])}`);
+      }
+    }
+    for (const hb of await jsonIds(`${base}/maintenance`, (i) => typed(i, "historyBinding"), "history")) {
+      await consider(`history/${hb}/maintenance`);
+    }
+    for (const n of await store.listNames(`${base}/history`)) {
+      if (!typed(n, "historyBinding")) continue;
+      await consider(`history/${n}/manifest`);
+      if ((await store.listNames(`${base}/history/${n}/provider`)).length > 0) found.providerData.push(`history/${n}/manifest`);
+    }
+    for (const c of SELECT_KEYS) found.names[c].sort(byCodeUnit);
+    return found;
+  }
+
+  async function receiptResiduals(ws: string): Promise<ResidualRecord[]> {
+    const out: ResidualRecord[] = [];
+    for (const name of await store.listNames("consent")) {
+      const m = /^([a-z][a-z0-9_]{2,127})\.json(\.quarantine\..+)?$/.exec(name);
+      const id = m?.[1];
+      if (id === undefined) continue;
+      const unreadableReceipt: ResidualRecord = { kind: "consent-audit-unreadable", retentionDays: 0, containsAbsolutePaths: true };
+      if (m?.[2] !== undefined) { out.push(unreadableReceipt); continue; }
+      const guard = (v: unknown): v is Record<string, unknown> =>
+        isPlain(v) && v["receiptId"] === id && typeof v["workspaceId"] === "string"
+        && Number.isSafeInteger(v["retentionDays"]) && (v["retentionDays"] as number) >= 0;
+      const read = await store.read(`consent/${id}.json`, guard, { failClosedOnQuarantine: true, quarantine: false });
+      if (read.status === "quarantined") out.push(unreadableReceipt);
+      else if (read.status === "ok" && read.data["workspaceId"] === ws) {
+        out.push({ kind: "consent-audit", retentionDays: read.data["retentionDays"] as number, containsAbsolutePaths: false });
+      }
+    }
+    return out;
+  }
+
+  async function buildPlan(req: Request): Promise<ForgetPlanOutcome> {
+    const { workspaceId: ws, incarnationId, select } = req;
+    let fenceGeneration: number;
+    let exclusion: ExclusionPosture;
+    try {
+      fenceGeneration = (await readFence(ws)).generation;
+      exclusion = await exclusionOf(ws);
+    } catch (error: unknown) {
+      if (error instanceof FenceUnreadableError) return { status: "refused", reason: "FENCE_UNREADABLE" };
+      if (error instanceof ExclusionUnreadableError) return { status: "refused", reason: "EXCLUSION_UNREADABLE" };
+      throw error;
+    }
+    const found = await discover(ws);
+    const chosen = SELECT_KEYS.filter((c) => select[c]);
+    const unreadable = chosen.flatMap((c) => found.unreadable[c]);
+    if (unreadable.length > 0) return { status: "blocked", reason: "STATE_UNREADABLE", targets: [...unreadable].sort(byCodeUnit) };
+    if (select.history) {
+      if (exclusion === "allowed" && found.activeBindings.length > 0) {
+        return { status: "blocked", reason: "HISTORY_ACTIVE", targets: [...found.activeBindings].sort(byCodeUnit) };
+      }
+      if (found.providerData.length > 0) {
+        return { status: "blocked", reason: "PROVIDER_DATA_PRESENT", targets: [...found.providerData].sort(byCodeUnit) };
+      }
+    }
+    const targets = chosen.flatMap((c) => found.names[c]);
+    const retained = SELECT_KEYS.filter((c) => !select[c]).flatMap((c) => found.names[c]);
+    const generations: Record<string, number> = {};
+    const fingerprints: Record<string, string> = {};
+    for (const t of targets) {
+      const g = found.generations[t];
+      const f = found.fingerprints[t];
+      if (g !== undefined) generations[t] = g;
+      if (f !== undefined) fingerprints[t] = f;
+    }
+    const residuals: ResidualRecord[] = [...FIXED_RESIDUALS, ...(await receiptResiduals(ws))];
+    if (select.cache && found.cachePruneFence) residuals.push({ kind: "cache-prune-fence", retentionDays: 0, containsAbsolutePaths: false });
+    const created = now();
+    const built = buildOperationPlan({
+      operation: "forget",
+      workspaceId: ws,
+      incarnationId,
+      createdAt: created.toISOString(),
+      expiresAt: new Date(created.getTime() + ttlMs).toISOString(),
+      preconditions: { fenceGeneration, exclusion, generations, fingerprints },
+      effects: { targets, writeTargets: targets, targetRepoMutation: false, retainedArtifacts: retained },
+      residualRecords: residuals,
+      approval: { scope: "workspace_forget", audience: approvalAudience },
+    });
+    if (!built.ok) return { status: "refused", reason: built.reason };
+    return { status: "planned", plan: built.plan, exclusion };
+  }
+
+  interface Shape {
+    readonly workspaceId: string;
+    readonly subject: Subject;
+    readonly fenceGeneration: number;
+    readonly planned: OperationPlan;
+  }
+
+  /** Validates the reviewed plan once and returns only fresh values derived from it. */
+  function planShape(raw: unknown): Shape | undefined {
+    let plan: OperationPlan | undefined;
+    try {
+      plan = planFromPlain(plainCopy(raw));
+    } catch {
+      return undefined;
+    }
+    if (plan?.operation !== "forget" || plan.effects.targetRepoMutation) return undefined;
+    if (!typed(plan.workspaceId, "workspace") || !typed(plan.incarnationId, "incarnation")) return undefined;
+    const { targets, writeTargets } = plan.effects;
+    if (targets.length === 0 || writeTargets.length !== targets.length || !writeTargets.every((t, i) => t === targets[i])) return undefined;
+    const pre = plan.preconditions;
+    if (!hasExactKeys(pre, PRECONDITION_KEYS)) return undefined;
+    const fence = pre["fenceGeneration"];
+    const exclusion = pre["exclusion"];
+    const gens = pre["generations"];
+    const prints = pre["fingerprints"];
+    if (typeof fence !== "number" || !Number.isSafeInteger(fence) || (exclusion !== "allowed" && exclusion !== "excluded")) return undefined;
+    if (!isPlain(gens) || !isPlain(prints)) return undefined;
+    const generations: Record<string, number> = {};
+    const fingerprints: Record<string, string> = {};
+    try {
+      for (const t of targets) {
+        const spec = specFor(plan.workspaceId, t);
+        if (spec.mode === "raw") {
+          const f = Object.hasOwn(prints, t) ? prints[t] : undefined;
+          if (typeof f !== "string" || !SHA256_HEX.test(f)) return undefined;
+          fingerprints[t] = f;
+        } else {
+          const g = Object.hasOwn(gens, t) ? gens[t] : undefined;
+          if (typeof g !== "number" || !Number.isSafeInteger(g)) return undefined;
+          generations[t] = g;
+        }
+      }
+    } catch {
+      return undefined;
+    }
+    if (Object.keys(gens).length !== Object.keys(generations).length || Object.keys(prints).length !== Object.keys(fingerprints).length) return undefined;
+    return { workspaceId: plan.workspaceId, subject: { targets: [...targets], generations, fingerprints }, fenceGeneration: fence, planned: plan };
+  }
+
+  async function observePlan(shape: Shape): Promise<Observation> {
+    const ws = shape.workspaceId;
+    const present: string[] = [];
+    const generations: Record<string, number> = {};
+    const fingerprints: Record<string, string> = {};
+    for (const t of shape.subject.targets) {
+      const seen = await observeName(ws, t);
+      if (seen.status === "record") { present.push(t); generations[t] = seen.generation; }
+      else if (seen.status === "raw") { present.push(t); fingerprints[t] = seen.sha256; }
+    }
+    return {
+      workspaceId: ws,
+      incarnationId: shape.planned.incarnationId,
+      targets: present,
+      preconditions: {
+        fenceGeneration: (await readFence(ws)).generation,
+        exclusion: await exclusionOf(ws),
+        generations,
+        fingerprints,
+      },
+    };
+  }
+
+  async function runCommit(shape: Shape, idempotencyKey: string): Promise<ForgetCommitOutcome> {
+    const { workspaceId: ws, subject, planned } = shape;
+    const fenceRel = fencePath(ws);
+    let stale: readonly string[] | undefined;
+    try {
+      const executed = await journal.execute({
+        idempotencyKey: `${KEY_PREFIX}${idempotencyKey}`,
+        plan: planned,
+        fence: { resource: fenceRel, generation: shape.fenceGeneration },
+        subject,
+        apply: async (ctx) => {
+          const guarded = await guardedCommit(planned, () => observePlan(shape), async () => {
+            await hooks?.beforeFenceBump?.();
+            await store.write(
+              fenceRel,
+              { workspaceId: ws, lastOperationId: ctx.operationId },
+              { expectedGeneration: ctx.fence.generation, failClosedOnQuarantine: true },
+            );
+            await hooks?.afterFenceBump?.();
+            const deleted: string[] = [];
+            const failed: string[] = [];
+            for (const target of orderTargets(ws, subject.targets)) {
+              try {
+                await hooks?.beforeRemove?.(target);
+                await removeExact(ws, target, subject);
+                deleted.push(target);
+              } catch {
+                failed.push(target);
+              }
+              await hooks?.afterRemove?.(target);
+            }
+            return { deleted, failed } satisfies ForgetResult;
+          }, now());
+          if (!guarded.ok) {
+            stale = guarded.changed;
+            throw new StalePlanSignal("stale plan");
+          }
+          return guarded.value;
+        },
+      });
+      if (executed.status === "refused") {
+        if (stale !== undefined) return { status: "refused", reason: "OPERATION_PLAN_STALE", changed: [...stale] };
+        return {
+          status: "refused",
+          reason: executed.reason,
+          ...(executed.detail === undefined ? {} : { detail: executed.detail }),
+        };
+      }
+      if (!isForgetResult(executed.result)) return { status: "refused", reason: "OPERATION_QUARANTINED", detail: "stored result is malformed" };
+      const deleted = [...executed.result.deleted];
+      const failed = [...executed.result.failed];
+      return { status: failed.length === 0 ? "committed" : "partial", replayed: executed.replayed, deleted, failed };
+    } catch (error: unknown) {
+      if (error instanceof FenceUnreadableError || error instanceof RecordQuarantinedError) return { status: "refused", reason: "FENCE_UNREADABLE" };
+      if (error instanceof ExclusionUnreadableError) return { status: "refused", reason: "EXCLUSION_UNREADABLE" };
+      throw error;
+    }
+  }
+
+  const forgetter: WorkspaceForgetter = {
+    async plan(request) {
+      const req = parseRequest(request);
+      if (req === undefined) return { status: "refused", reason: "MALFORMED_REQUEST" };
+      if (!(await authorized(req.workspaceId))) return { status: "refused", reason: "UNAUTHORIZED" };
+      const outcome = await buildPlan(req);
+      // Authority can lapse while the store is read; nothing it revealed may be returned then.
+      if (!(await authorized(req.workspaceId))) return { status: "refused", reason: "UNAUTHORIZED" };
+      return outcome;
+    },
+
+    async commit(input) {
+      const key: unknown = input.idempotencyKey;
+      if (typeof key !== "string" || key === "") throw new TypeError("Idempotency key must be a non-empty string");
+      const shape = planShape(input.plan);
+      if (shape === undefined) return { status: "refused", reason: "PLAN_NOT_FORGET" };
+      const ws = shape.workspaceId;
+      if (!(await authorized(ws))) return { status: "refused", reason: "UNAUTHORIZED" };
+      const outcome = await runCommit(shape, key);
+      if (!(await authorized(ws))) return { status: "refused", reason: "UNAUTHORIZED" };
+      return outcome;
+    },
+
+    executor: {
+      async commit(input: ExecutorInput): Promise<ExecutorOutcome> {
+        const outcome = await forgetter.commit({ plan: input.plan, idempotencyKey: input.idempotencyKey });
+        if (outcome.status === "refused") {
+          return { status: "refused", reason: outcome.reason, ...(outcome.detail === undefined ? {} : { detail: outcome.detail }) };
+        }
+        return { status: "committed", replayed: outcome.replayed, result: { deleted: [...outcome.deleted], failed: [...outcome.failed] } };
+      },
+      reconcile: () => forgetter.reconcile(),
+    },
+
+    async reconcile() {
+      return journal.reconcile(async (record): Promise<ProbeOutcome> => {
+        const m = FENCE_RESOURCE.exec(record.fence.resource);
+        const ws = m?.[1];
+        if (ws === undefined || !typed(ws, "workspace") || !isSubject(record.subject)) return { outcome: "indeterminate" };
+        const fence = await readFence(ws);
+        if (fence.generation === record.fence.generation) return { outcome: "not-applied" };
+        if (fence.generation !== record.fence.generation + 1 || fence.lastOperationId !== record.operationId) {
+          return { outcome: "indeterminate" };
+        }
+        // Our own bump landed: finish the reviewed set, and only that set.
+        const subject = record.subject;
+        for (const t of subject.targets) {
+          try { specFor(ws, t); } catch { return { outcome: "indeterminate" }; }
+        }
+        const deleted: string[] = [];
+        const failed: string[] = [];
+        for (const target of orderTargets(ws, subject.targets)) {
+          try {
+            await removeExact(ws, target, subject);
+            deleted.push(target);
+          } catch {
+            failed.push(target);
+          }
+        }
+        return { outcome: "applied", result: { deleted, failed } };
+      });
+    },
+  };
+  return forgetter;
+}
