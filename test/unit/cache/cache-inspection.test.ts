@@ -138,7 +138,7 @@ describe("cache inspection (G4.9)", () => {
     const i = w.inspector();
     const asWorkspace = await i.inspectWorkspace(w.docsGrant.credential, w.workspaceId, w.incarnationId);
     const asSrc = await i.inspectView(w.docsGrant.credential, w.srcView, w.incarnationId);
-    const unknown = await i.inspectView(w.docsGrant.credential, w.docsView.replace(/.$/, "a"), w.incarnationId);
+    const unknown = await i.inspectView(w.docsGrant.credential, generateTypedId("view"), w.incarnationId);
     expect(asWorkspace).toEqual({ ok: false, reason: "not-granted" });
     expect(asSrc).toEqual({ ok: false, reason: "not-granted" });
     expect(unknown).toEqual(asSrc);
@@ -205,7 +205,7 @@ describe("cache inspection (G4.9)", () => {
     const floor = { workspaceId: w.workspaceId, incarnationId: w.incarnationId, workspaceViewId: w.docsView };
     await epochCache().raiseFloor(floor, 1);
     const store = createRecordStore({ root: home });
-    const floorPath = `workspaces/${w.workspaceId}/incarnations/${w.incarnationId}/cache/floors/${w.docsView}.json`;
+    const floorPath = `workspaces/${w.workspaceId}/incarnations/${w.incarnationId}/cache/epoch-floors/${w.docsView}.json`;
     const names = fs.existsSync(path.join(home, floorPath));
     if (names) await store.quarantine(floorPath, "test");
     const result = await w.inspector().inspectView(w.docsGrant.credential, w.docsView, w.incarnationId);

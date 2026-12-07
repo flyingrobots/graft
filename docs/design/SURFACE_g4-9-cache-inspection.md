@@ -14,7 +14,7 @@ read-only and adds no deletion path; clearing stays the reviewed G5.6 prune.
 ## Decisions
 
 - Module `src/cache/cache-inspection.ts`: `createCacheInspector({ root, now,
-  sessions, capabilities, views, viewBudgetBytes?, globalBudgetBytes?,
+  sessions, capabilities, views, viewBudgetBytes?,
   isExcluded? })` with two calls:
   - `inspectView(credential, viewId, incarnationId)`: authorized exactly as
     `WorkspaceViewRegistry.describe` (any `workspace-read` + `status` on that
@@ -33,9 +33,9 @@ read-only and adds no deletion path; clearing stays the reviewed G5.6 prune.
   attach, so a same-path replacement cannot reuse old artifacts).
 - View result: `{scope: "view", viewId, artifacts, usage: {bytes,
   budgetBytes|null}}`. Workspace result: `{scope: "workspace", workspaceId,
-  views: [{viewId, artifactCount, bytes}], usage: {bytes, budgetBytes}}` plus
-  the global tier only when a global budget is configured. A view result
-  carries no workspace or global totals and no sibling view.
+  views: [{viewId, artifactCount, bytes}], usage: {bytes, budgetBytes}}`.
+  The global tier is never reported (it would count other workspaces). A view
+  result carries no workspace or global totals and no sibling view.
 - Fails closed: a quarantined metadata or floor record returns `quarantined`;
   an incarnation that cannot attach returns `incarnation-not-attachable`; bad
   retention returns `retention-invalid`.

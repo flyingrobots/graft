@@ -73,16 +73,16 @@ export interface CacheMaintenance {
   planPrune(workspaceId: string, incarnationId: string): Promise<MaintenancePrunePlan>;
 }
 
-interface Limits {
+export interface Limits {
   readonly workspaceBudgetBytes: number;
   readonly ttlMs: number;
 }
-type LimitsRead =
+export type LimitsRead =
   | { readonly status: "ok"; readonly limits: Limits }
   | { readonly status: "invalid" }
   | PolicyQuarantined;
 
-interface Entry {
+export interface Entry {
   readonly workspaceId: string;
   readonly incarnationId: string;
   readonly target: string;
@@ -107,7 +107,7 @@ function sizeOf(envelope: ArtifactEnvelope, payload: JsonData): number {
 }
 
 /** The retained layer's own wrapper inside the epoch payload; anything else has no readable age. */
-function retainedAt(payload: JsonData): { readonly at: number; readonly payload: JsonData } | undefined {
+export function retainedAt(payload: JsonData): { readonly at: number; readonly payload: JsonData } | undefined {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return undefined;
   const keys = Object.keys(payload);
   if (keys.length !== 2 || !keys.includes("retainedAtMs") || !keys.includes("payload")) return undefined;
@@ -119,11 +119,11 @@ function retainedAt(payload: JsonData): { readonly at: number; readonly payload:
 }
 
 /** Unreadable or future-dated ages cannot be verified, so they count as expired. */
-function isExpired(at: number | undefined, nowMs: number, ttlMs: number): boolean {
+export function isExpired(at: number | undefined, nowMs: number, ttlMs: number): boolean {
   return at === undefined || at > nowMs || nowMs - at > ttlMs;
 }
 
-async function readLimits(store: RecordStore, workspaceId: string): Promise<LimitsRead> {
+export async function readLimits(store: RecordStore, workspaceId: string): Promise<LimitsRead> {
   const result = await store.read(
     `workspaces/${workspaceId}/metadata.json`,
     (value): value is WorkspaceMetadata => isWorkspaceMetadata(value) && value.workspaceId === workspaceId,
@@ -146,7 +146,7 @@ function isTypedDirName(name: string, kind: "workspace" | "incarnation"): boolea
   }
 }
 
-async function scanIncarnation(store: RecordStore, workspaceId: string, incarnationId: string): Promise<Entry[]> {
+export async function scanIncarnation(store: RecordStore, workspaceId: string, incarnationId: string): Promise<Entry[]> {
   const entries: Entry[] = [];
   for (const kind of CACHE_KINDS) {
     const dir = `workspaces/${workspaceId}/incarnations/${incarnationId}/cache/${kind}`;
