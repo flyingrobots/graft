@@ -11,9 +11,7 @@ import { isOpenedRootRangeResult, readRangeOpenedRoot } from "../../../src/opera
 const codec = new CanonicalJsonCodec();
 const supported = process.platform === "linux" || process.platform === "darwin";
 const LINES = Array.from({ length: 300 }, (_, i) => `line ${String(i + 1)}`);
-const SOURCE = `${LINES.join("
-")}
-`;
+const SOURCE = `${LINES.join("\n")}\n`;
 
 let scratch: string;
 const held: HeldDirectory[] = [];
