@@ -144,6 +144,7 @@ function copyPlain(value: unknown, budget: { n: number }, depth = 0): unknown {
 
 /** `maxNodes` only narrows the bound (a test seam); commit always uses the full bound. */
 export const plainCopy = (value: unknown, maxNodes = MAX_NODES): unknown => {
+  if (Number.isNaN(maxNodes)) throw new RangeError("maxNodes must not be NaN");
   const budget = { n: MAX_NODES - Math.min(maxNodes, MAX_NODES) };
   return copyPlain(value, budget);
 };

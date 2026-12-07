@@ -11,8 +11,8 @@ import { generateTypedId } from "../../../src/identity/id-codec.js";
 import { createApprovalAdapter, issueApprovalToken } from "../../../src/mcp/approval-adapter.js";
 import { createExclusionPolicy } from "../../../src/mcp/exclusion-policy.js";
 import { createIncarnationRecords } from "../../../src/mcp/incarnation-records.js";
-import { createOperationCommitEngine } from "../../../src/mcp/operation-commit.js";
-import { createRecordRepositories } from "../../../src/mcp/record-repositories.js";
+import { createOperationCommitEngine, plainCopy } from "../../../src/mcp/operation-commit.js";
+import { createRecordRepositories, exclusionPostureLockPath } from "../../../src/mcp/record-repositories.js";
 import { createRecordStore, type RecordStore } from "../../../src/mcp/record-store.js";
 import { createWorkspaceForgetter, type ForgetHooks, type WorkspaceForgetter } from "../../../src/mcp/workspace-forget.js";
 import type { OperationPlan } from "../../../src/contracts/operation-plan.js";
@@ -655,6 +655,36 @@ describe("workspace forget plans", () => {
       expect(report.committed).toEqual([]);
       expect(exists("workspaces", WS, "history-bindings", `${HB}.json`)).toBe(true);
       expect(exists("workspaces", WS, "metadata.json")).toBe(true);
+    });
+
+    it("plainCopy rejects a NaN node bound", () => {
+      expect(() => plainCopy({ a: 1 }, Number.NaN)).toThrow(RangeError);
+    });
+
+    it("recovery waits for the posture lock before deleting", async () => {
+      const f = forgetter({ journalStore: crashingStore(2), hooks: { afterFenceBump: () => { throw new Error("simulated crash"); } } });
+      const p = await plan(f);
+      await expect(f.commit({ plan: p, idempotencyKey: "k" })).rejects.toThrow("simulated crash");
+      const binding = (): boolean => exists("workspaces", WS, "history-bindings", `${HB}.json`);
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let held: () => void = () => undefined;
+      const holding = new Promise<void>((resolve) => { held = resolve; });
+      const lock = store.withLock(exclusionPostureLockPath(WS), async () => { held(); await gate; });
+      await holding;
+      let started: () => void = () => undefined;
+      const deletionStarted = new Promise<"started">((resolve) => { started = () => resolve("started"); });
+      const recovery = forgetter({ hooks: { beforeRemove: () => started() } }).reconcile();
+      // Recovery must be parked on the lock: no removal begins within the grace window.
+      // With the lock gone, the first removal fires within milliseconds and wins the race.
+      const first = await Promise.race([deletionStarted, new Promise<"parked">((resolve) => setTimeout(() => resolve("parked"), 400))]);
+      expect(first).toBe("parked");
+      expect(binding()).toBe(true);
+      release();
+      await lock;
+      const report = await recovery;
+      expect(report.committed.length).toBe(1);
+      expect(binding()).toBe(false);
     });
 
     it("keeps the binding when its store claim cannot be removed, so a fresh plan finds the claim", async () => {
