@@ -430,6 +430,27 @@ describe("workspace forget plans", () => {
       expect(again).toMatchObject({ status: "refused", reason: "FENCE_STALE" });
     });
 
+    it("keeps a record that changes between the recheck and its removal", async () => {
+      const f = forgetter({
+        hooks: {
+          beforeRemove: async (t) => {
+            if (t === `registry/view/${seeded.viewId}`) {
+              await store.write(`workspaces/${WS}/views/${seeded.viewId}.json`, { workspaceId: WS, viewId: seeded.viewId, touched: true }, { expectedGeneration: 1 });
+            }
+            if (t === "registry/workspace") {
+              fs.writeFileSync(rel("workspaces", WS, "metadata.json"), JSON.stringify({ workspaceId: WS, edited: true }), { mode: 0o600 });
+            }
+          },
+        },
+      });
+      const r = await f.commit({ plan: await plan(f), idempotencyKey: "k" });
+      expect(r).toMatchObject({ status: "partial" });
+      if (r.status !== "partial") throw new Error("expected partial");
+      expect([...r.failed].sort()).toEqual(["registry/workspace", `registry/view/${seeded.viewId}`].sort());
+      expect(JSON.parse(fs.readFileSync(rel("workspaces", WS, "metadata.json"), "utf8"))).toEqual({ workspaceId: WS, edited: true });
+      expect(exists("workspaces", WS, "views", `${seeded.viewId}.json`)).toBe(true);
+    });
+
     it("deletes the dependent records before the binding and the workspace metadata last", async () => {
       const order: string[] = [];
       const f = forgetter({ hooks: { beforeRemove: (t) => { order.push(t); } } });
