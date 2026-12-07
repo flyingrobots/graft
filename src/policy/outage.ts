@@ -65,8 +65,8 @@ function readConfig(config: unknown): OutageConfig {
 
 export function resolveOutage(input: OutageInput): OutageDecision {
   const { mode, kind } = input;
-  if (!OUTAGE_MODES.includes(mode)) throw new Error(`Unsupported outage mode: ${String(mode)}`);
-  if (!OUTAGE_KINDS.includes(kind)) throw new Error(`Unsupported outage kind: ${String(kind)}`);
+  if (!OUTAGE_MODES.includes(mode)) throw new Error(`Unsupported outage mode: ${mode as string}`);
+  if (!OUTAGE_KINDS.includes(kind)) throw new Error(`Unsupported outage kind: ${kind as string}`);
   const config = readConfig(input.config);
   let behavior: OutageBehavior = "fail-open";
   if (mode === "strict" || mode === "hook-lockdown") behavior = config[mode] ?? "fail-open";
