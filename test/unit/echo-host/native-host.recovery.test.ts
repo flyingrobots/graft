@@ -126,6 +126,28 @@ function defineSuite(): void {
       expect(second.effectCount()).toBe(4);
     });
 
+    it("discards an acceptance record torn mid-append and serves the committed history before it", async () => {
+      const dir = walDir();
+      const first = start({ indexer: true, walDir: dir });
+      first.write(encodeLine(submit(1, occurrence(60))));
+      expect((await untilFinal(first, 5000)).at(-1)).toMatchObject({ stage: "committed" });
+      await first.kill();
+      const segment = filesUnder(dir).find((file) => file.endsWith(".ecwal") && file.includes("segments")) ?? "";
+      const committedSize = fs.statSync(segment).size;
+      const torn = occurrence(61, "crash-torn");
+      await crashAt(dir, "after-admission", torn);
+      const admittedSize = fs.statSync(segment).size;
+      expect(admittedSize).toBeGreaterThan(committedSize);
+      fs.truncateSync(segment, committedSize + Math.floor((admittedSize - committedSize) / 2));
+      const restarted = start({ indexer: true, walDir: dir });
+      expect(await statusOf(restarted, occurrence(60).id)).toMatchObject({ stage: "committed" });
+      expect(await statusOf(restarted, torn.id)).toMatchObject({ stage: "settled", body: { known: false } });
+      expect(restarted.effectCount()).toBe(1);
+      restarted.write(encodeLine(submit(3, torn)));
+      expect((await untilFinal(restarted, 5000)).at(-1)).toMatchObject({ stage: "committed" });
+      expect(restarted.effectCount()).toBe(2);
+    });
+
     it("holds one effect per distinct committed occurrence under repeated seeded crashes", async () => {
       const dir = walDir();
       const points: CrashPoint[] = ["before-admission", "after-admission", "after-commit"];
