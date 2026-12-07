@@ -324,7 +324,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
 
   async function exclusionOf(ws: string): Promise<ExclusionPosture> {
     try {
-      const read = await repos.exclusions.get({ readOnly: true });
+      const read = await repos.exclusions.get({ quarantine: false });
       if (read.status === "quarantined") throw new ExclusionUnreadableError(read.reason);
       return read.status === "ok" && read.data.excludedWorkspaceIds.includes(ws) ? "excluded" : "allowed";
     } catch (error: unknown) {
