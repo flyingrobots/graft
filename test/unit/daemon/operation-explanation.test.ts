@@ -128,6 +128,26 @@ describe("explain-operation", () => {
     expect(s.explainer().explain(g.credential, r.receipt.receiptId)).toEqual({ ok: false, reason: "not-granted" });
   });
 
+  it("re-authorizes: a view the grant no longer covers can no longer be explained", () => {
+    const s = setup();
+    const g = s.grant();
+    const receipt = issueView(s, g.credential);
+    let covered = true;
+    const views = new Proxy(s.views, {
+      get(target, prop, receiver) {
+        if (prop === "describe") {
+          return (credential: string, viewId: string) =>
+            covered ? target.describe(credential, viewId) : { ok: false, reason: "not-granted" };
+        }
+        return Reflect.get(target, prop, receiver) as unknown;
+      },
+    });
+    const explainer = new OperationExplainer({ sessions: s.sessions, views, opened: s.opened, ledger: s.ledger });
+    expect(explainer.explain(g.credential, receipt.receiptId).ok).toBe(true);
+    covered = false;
+    expect(explainer.explain(g.credential, receipt.receiptId)).toEqual({ ok: false, reason: "not-granted" });
+  });
+
   it("returns fresh results: mutating one never changes the next or the record", () => {
     const s = setup();
     const g = s.grant();
@@ -212,9 +232,11 @@ describe("assertExplanationShape", () => {
   });
   it("rejects inherited fields", () => {
     const e = valid();
-    const inherited = Object.create({ operationId: e.operationId }) as Record<string, unknown>;
-    for (const [k, v] of Object.entries(e)) if (k !== "operationId") inherited[k] = v;
+    const inherited = Object.create({ inheritedExtra: true }) as Record<string, unknown>;
+    for (const [k, v] of Object.entries(e)) inherited[k] = v;
     expect(() => { assertExplanationShape(inherited); }).toThrow(TypeError);
+    const nested = { ...e, authorizedBy: Object.assign(Object.create({ x: 1 }) as object, e.authorizedBy) };
+    expect(() => { assertExplanationShape(nested); }).toThrow(TypeError);
   });
   it("rejects non-string IDs", () => {
     expect(() => { assertExplanationShape({ ...valid(), operationId: 5 }); }).toThrow(TypeError);
