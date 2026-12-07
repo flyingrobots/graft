@@ -15,10 +15,10 @@ import { structuralChurnTool } from "../../../src/mcp/tools/structural-churn.js"
 import { structuralLogTool } from "../../../src/mcp/tools/structural-log.js";
 import { structuralBlameTool } from "../../../src/mcp/tools/structural-blame.js";
 
-vi.mock("../../../src/warp/warp-structural-churn.js", () => ({ structuralChurnFromGraph: vi.fn(async () => ({ entries: [], totalSymbols: 0, totalCommitsAnalyzed: 0, summary: "s" })) }));
-vi.mock("../../../src/warp/warp-structural-log.js", () => ({ structuralLogFromGraph: vi.fn(async () => []) }));
+vi.mock("../../../src/warp/warp-structural-churn.js", () => ({ structuralChurnFromGraph: vi.fn(() => Promise.resolve({ entries: [], totalSymbols: 0, totalCommitsAnalyzed: 0, summary: "s" })) }));
+vi.mock("../../../src/warp/warp-structural-log.js", () => ({ structuralLogFromGraph: vi.fn(() => Promise.resolve([])) }));
 vi.mock("../../../src/warp/warp-structural-blame.js", () => ({
-  structuralBlameFromGraph: vi.fn(async () => ({ symbol: "f", filePath: "a.ts", changeCount: 0, createdInCommit: null, lastSignatureChange: null, referenceCount: 0, history: [] })),
+  structuralBlameFromGraph: vi.fn(() => Promise.resolve({ symbol: "f", filePath: "a.ts", changeCount: 0, createdInCommit: null, lastSignatureChange: null, referenceCount: 0, history: [] })),
 }));
 
 const T = (day: number) => `2026-06-${String(day).padStart(2, "0")}T00:00:00.000Z`;
@@ -63,11 +63,11 @@ describe("historical feature adapters", () => {
     const ctx = {
       respond: (_tool: string, data: Record<string, unknown>) => data,
       recordFootprint: () => undefined,
-      getWarp: async () => { reads.count += 1; return {}; },
+      getWarp: () => { reads.count += 1; return Promise.resolve({}); },
       getStructuralReadingPort: () => ({
-        findDeadSymbols: async () => {
+        findDeadSymbols: () => {
           reads.count += 1;
-          return { payload: { symbols: [], currentTreeCoverage: undefined, history: undefined }, residualPosture: "complete" };
+          return Promise.resolve({ payload: { symbols: [], currentTreeCoverage: undefined, history: undefined }, residualPosture: "complete" });
         },
       }),
       ...(src === undefined ? {} : { getHistoryFeatureSource: () => src }),
@@ -77,15 +77,15 @@ describe("historical feature adapters", () => {
   const call = async (tool: ToolDefinition, args: Record<string, unknown>, p: Probe) =>
     (await tool.createHandler()(args, p.ctx)) as unknown as Record<string, unknown>;
 
-  const TOOLS: ReadonlyArray<readonly [ToolDefinition, Record<string, unknown>, string]> = [
+  const TOOLS: readonly (readonly [ToolDefinition, Record<string, unknown>, string])[] = [
     [deadSymbolsTool, {}, "dead-symbol"],
     [structuralChurnTool, {}, "structural-churn"],
     [structuralLogTool, {}, "file-history"],
     [structuralBlameTool, { symbol: "f" }, "symbol-history"],
   ];
 
+  interface Obj { shape: Record<string, unknown>; omit(k: object): { safeParse(v: unknown): { success: boolean } } }
   const validates = (tool: ToolDefinition, body: Record<string, unknown>): boolean => {
-    type Obj = { shape: Record<string, unknown>; omit(k: object): { safeParse(v: unknown): { success: boolean } } };
     const schema = getMcpOutputSchema(tool.name) as unknown as { options?: Obj[] } & Obj;
     const common = ["_schema", "_receipt", "_workspace", "tripwire"];
     return (schema.options ?? [schema]).some((o) => {

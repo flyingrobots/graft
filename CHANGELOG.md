@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Historical feature adapters (G7.8)**: `graft_dead_symbols`, `graft_churn`,
+  `graft_log` and `graft_blame` answer through binding selection and coverage
+  rules when the runtime supplies a managed-history source
+  (`ToolContext.getHistoryFeatureSource`). A docs-only, gapped or otherwise
+  insufficient binding is refused with `INSUFFICIENT_HISTORY_COVERAGE`
+  (never a repository-wide dead-symbol claim); ambiguous bindings are listed,
+  never merged; unavailable, corrupt or untracked workspaces are refused with
+  their code. A paused binding still answers, with `historyEvidence` marked
+  `frozen`. Refused calls never run the underlying reader. Without a source the
+  tools keep their repo-local behavior; the managed-store runtime wiring is
+  not part of this slice.
+
 - **Retention and budgets (internal, G4.8)**: `createRetainedCache` gates
   durable cache puts on a per-view, per-workspace and global byte budget
   (`budget-exceeded`, naming the tier) and misses `expired` past the
