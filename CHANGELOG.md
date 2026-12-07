@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **repo-local-init restart tests no longer flake under load (#531)**: the
+  simulated-crash hook now signals arrival instead of the test polling the
+  filesystem for a fixed iteration count. Test-only change.
+
 ### Added
 
 - **Truth-aware filtering (internal, G4.7, #136)**: `createTruthAwareCache`
