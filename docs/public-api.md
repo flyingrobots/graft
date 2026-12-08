@@ -20,7 +20,10 @@ It exports `StructuredBuffer`, `createStructuredBuffer`,
 `createProjectionBundle`, `ensureParserReady`, `isParserReady`,
 `configureParserWasm`, `ParserWasmSources`, language detection,
 `createProjectionProviderRegistry`, `createProjectionProfileResolver`,
-`classifyLeaf`, `collectSyntaxSpans` and the structured-buffer types. It
+`classifyLeaf`, `collectSyntaxSpans` and the structured-buffer types. Both
+syntax functions take an optional trailing language (`"rust"`, `"python"`,
+`"go"`); without it they apply the TypeScript-family rules, so pass the buffer's
+format to match `StructuredBuffer.syntaxSpans()`. It
 excludes repository-level APIs (`createRepoLocalGraft`, workspaces) and the CLI
 projection providers; pass your own `ambyteProjector` or `proseProjector`.
 Call `configureParserWasm({ runtime, languages })` once, before

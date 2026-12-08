@@ -111,6 +111,84 @@ const KEYWORDS = new Set([
   "yield",
 ]);
 
+/**
+ * Syntax classification stays exactly as it was for TypeScript, JavaScript and
+ * every other grammar not listed here. A language listed in `PROFILES` adds its
+ * own node types and keywords on top of that base; nothing leaks across languages.
+ */
+interface LanguageProfile {
+  readonly comments: ReadonlySet<string>;
+  readonly strings: ReadonlySet<string>;
+  readonly numbers: ReadonlySet<string>;
+  readonly keywords: ReadonlySet<string>;
+  /** Named leaf node types that are keywords (`self`, `None`). */
+  readonly keywordLeaves: ReadonlySet<string>;
+  /** Declaration node types whose name is a type, and whose name is a function. */
+  readonly typeParents: ReadonlySet<string>;
+  readonly functionParents: ReadonlySet<string>;
+  readonly primitiveTypes: boolean;
+  readonly fieldIdentifiers: boolean;
+}
+
+const BASE_COMMENTS = new Set(["comment"]);
+const BASE_STRINGS = new Set(["string", "template_string", "regex"]);
+const BASE_NUMBERS = new Set(["number", "number_literal", "integer", "float"]);
+const NO_TYPES: ReadonlySet<string> = new Set();
+
+const BASE_PROFILE: LanguageProfile = {
+  comments: BASE_COMMENTS,
+  strings: BASE_STRINGS,
+  numbers: BASE_NUMBERS,
+  keywords: KEYWORDS,
+  keywordLeaves: NO_TYPES,
+  typeParents: NO_TYPES,
+  functionParents: NO_TYPES,
+  primitiveTypes: false,
+  fieldIdentifiers: false,
+};
+
+function extend(base: ReadonlySet<string>, extra: readonly string[]): ReadonlySet<string> {
+  return new Set([...base, ...extra]);
+}
+
+const RUST_KEYWORDS = new Set(["crate", "dyn", "fn", "impl", "loop", "macro_rules!", "match", "mod", "move", "mut", "pub", "ref", "struct", "trait", "unsafe", "use", "where"]);
+const PYTHON_KEYWORDS = new Set(["and", "def", "elif", "except", "from", "global", "is", "is not", "not in", "lambda", "nonlocal", "not", "or", "pass", "raise", "with"]);
+const GO_KEYWORDS = new Set(["chan", "defer", "fallthrough", "func", "go", "interface", "map", "package", "range", "select", "struct"]);
+
+const PROFILES: Readonly<Record<string, LanguageProfile>> = {
+  rust: {
+    comments: extend(BASE_COMMENTS, ["line_comment", "block_comment"]),
+    strings: extend(BASE_STRINGS, ["string_literal", "raw_string_literal", "char_literal"]),
+    numbers: extend(BASE_NUMBERS, ["integer_literal", "float_literal"]),
+    keywords: extend(KEYWORDS, [...RUST_KEYWORDS]),
+    keywordLeaves: new Set(["self"]),
+    typeParents: new Set(["struct_item", "enum_item", "trait_item", "type_item"]),
+    functionParents: new Set(["function_item", "function_signature_item"]),
+    primitiveTypes: true,
+    fieldIdentifiers: true,
+  },
+  python: {
+    ...BASE_PROFILE,
+    keywords: extend(KEYWORDS, [...PYTHON_KEYWORDS]),
+    keywordLeaves: new Set(["none", "true", "false"]),
+  },
+  go: {
+    ...BASE_PROFILE,
+    strings: extend(BASE_STRINGS, ["interpreted_string_literal", "raw_string_literal", "rune_literal"]),
+    numbers: extend(BASE_NUMBERS, ["int_literal", "float_literal", "imaginary_literal"]),
+    keywords: extend(KEYWORDS, [...GO_KEYWORDS]),
+  },
+};
+
+function profileFor(lang: string | undefined): LanguageProfile {
+  return (lang !== undefined && Object.hasOwn(PROFILES, lang) ? PROFILES[lang] : undefined) ?? BASE_PROFILE;
+}
+
+/** Nodes classified as one span, without descending into their children. */
+function isWholeSpanType(type: string, profile: LanguageProfile): boolean {
+  return profile.comments.has(type) || profile.strings.has(type);
+}
+
 const OPERATORS = new Set([
   "=",
   "=>",
@@ -144,7 +222,7 @@ function isLeaf(node: Parser.SyntaxNode): boolean {
   return node.childCount === 0;
 }
 
-function roleForIdentifier(node: Parser.SyntaxNode): SyntaxClass {
+function roleForIdentifier(node: Parser.SyntaxNode, profile: LanguageProfile): SyntaxClass {
   const parent = node.parent;
   if (parent === null) {
     return node.type === "type_identifier" ? "type" : "variable";
@@ -156,11 +234,13 @@ function roleForIdentifier(node: Parser.SyntaxNode): SyntaxClass {
       || parent.type === "interface_declaration"
       || parent.type === "type_alias_declaration"
       || parent.type === "enum_declaration"
+      || profile.typeParents.has(parent.type)
     ) {
       return "type";
     }
     if (
       parent.type === "function_declaration"
+      || profile.functionParents.has(parent.type)
       || parent.type === "generator_function_declaration"
       || parent.type === "method_definition"
       || parent.type === "function"
@@ -178,8 +258,9 @@ function roleForIdentifier(node: Parser.SyntaxNode): SyntaxClass {
   return "variable";
 }
 
-export function classifyLeaf(node: Parser.SyntaxNode): SyntaxClass | null {
-  if (node.type === "comment") {
+export function classifyLeaf(node: Parser.SyntaxNode, lang?: string): SyntaxClass | null {
+  const profile = profileFor(lang);
+  if (profile.comments.has(node.type)) {
     return "comment";
   }
   if (node.parent?.type.includes("type") === true) {
@@ -190,22 +271,26 @@ export function classifyLeaf(node: Parser.SyntaxNode): SyntaxClass | null {
       return "type";
     }
   }
-  if (node.type === "string" || node.type === "template_string" || node.type === "regex") {
+  if (profile.strings.has(node.type)) {
     return "string";
   }
-  if (
-    node.type === "number"
-    || node.type === "number_literal"
-    || node.type === "integer"
-    || node.type === "float"
-  ) {
+  if (profile.numbers.has(node.type)) {
     return "number";
   }
   if (isIdentifierType(node.type)) {
-    return roleForIdentifier(node);
+    return roleForIdentifier(node, profile);
+  }
+  if (profile.primitiveTypes && node.type === "primitive_type") {
+    return "type";
+  }
+  if (profile.fieldIdentifiers && node.type === "field_identifier") {
+    return "property";
+  }
+  if (profile.keywordLeaves.has(node.type)) {
+    return "keyword";
   }
   if (!node.isNamed()) {
-    if (KEYWORDS.has(node.type)) {
+    if (profile.keywords.has(node.type)) {
       return "keyword";
     }
     if (PUNCTUATION.has(node.type)) {
@@ -222,7 +307,9 @@ export function classifyLeaf(node: Parser.SyntaxNode): SyntaxClass | null {
 export function collectSyntaxSpans(
   root: Parser.SyntaxNode,
   viewport?: SyntaxRange,
+  lang?: string,
 ): SyntaxSpan[] {
+  const profile = profileFor(lang);
   const spans: SyntaxSpan[] = [];
   const stack: Parser.SyntaxNode[] = [root];
   while (stack.length > 0) {
@@ -235,17 +322,17 @@ export function collectSyntaxSpans(
       continue;
     }
     if (
-      (node.type === "comment" || node.type === "string" || node.type === "template_string" || node.type === "regex")
+      isWholeSpanType(node.type, profile)
       && comparePoints(currentRange.start, currentRange.end) < 0
     ) {
-      const className = classifyLeaf(node);
+      const className = classifyLeaf(node, lang);
       if (className !== null) {
         spans.push({ className, range: currentRange, text: node.text });
       }
       continue;
     }
     if (isLeaf(node)) {
-      const className = classifyLeaf(node);
+      const className = classifyLeaf(node, lang);
       if (className !== null && comparePoints(currentRange.start, currentRange.end) < 0) {
         spans.push({ className, range: currentRange, text: node.text });
       }

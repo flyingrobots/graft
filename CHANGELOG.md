@@ -58,6 +58,23 @@ Prerelease on the npm dist-tag `alpha`; see `docs/releases/v0.15.0-alpha.0.md`.
 
 ### Fixed
 
+- **Rust syntax spans now include comments, strings, numbers and keywords (#549)**:
+  `syntaxSpans` and projection bundles for `.rs` buffers classify `line_comment`,
+  `block_comment` (doc comments included), `string_literal`, `raw_string_literal`
+  and `char_literal` as one span each, integer and float literals as numbers, Rust
+  keywords (`fn`, `let`, `pub`, `struct`, `impl`, `use`, `mut`, `match`, `self`
+  and others), `primitive_type` as a type, function, struct, enum and trait names,
+  and struct fields as properties. Before, a Rust file produced only variable,
+  type, punctuation and operator spans. TypeScript, JavaScript, JSON and every
+  other grammar are unchanged: each language adds only its own node types and
+  keywords, and recorded fixtures from before the change pin that. Python and Go buffers also gain keywords (`def`, `is`,
+  `not`, `and`, `None`; `package`, `func`, `defer`, `range`), Go interpreted
+  string and rune literals as strings and integer, float and imaginary literals
+  as numbers, and are covered by
+  fixtures. `classifyLeaf` and `collectSyntaxSpans` (also exported from the
+  browser entry) gain an optional trailing `lang` argument; omitted or unknown
+  values keep the previous rules.
+
 - **repo-local-init restart tests no longer flake under load (#531)**: the
   simulated-crash hook now signals arrival instead of the test polling the
   filesystem for a fixed iteration count. Test-only change.

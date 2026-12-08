@@ -433,7 +433,7 @@ export function buildSyntaxSpansResult(
       reason: unavailableReason(snapshot),
     };
   }
-  const spans = collectSyntaxSpans(snapshot.parsed.root, opts.viewport);
+  const spans = collectSyntaxSpans(snapshot.parsed.root, opts.viewport, snapshot.format ?? undefined);
   return {
     path: snapshot.path,
     format: snapshot.format,
