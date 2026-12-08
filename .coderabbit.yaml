@@ -1,3 +1,6 @@
+# CodeRabbit auto-review is paused until W2 ships (owner, 2026-12-08). A cleanup review pass follows.
 reviews:
+  auto_review:
+    enabled: false
   path_filters:
     - "!**/*.md"
