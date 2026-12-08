@@ -45,8 +45,14 @@ export type {
   CreateProjectionBundleOptions,
   CreateStructuredBufferOptions,
 } from "../api/structured-buffer-factory.js";
-export { createProjectionProviderRegistry } from "../operations/projection-provider-registry.js";
-export { createProjectionProfileResolver } from "../operations/projection-profile-resolver.js";
+export {
+  ProjectionProviderRegistryError,
+  createProjectionProviderRegistry,
+} from "../operations/projection-provider-registry.js";
+export {
+  ProjectionProfileResolverError,
+  createProjectionProfileResolver,
+} from "../operations/projection-profile-resolver.js";
 export type * from "../operations/structured-buffer.js";
 export type * from "../operations/projection-profile-resolver.js";
 export type {

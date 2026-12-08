@@ -22,6 +22,9 @@ describe("syntax span parity on a Rust fixture", () => {
       const direct = collectSyntaxSpans(tree.root);
       expect(direct.length).toBeGreaterThan(0);
       expect(direct).toEqual(buffer.syntaxSpans().spans);
+      // Pinned expectations, so a classification regression cannot hide behind shared code.
+      const pairs = direct.map((span) => `${span.className}:${span.text}`);
+      expect(pairs).toEqual(expect.arrayContaining(["variable:std", "type:Point", "punctuation:;"]));
     } finally {
       tree.delete();
       buffer.dispose();

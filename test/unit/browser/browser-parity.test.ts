@@ -36,10 +36,14 @@ describe("browser entry parity with the existing API", () => {
     expect(child.results).toEqual(expected);
   });
 
-  it("produces Rust syntax classes through the browser entry", () => {
-    const rust = child.results[0] as { syntaxSpans: { spans: { className: string }[] } };
-    const classes = new Set(rust.syntaxSpans.spans.map((span) => span.className));
-    expect(classes).toEqual(expect.objectContaining(new Set(["comment", "string", "keyword"])));
+  it("produces the expected Rust syntax classes through the browser entry", () => {
+    const rust = child.results[0] as { syntaxSpans: { spans: { className: string; text: string }[] } };
+    const pairs = rust.syntaxSpans.spans.map((span) => `${span.className}:${span.text}`);
+    expect(pairs).toEqual(expect.arrayContaining([
+      "variable:std",
+      "type:Point",
+      "punctuation:;",
+    ]));
   });
 
   it("reports a language whose wasm was not injected as unsupported, without throwing", () => {

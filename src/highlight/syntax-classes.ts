@@ -2,7 +2,7 @@ import type Parser from "web-tree-sitter";
 
 /*
  * Browser-safe syntax classification. This module is shared by the Node-side
- * structured buffer API and the `@flyingrobots/graft/highlight` entry point, so
+ * structured buffer API and the `@flyingrobots/graft/browser` entry point, so
  * both produce the same classes. It must import nothing but types.
  */
 
