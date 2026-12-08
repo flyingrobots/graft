@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.15.0-alpha.0] - 2026-12-08
+
+Prerelease on the npm dist-tag `alpha`; see `docs/releases/v0.15.0-alpha.0.md`.
+
 ### Changed
 
 - **Release workflow publishes prerelease versions to a non-`latest` dist-tag
