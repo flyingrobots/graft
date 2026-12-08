@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`ensureParserReady()` on Node 20.11 (#559)**: the bundled grammars now load
+  one at a time. Loading them concurrently raced in `web-tree-sitter` 0.20.8 on
+  Node 20.11 (`bad export type for tree_sitter_<lang>_external_scanner_create`),
+  so the root entry could not start the parser on the minimum supported Node;
+  0.14.0 has the bug. The `./browser` entry shares the fix. CI now installs the
+  packed tarball and starts the parser from both entries on Node 20 and 22
+  (`scripts/check-packed-parser.ts`).
+
 ### Changed
 
 - **Release workflow publishes prerelease versions to a non-`latest` dist-tag
