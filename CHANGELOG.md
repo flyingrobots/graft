@@ -1166,6 +1166,21 @@ Prerelease on the npm dist-tag `alpha`; see `docs/releases/v0.15.0-alpha.0.md`.
 
 ### Security
 
+- **Release security gate clear again (#555)**: `pnpm security:check` reported one
+  critical and 27 high advisories on `main`, published since the last bump.
+  `pnpm.overrides` now pins `tar` 8.1.5 (reached through git-warp's roaring and
+  node-pre-gyp install path), `cross-spawn` 7.1.2 (through eslint), `body-parser`
+  2.4.0 (through the MCP SDK) and `zod` 4.6.7 for every dependent, including
+  git-warp and git-cas, which declare a 3.x range that has no patched release.
+  These overrides apply to this repository's own install and CI only; pnpm does
+  not apply them to people who install the published package, who still receive
+  git-warp's zod 3.x and roaring's tar 7.x (graft's own `zod` dependency does
+  move to 4.6.7). The full test suite passes with these versions; the gate itself
+  is unchanged. One known effect of zod 4 in this tree: `@git-stunts/plumbing`
+  builds some validation errors from `ZodError.errors`, which zod 4 removed, so
+  invalid input to its value objects throws a `TypeError`; Graft never calls them.
+  The consumer-side exposure and that incompatibility are tracked in #557.
+
 - **Dependency advisories cleared**: `@modelcontextprotocol/sdk` is raised to
   `^1.32.0` (resolving 1.32.1) and `vite` to `8.1.6`, and the transitive pins in
   `pnpm.overrides` move to the first releases clear of every open advisory:
