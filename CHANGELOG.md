@@ -18,8 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   Parser wasm is injected with `configureParserWasm({ runtime, languages })`
   (URL, `URL`, bytes or a function), and only the supplied languages load; an
   unsupplied one reports `UNSUPPORTED_LANGUAGE`. The root entry point is
-  unchanged and still loads the bundled grammars by default (it now resolves
-  them with `import.meta.resolve`). Repository-level APIs and the CLI
+  unchanged in exports and results and still loads the bundled grammars by
+  default. It now resolves them with `import.meta.resolve` (available in Node
+  20.6 and later), so a host that lacks it, such as some VM-module test
+  runners, must call `configureParserWasm`. Repository-level APIs and the CLI
   projection providers stay out of the subpath. Needs a minor version bump when
   released.
 

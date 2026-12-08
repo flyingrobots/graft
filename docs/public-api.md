@@ -5,7 +5,8 @@ This document defines the semver-public package surface for
 
 ## Supported Module Path
 
-The semver-public JavaScript module paths are:
+The semver-public JavaScript module paths are a finite, documented set, and
+these are all of them:
 
 ```ts
 import { ... } from "@flyingrobots/graft";
