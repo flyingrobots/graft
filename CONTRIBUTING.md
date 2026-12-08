@@ -85,6 +85,17 @@ Before tagging a release:
 4. **Verify invariants**: check `docs/invariants/` — all listed
    invariants must hold at release time.
 
+### Prereleases
+
+A prerelease such as `0.15.0-alpha.0` follows the same flow (release prep to
+`main`, then a tag on that commit, `v0.15.0-alpha.0`, which must match
+`package.json`). The release workflow publishes it to the npm dist-tag named by
+its first prerelease identifier (`alpha`, `beta`, `rc`, or `next`) and marks the
+GitHub release as a prerelease, so `latest` never moves. Check
+`scripts/release-plan.ts <version>` locally to see the computed tag, and verify
+with `npm view @flyingrobots/graft dist-tags --json` after publishing. Details:
+[docs/method/release.md](docs/method/release.md).
+
 ## Code style
 
 - ESLint with maximum strictness. Zero warnings, zero errors.

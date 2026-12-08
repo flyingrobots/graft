@@ -31,6 +31,13 @@ describe("release plan: npm dist-tag and GitHub prerelease flag", () => {
     expect(planRelease("1.0.0-latest.1")).toEqual({ ok: true, version: "1.0.0-latest.1", distTag: "next", prerelease: true });
   });
 
+  it.each(["1.0.0-x.1", "1.0.0-X.1", "1.0.0-v1", "1.0.0-v12.3"])(
+    "falls back to `next` when the identifier would be a semver range that npm refuses as a tag: %s",
+    (version) => {
+      expect(planRelease(version)).toMatchObject({ distTag: "next", prerelease: true });
+    },
+  );
+
   it("ignores build metadata", () => {
     expect(planRelease("1.2.3+build.5")).toMatchObject({ distTag: "latest", prerelease: false });
     expect(planRelease("1.2.3-alpha.1+build.5")).toMatchObject({ distTag: "alpha", prerelease: true });
@@ -69,7 +76,13 @@ describe("release workflow uses the plan", () => {
     const workflow = readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8");
     expect(workflow).toContain("scripts/release-plan.ts");
     expect(workflow).toMatch(/npm@latest publish --access public --provenance --tag "\$\{\{ steps\.plan\.outputs\.dist_tag \}\}"/);
-    expect(workflow).toMatch(/--prerelease/);
+    expect(workflow).toMatch(/PRERELEASE_FLAG="--prerelease"/);
+    expect(workflow).toMatch(/--verify-tag \\\n\s+\$PRERELEASE_FLAG/);
+    // Both the release job and the publish job compute their own plan.
+    expect(workflow.match(/id: plan\n/g)).toHaveLength(2);
+    const publishJob = workflow.slice(workflow.indexOf("  publish:"));
+    expect(publishJob.indexOf("id: plan")).toBeGreaterThan(-1);
+    expect(publishJob.indexOf("id: plan")).toBeLessThan(publishJob.indexOf("npm@latest publish"));
     expect(workflow).not.toMatch(/publish --access public --provenance\s*$/m);
   });
 });

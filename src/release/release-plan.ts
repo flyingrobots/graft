@@ -20,7 +20,9 @@ const FALLBACK_PRERELEASE_TAG = "next";
 
 function prereleaseTag(prerelease: string): string {
   const first = (prerelease.split(".")[0] ?? "").toLowerCase();
-  if (/^[a-z][a-z0-9-]*$/.test(first) && first !== "latest") {
+  // npm refuses a dist-tag that is a valid semver range: `x`, `X`, `v1`.
+  const isRange = first === "x" || /^v\d+$/.test(first);
+  if (/^[a-z][a-z0-9-]*$/.test(first) && first !== "latest" && !isRange) {
     return first;
   }
   return FALLBACK_PRERELEASE_TAG;
