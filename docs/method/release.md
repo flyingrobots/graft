@@ -66,6 +66,17 @@ version in lock step.
   public root exports, or additive public API fields/options.
 - **Patch**: bug fixes, performance improvements, hardening.
 
+## Prereleases
+
+A prerelease (for example `0.15.0-alpha.0`) uses the same tag-driven flow from
+`main`. The tag `v0.15.0-alpha.0` must match `package.json`. The workflow
+publishes it under the dist-tag named by its first prerelease identifier when
+that is `alpha`, `beta`, `rc`, `canary`, `dev`, `next`, `nightly`, `preview` or
+`snapshot`, and under `next` otherwise and marks
+the GitHub release as a prerelease, so `latest` never moves. Verify with
+`npm view @flyingrobots/graft dist-tags --json`: the prerelease tag points at
+the new version and `latest` is unchanged. Consumers pin the exact version.
+
 ## Default
 
 - Not every cycle is a release.
