@@ -12,8 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Release workflow publishes prerelease versions to a non-`latest` dist-tag
   (#550)**: a tag such as `v0.15.0-alpha.0` now publishes with
   `npm publish --tag alpha` and the GitHub release is marked `--prerelease`.
-  The tag is the first prerelease identifier (`alpha`, `beta`, `rc`), or `next`
-  when that identifier is numeric or `latest`; a plain version still publishes to
+  The tag is the first prerelease identifier when it is one of `alpha`, `beta`,
+  `rc`, `canary`, `dev`, `next`, `nightly`, `preview` or `snapshot`, else `next`
+  (npm refuses a tag that is a valid semver range, so free-form identifiers are
+  not passed through); a plain version still publishes to
   `latest`, now passed explicitly. A prerelease can never move `latest`. The
   logic is `planRelease` in `src/release/release-plan.ts`, run by
   `scripts/release-plan.ts`, and is tested. Before, npm refused a prerelease

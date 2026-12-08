@@ -90,7 +90,8 @@ Before tagging a release:
 A prerelease such as `0.15.0-alpha.0` follows the same flow (release prep to
 `main`, then a tag on that commit, `v0.15.0-alpha.0`, which must match
 `package.json`). The release workflow publishes it to the npm dist-tag named by
-its first prerelease identifier (`alpha`, `beta`, `rc`, or `next`) and marks the
+its first prerelease identifier (`alpha`, `beta`, `rc`, and a few other known
+names; `next` otherwise) and marks the
 GitHub release as a prerelease, so `latest` never moves. Check
 `scripts/release-plan.ts <version>` locally to see the computed tag, and verify
 with `npm view @flyingrobots/graft dist-tags --json` after publishing. Details:

@@ -20,7 +20,10 @@ a prerelease.
   the workflow through `scripts/release-plan.ts`, which prints `key=value` lines
   for `$GITHUB_OUTPUT`. Logic lives in tested code, not in workflow shell.
 - Dist-tag: `latest` for a plain version; for a prerelease, the lowercased first
-  identifier when it is alphabetic and not `latest`, else `next`. Invalid
+  identifier when it is on an allowlist (`alpha`, `beta`, `rc`, `canary`, `dev`,
+  `next`, `nightly`, `preview`, `snapshot`), else `next`. An allowlist, because
+  npm refuses a tag that is a valid semver range (`x`, `v1`, `vx`, ...) only at
+  publish time, after the GitHub release exists. Invalid
   versions fail the job before anything is published.
 - `npm publish` always passes `--tag` explicitly. The release job passes
   `--prerelease` when the plan says so. The version comes from the tag through

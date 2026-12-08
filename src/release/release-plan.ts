@@ -18,14 +18,24 @@ const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[
 
 const FALLBACK_PRERELEASE_TAG = "next";
 
+// An allowlist, because npm refuses a dist-tag that is a valid semver range
+// (`x`, `v1`, `vx`, `vv1`, ...) and that would only fail at the last job, after
+// the GitHub release exists. Any other first identifier falls back to `next`.
+const PRERELEASE_TAGS: ReadonlySet<string> = new Set([
+  "alpha",
+  "beta",
+  "rc",
+  "canary",
+  "dev",
+  "next",
+  "nightly",
+  "preview",
+  "snapshot",
+]);
+
 function prereleaseTag(prerelease: string): string {
   const first = (prerelease.split(".")[0] ?? "").toLowerCase();
-  // npm refuses a dist-tag that is a valid semver range: `x`, `X`, `v1`.
-  const isRange = first === "x" || /^v\d+$/.test(first);
-  if (/^[a-z][a-z0-9-]*$/.test(first) && first !== "latest" && !isRange) {
-    return first;
-  }
-  return FALLBACK_PRERELEASE_TAG;
+  return PRERELEASE_TAGS.has(first) ? first : FALLBACK_PRERELEASE_TAG;
 }
 
 export function planRelease(version: string): ReleasePlan {

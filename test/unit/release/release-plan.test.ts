@@ -18,6 +18,7 @@ describe("release plan: npm dist-tag and GitHub prerelease flag", () => {
     ["1.0.0-rc.1", "rc"],
     ["1.0.0-RC.1", "rc"],
     ["1.0.0-alpha.1.2", "alpha"],
+    ["1.0.0-canary.3", "canary"],
   ])("publishes %s under dist-tag %s and never latest", (version, tag) => {
     expect(planRelease(version)).toEqual({ ok: true, version, distTag: tag, prerelease: true });
   });
@@ -31,8 +32,8 @@ describe("release plan: npm dist-tag and GitHub prerelease flag", () => {
     expect(planRelease("1.0.0-latest.1")).toEqual({ ok: true, version: "1.0.0-latest.1", distTag: "next", prerelease: true });
   });
 
-  it.each(["1.0.0-x.1", "1.0.0-X.1", "1.0.0-v1", "1.0.0-v12.3"])(
-    "falls back to `next` when the identifier would be a semver range that npm refuses as a tag: %s",
+  it.each(["1.0.0-x.1", "1.0.0-X.1", "1.0.0-v1", "1.0.0-v12.3", "1.0.0-vx.1", "1.0.0-vv1", "1.0.0-vvx", "1.0.0-custom.1"])(
+    "falls back to `next` for an identifier outside the allowlist, including ones npm refuses as semver-range tags: %s",
     (version) => {
       expect(planRelease(version)).toMatchObject({ distTag: "next", prerelease: true });
     },
