@@ -1,6 +1,7 @@
 import Parser from "web-tree-sitter";
 import { detectLang, SUPPORTED_LANGS } from "./lang.js";
 import type { SupportedLang } from "./lang.js";
+import { fileUrlToPath } from "./file-url.js";
 
 /**
  * Where a wasm binary comes from: a URL or path string, a `URL`, raw bytes, or
@@ -84,17 +85,14 @@ function nodeDefaultSource(specifier: string): string {
       "This host cannot locate the bundled grammars; call configureParserWasm with your own wasm sources.",
     );
   }
-  const resolved = import.meta.resolve(specifier);
-  if (!resolved.startsWith("file:")) {
-    return resolved;
-  }
-  const pathname = decodeURIComponent(new URL(resolved).pathname);
-  return /^\/[A-Za-z]:/.test(pathname) ? pathname.slice(1) : pathname;
+  return fileUrlToPath(import.meta.resolve(specifier));
 }
 
 async function resolveSource(source: ParserWasmSource): Promise<string | Uint8Array> {
   const value = typeof source === "function" ? await source() : source;
-  return value instanceof URL ? value.href : value;
+  // A `file:` URL becomes a native path (Node's fs cannot read the URL string);
+  // http(s) URLs and bytes are untouched.
+  return value instanceof Uint8Array ? value : fileUrlToPath(value);
 }
 
 async function initRuntime(source: ParserWasmSource | undefined): Promise<void> {
@@ -173,9 +171,17 @@ function parseStructuredTreeWithRuntime(
   format: SupportedLang,
   source: string,
 ): ParsedTree {
+  // Resolve the grammar first: a missing one must not leave a parser allocated.
+  const language = languageFor(runtime, format);
   const parser = new Parser();
-  parser.setLanguage(languageFor(runtime, format));
-  const tree = parser.parse(source);
+  let tree: Parser.Tree;
+  try {
+    parser.setLanguage(language);
+    tree = parser.parse(source);
+  } catch (error) {
+    parser.delete();
+    throw error;
+  }
   const root = tree.rootNode;
 
   return {
