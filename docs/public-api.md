@@ -5,11 +5,27 @@ This document defines the semver-public package surface for
 
 ## Supported Module Path
 
-The only semver-public JavaScript module path is:
+The semver-public JavaScript module paths are:
 
 ```ts
 import { ... } from "@flyingrobots/graft";
+import { ... } from "@flyingrobots/graft/browser";
 ```
+
+`@flyingrobots/graft/browser` is the browser-safe single-buffer core: the
+buffer-native editor surface below minus the Node-only and process-backed
+parts. It imports no Node built-ins, git-warp, plumbing, the MCP SDK or Bijou.
+It exports `StructuredBuffer`, `createStructuredBuffer`,
+`createProjectionBundle`, `ensureParserReady`, `isParserReady`,
+`configureParserWasm`, `ParserWasmSources`, language detection,
+`createProjectionProviderRegistry`, `createProjectionProfileResolver`,
+`classifyLeaf`, `collectSyntaxSpans` and the structured-buffer types. It
+excludes repository-level APIs (`createRepoLocalGraft`, workspaces) and the CLI
+projection providers; pass your own `ambyteProjector` or `proseProjector`.
+Call `configureParserWasm({ runtime, languages })` once, before
+`ensureParserReady()`, with URLs, `URL`s or bytes for `tree-sitter.wasm` and the
+grammars you need. Your bundler must stub `fs` and `path`, which
+`web-tree-sitter` requires behind a Node-only guard.
 
 Deep imports into `src/`, `dist/`, or other package-internal paths are
 not public contract. If external code imports those paths, it is opting

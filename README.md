@@ -181,6 +181,25 @@ const bundle = createProjectionBundle("src/app.tsx", liveEditorText, {
 
 `createProjectionBundle` owns the WASM buffer lifecycle internally. Use `createStructuredBuffer` directly if you need to hold a buffer across multiple operations and manage `dispose()` yourself.
 
+**In the browser:** import from `@flyingrobots/graft/browser`. It has the same buffer-level API with no Node-only imports, and you supply the wasm:
+
+```ts
+import {
+  configureParserWasm,
+  ensureParserReady,
+  createProjectionBundle,
+} from "@flyingrobots/graft/browser";
+
+configureParserWasm({
+  runtime: "/wasm/tree-sitter.wasm",
+  languages: { rust: "/wasm/tree-sitter-rust.wasm" },
+});
+await ensureParserReady();
+const { syntax } = createProjectionBundle("main.rs", sourceText);
+```
+
+Repository-level APIs and CLI-backed providers are not in the browser entry. See [docs/public-api.md](docs/public-api.md).
+
 **Ambyte projection bridge** (dirty `.edict` buffer to syntax/Core/Target IR):
 
 ```ts
