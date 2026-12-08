@@ -274,7 +274,7 @@ That queue is the public view for priorities and discussion. Internal execution 
 | [Setup Guide](./docs/SETUP.md) | Client-specific MCP setup, first-call workspace opening, and daemon control-plane posture |
 | [Advanced Guide](./ADVANCED_GUIDE.md) | Pipeline internals, worldlines, and daemon mechanics |
 | [Architecture](./ARCHITECTURE.md) | Authoritative structural reference: Ports, Adapters, WARP |
-| [Public API Contract](./docs/public-api.md) | Semver-public root import surface and stability policy |
+| [Public API Contract](./docs/public-api.md) | Semver-public import paths (root and `./browser`) and stability policy |
 | [Three-Surface Capability Matrix](./docs/three-surface-capability-matrix.md) | API / CLI / MCP feature baseline and peer posture |
 | [Repo Topology](./docs/repo-topology.md) | Where API, CLI, MCP, and core live in the source tree |
 | [Security Model](./docs/strategy/security-model.md) | Same-user daemon trust boundaries, authz, and observability |

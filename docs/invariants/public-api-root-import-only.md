@@ -27,7 +27,7 @@ externally meaningful.
 
 ## Why it matters
 
-Without one explicit root-import rule, the project drifts into a weak
+Without one explicit rule for which paths are public, the project drifts into a weak
 posture:
 
 - integrators guess which paths are safe to import
@@ -36,7 +36,8 @@ posture:
 - API posture falls behind CLI/MCP posture even though it is now a
   first-class surface
 
-The root-import rule keeps the public contract finite and reviewable.
+Keeping the set of public paths finite and documented keeps the public
+contract reviewable.
 
 ## How to check
 
