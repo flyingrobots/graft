@@ -79,7 +79,8 @@ integrator can answer three questions from repo truth without guessing:
 - [ ] Promising post-1.0 stability semantics while the package remains
       `0.x`.
 - [ ] Introducing subpath exports or blessing deep imports into
-      implementation directories.
+      implementation directories. (Superseded for `./browser` by the #545
+      decision: the public path set is now finite and documented.)
 
 ## Backlog Context
 
