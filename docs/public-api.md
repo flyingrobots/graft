@@ -27,6 +27,12 @@ Call `configureParserWasm({ runtime, languages })` once, before
 grammars you need. Your bundler must stub `fs` and `path`, which
 `web-tree-sitter` requires behind a Node-only guard.
 
+The parser runtime is one instance per process, shared by both entry points.
+In a Node process that also uses the root entry point, do not call
+`configureParserWasm` with a subset of grammars: files in the omitted languages
+then report `UNSUPPORTED_LANGUAGE` for every caller. The structured-buffer types
+that `./browser` re-exports (`export type *`) are part of its semver contract.
+
 Deep imports into `src/`, `dist/`, or other package-internal paths are
 not public contract. If external code imports those paths, it is opting
 into implementation churn.
