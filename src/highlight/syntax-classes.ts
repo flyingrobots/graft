@@ -109,7 +109,41 @@ const KEYWORDS = new Set([
   "void",
   "while",
   "yield",
+  // Rust (anonymous tokens named by the Rust grammar)
+  "crate",
+  "dyn",
+  "fn",
+  "impl",
+  "loop",
+  "macro_rules!",
+  "match",
+  "mod",
+  "move",
+  "mut",
+  "pub",
+  "ref",
+  "struct",
+  "trait",
+  "unsafe",
+  "use",
+  "where",
 ]);
+
+const COMMENT_TYPES = new Set(["comment", "line_comment", "block_comment"]);
+const STRING_TYPES = new Set([
+  "string",
+  "template_string",
+  "regex",
+  "string_literal",
+  "raw_string_literal",
+  "char_literal",
+]);
+const NUMBER_TYPES = new Set(["number", "number_literal", "integer", "float", "integer_literal", "float_literal"]);
+
+/** Nodes classified as one span, without descending into their children. */
+function isWholeSpanType(type: string): boolean {
+  return COMMENT_TYPES.has(type) || STRING_TYPES.has(type);
+}
 
 const OPERATORS = new Set([
   "=",
@@ -156,11 +190,17 @@ function roleForIdentifier(node: Parser.SyntaxNode): SyntaxClass {
       || parent.type === "interface_declaration"
       || parent.type === "type_alias_declaration"
       || parent.type === "enum_declaration"
+      || parent.type === "struct_item"
+      || parent.type === "enum_item"
+      || parent.type === "trait_item"
+      || parent.type === "type_item"
     ) {
       return "type";
     }
     if (
       parent.type === "function_declaration"
+      || parent.type === "function_item"
+      || parent.type === "function_signature_item"
       || parent.type === "generator_function_declaration"
       || parent.type === "method_definition"
       || parent.type === "function"
@@ -179,7 +219,7 @@ function roleForIdentifier(node: Parser.SyntaxNode): SyntaxClass {
 }
 
 export function classifyLeaf(node: Parser.SyntaxNode): SyntaxClass | null {
-  if (node.type === "comment") {
+  if (COMMENT_TYPES.has(node.type)) {
     return "comment";
   }
   if (node.parent?.type.includes("type") === true) {
@@ -190,19 +230,23 @@ export function classifyLeaf(node: Parser.SyntaxNode): SyntaxClass | null {
       return "type";
     }
   }
-  if (node.type === "string" || node.type === "template_string" || node.type === "regex") {
+  if (STRING_TYPES.has(node.type)) {
     return "string";
   }
-  if (
-    node.type === "number"
-    || node.type === "number_literal"
-    || node.type === "integer"
-    || node.type === "float"
-  ) {
+  if (NUMBER_TYPES.has(node.type)) {
     return "number";
   }
   if (isIdentifierType(node.type)) {
     return roleForIdentifier(node);
+  }
+  if (node.type === "primitive_type") {
+    return "type";
+  }
+  if (node.type === "field_identifier") {
+    return "property";
+  }
+  if (node.type === "self") {
+    return "keyword";
   }
   if (!node.isNamed()) {
     if (KEYWORDS.has(node.type)) {
@@ -235,7 +279,7 @@ export function collectSyntaxSpans(
       continue;
     }
     if (
-      (node.type === "comment" || node.type === "string" || node.type === "template_string" || node.type === "regex")
+      isWholeSpanType(node.type)
       && comparePoints(currentRange.start, currentRange.end) < 0
     ) {
       const className = classifyLeaf(node);

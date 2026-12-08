@@ -1,0 +1,75 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createStructuredBuffer } from "../../../src/api/index.js";
+
+const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../fixtures/syntax-classes");
+const read = (name: string): string => fs.readFileSync(path.join(FIXTURES, name), "utf8");
+
+function pairs(file: string): string[] {
+  const buffer = createStructuredBuffer(file, read(file));
+  try {
+    return buffer.syntaxSpans().spans.map((span) => `${span.className}:${span.text}`);
+  } finally {
+    buffer.dispose();
+  }
+}
+
+describe("Rust syntax classes", () => {
+  let rust: string[] = [];
+  beforeAll(() => {
+    rust = pairs("sample.rs");
+  });
+
+  it("classifies line, block and doc comments", () => {
+    expect(rust).toEqual(expect.arrayContaining([
+      "comment:// line comment",
+      "comment:/* block comment */",
+      "comment:/// doc comment",
+    ]));
+  });
+
+  it("classifies string, raw string and char literals as strings", () => {
+    expect(rust).toEqual(expect.arrayContaining(['string:"hello"', "string:'x'", 'string:r#"raw"#']));
+  });
+
+  it("classifies integer and float literals as numbers", () => {
+    expect(rust).toEqual(expect.arrayContaining(["number:42", "number:1.5"]));
+  });
+
+  it("classifies keywords", () => {
+    for (const keyword of ["fn", "let", "pub", "struct", "enum", "trait", "impl", "use", "if", "return", "self", "true"]) {
+      expect(rust, keyword).toContain(`keyword:${keyword}`);
+    }
+  });
+
+  it("classifies function names, type names and fields", () => {
+    expect(rust).toEqual(expect.arrayContaining([
+      "function:add",
+      "function:area",
+      "type:Point",
+      "type:Shape",
+      "type:Area",
+      "type:i32",
+      "property:x",
+    ]));
+  });
+
+  it("does not classify the contents of a comment or string a second time", () => {
+    expect(rust.filter((entry) => entry.includes("hello"))).toEqual(['string:"hello"']);
+    expect(rust.filter((entry) => entry.includes("line comment"))).toEqual(["comment:// line comment"]);
+  });
+});
+
+describe("TypeScript syntax classes stay unchanged", () => {
+  it("matches the spans recorded before the Rust change", () => {
+    const buffer = createStructuredBuffer("sample.ts", read("sample.ts"));
+    try {
+      const actual = buffer.syntaxSpans().spans.map((span) => [span.className, span.text, span.range.start.row, span.range.start.column]);
+      expect(actual).toEqual(JSON.parse(read("sample.ts.spans.json")));
+    } finally {
+      buffer.dispose();
+    }
+  });
+});

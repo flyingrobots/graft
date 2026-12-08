@@ -38,6 +38,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Rust syntax spans now include comments, strings, numbers and keywords (#549)**:
+  `syntaxSpans` and projection bundles for `.rs` buffers classify `line_comment`,
+  `block_comment` (doc comments included), `string_literal`, `raw_string_literal`
+  and `char_literal` as one span each, integer and float literals as numbers, Rust
+  keywords (`fn`, `let`, `pub`, `struct`, `impl`, `use`, `mut`, `match`, `self`
+  and others), `primitive_type` as a type, function, struct, enum and trait names,
+  and struct fields as properties. Before, a Rust file produced only variable,
+  type, punctuation and operator spans. TypeScript output is unchanged (pinned by
+  a recorded fixture). Other grammars only change where they share these node
+  types or keyword tokens (for example Go gains `struct` as a keyword).
+
 - **repo-local-init restart tests no longer flake under load (#531)**: the
   simulated-crash hook now signals arrival instead of the test polling the
   filesystem for a fixed iteration count. Test-only change.
