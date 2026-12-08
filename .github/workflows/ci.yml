@@ -83,6 +83,8 @@ jobs:
       - name: Smoke Node 20 package runtime
         if: matrix.node-version == 20
         run: node bin/graft.js --version
+      - name: Packed tarball parser check
+        run: pnpm exec tsx scripts/check-packed-parser.ts
       - name: Tests
         if: matrix.node-version == 22
         run: pnpm test
