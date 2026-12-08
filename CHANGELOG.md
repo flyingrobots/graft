@@ -65,8 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   other grammar are unchanged: each language adds only its own node types and
   keywords, and recorded fixtures from before the change pin that. Python and Go buffers also gain keywords (`def`, `is`,
   `not`, `and`, `None`; `package`, `func`, `defer`, `range`), Go interpreted
-  string, rune and integer literals as strings and numbers, and are covered by
-  fixtures.
+  string and rune literals as strings and integer, float and imaginary literals
+  as numbers, and are covered by
+  fixtures. `classifyLeaf` and `collectSyntaxSpans` (also exported from the
+  browser entry) gain an optional trailing `lang` argument; omitted or unknown
+  values keep the previous rules.
 
 - **repo-local-init restart tests no longer flake under load (#531)**: the
   simulated-crash hook now signals arrival instead of the test polling the

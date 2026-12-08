@@ -181,7 +181,7 @@ const PROFILES: Readonly<Record<string, LanguageProfile>> = {
 };
 
 function profileFor(lang: string | undefined): LanguageProfile {
-  return (lang !== undefined ? PROFILES[lang] : undefined) ?? BASE_PROFILE;
+  return (lang !== undefined && Object.hasOwn(PROFILES, lang) ? PROFILES[lang] : undefined) ?? BASE_PROFILE;
 }
 
 /** Nodes classified as one span, without descending into their children. */

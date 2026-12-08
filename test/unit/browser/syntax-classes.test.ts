@@ -3,6 +3,8 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createStructuredBuffer } from "../../../src/api/index.js";
+import { collectSyntaxSpans } from "../../../src/browser/index.js";
+import { parseStructuredTree } from "../../../src/parser/runtime.js";
 
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../fixtures/syntax-classes");
 const read = (name: string): string => fs.readFileSync(path.join(FIXTURES, name), "utf8");
@@ -111,6 +113,25 @@ describe("Other grammars keep the spans recorded before the Rust, Python and Go 
     try {
       const actual = buffer.syntaxSpans().spans.map((span) => [span.className, span.text, span.range.start.row, span.range.start.column]);
       expect(actual).toEqual(JSON.parse(read(`${file}.spans.json`)));
+    } finally {
+      buffer.dispose();
+    }
+  });
+});
+
+describe("language argument", () => {
+  it("treats an unknown or inherited property name as no language", () => {
+    const buffer = createStructuredBuffer("sample.ts", read("sample.ts"));
+    try {
+      const expected = buffer.syntaxSpans().spans;
+      const tree = parseStructuredTree("ts", read("sample.ts"));
+      try {
+        for (const lang of ["constructor", "__proto__", "toString", "cobol"]) {
+          expect(collectSyntaxSpans(tree.root, undefined, lang), lang).toEqual(expected);
+        }
+      } finally {
+        tree.delete();
+      }
     } finally {
       buffer.dispose();
     }
