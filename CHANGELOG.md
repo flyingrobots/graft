@@ -7,9 +7,161 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.15.0-alpha.0] - 2026-12-08
+## [0.15.0-alpha.0] - 2026-12-07
 
 Prerelease on the npm dist-tag `alpha`; see `docs/releases/v0.15.0-alpha.0.md`.
+
+### Fixed
+
+- **`ensureParserReady()` on Node 20.11 (#559)**: the bundled grammars now load
+  one at a time. Loading them concurrently raced in `web-tree-sitter` 0.20.8 on
+  Node 20.11 (`bad export type for tree_sitter_<lang>_external_scanner_create`),
+  so the root entry could not start the parser on the minimum supported Node;
+  0.14.0 has the bug. The `./browser` entry shares the fix. CI now installs the
+  packed tarball and starts the parser from both entries on Node 20 and 22
+  (`scripts/check-packed-parser.ts`).
+
+
+- **Rust syntax spans now include comments, strings, numbers and keywords (#549)**:
+  `syntaxSpans` and projection bundles for `.rs` buffers classify `line_comment`,
+  `block_comment` (doc comments included), `string_literal`, `raw_string_literal`
+  and `char_literal` as one span each, integer and float literals as numbers, Rust
+  keywords (`fn`, `let`, `pub`, `struct`, `impl`, `use`, `mut`, `match`, `self`
+  and others), `primitive_type` as a type, function, struct, enum and trait names,
+  and struct fields as properties. Before, a Rust file produced only variable,
+  type, punctuation and operator spans. TypeScript, JavaScript, JSON and every
+  other grammar are unchanged: each language adds only its own node types and
+  keywords, and recorded fixtures from before the change pin that. Python and Go buffers also gain keywords (`def`, `is`,
+  `not`, `and`, `None`; `package`, `func`, `defer`, `range`), Go interpreted
+  string and rune literals as strings and integer, float and imaginary literals
+  as numbers, and are covered by
+  fixtures. `classifyLeaf` and `collectSyntaxSpans` (also exported from the
+  browser entry) gain an optional trailing `lang` argument; omitted or unknown
+  values keep the previous rules.
+
+- **repo-local-init restart tests no longer flake under load (#531)**: the
+  simulated-crash hook now signals arrival instead of the test polling the
+  filesystem for a fixed iteration count. Test-only change.
+
+
+- **Mutation-journal test flake under load (#502)**: the "aborts a prepared
+  operation" test waited a fixed 20 ms for the prepare write, so under load
+  reconcile ran first and teardown removed the store under the pending
+  operation (ENOENT). The test now waits for the apply callback to be entered,
+  which happens only after the prepared record is durable. No production change.
+
+- **Rollback restore fence (internal, #473)**: `rollbackManagedStore` now
+  journals `rolling-back` before restoring records, and opens refuse while it
+  is in that state, so a crash mid-restore can no longer leave the store
+  reporting the newer major over older-shaped records; a retry finishes the
+  rollback. An opener stalled inside `apply` that loses its marker
+  compare-and-set to a rollback restores the journaled backups instead of
+  leaving migrated records behind.
+
+- **Docker test image git pin**: the `Dockerfile` installs `git~2.54` instead of
+  `git=2.54.0-r0`. Alpine stopped serving `2.54.0-r0` after `2.54.1-r0` landed,
+  so `apk add` failed and the `test (20)`/`test (22)` jobs failed on every PR.
+  The minor-version pin keeps git on 2.54.x and survives Alpine patch updates.
+
+- **Fallback reference counts no longer claim the requested revision**: when
+  the committed reference scan fails and the structural reading port answers
+  from WARP graph counts, the reading now reports `freshness: "incomparable"`
+  and a `warp-indexed-graph` basis that records the `requestedRef` without
+  claiming it, instead of `freshness: "current"` at the requested ref.
+
+- **`code_find` is no longer an oracle for secret files**: confidential files
+  (`.env`, `.env.*` except `.example`, `*.pem`, `*.key`, `credentials.*`) are
+  never parsed on the live path, and their symbols are dropped from WARP-index
+  matches before any file is loaded, whatever reason their refusal would
+  display. Previously a query matching a symbol only in, for example,
+  `credentials.ts` returned a refusal naming that file with its size, while a
+  non-matching query returned zero matches.
+
+- **`code_refs` is no longer an oracle for secret files**: confidential files
+  (`.env`, `.env.*` except `.example`, `*.pem`, `*.key`, `credentials.*`) are
+  removed before the text search runs, whatever reason their refusal would
+  display, so `dist/.env` is excluded although it is refused as
+  `BUILD_OUTPUT`. Previously a query matching only a secret file returned a
+  refusal naming it with its size, while a non-matching query returned zero
+  matches, which let a caller test guesses at a secret's content.
+  `provenance.filesSearched` now counts only the files actually searched.
+
+- **A changed reread is never reported as unchanged by a hash collision**: the
+  observation cache identified content by 32-bit FNV-1a, and two realistic
+  one-line files (`export const limit = 33149;` and
+  `export const limit = 908276;`) shared a hash, so `safe_read` answered
+  `REREAD_UNCHANGED` and `file_outline` served the old outline. Content is now
+  identified by `sha256:<hex>` over its UTF-8 bytes, the SHA-256 of the
+  observed bytes on the read path; a string with a lone surrogate is hashed as
+  UTF-16LE code units under `sha256-utf16le:` so it cannot alias U+FFFD.
+  Identities recorded before this change never match, so old entries are
+  reparsed rather than suppressed. The pure SHA-256 used by the review digest
+  moved to `src/contracts/sha256.ts` and is shared.
+
+- **Sludge scan no longer crashes on untyped JavaScript parameters**:
+  `doctor --sludge` failed with `Cannot read properties of undefined` as soon
+  as it reached a JavaScript function whose first parameter had no type
+  annotation, and that one file aborted the whole scan. web-tree-sitter
+  returns `undefined`, not `null`, for a field the node's type does not define
+  at all, and the detector only guarded against `null`. A whole-repository
+  scan of graft now completes.
+
+- **Tests never run a stale `dist/`**: a Vitest global setup rebuilds `dist/`
+  with the repository's own build before any test starts, and before each
+  watch-mode rerun, whenever it is
+  missing or any of its files is not newer than every file and directory under
+  `src/`, `tsconfig.json`, `tsconfig.build.json`, `package.json` and
+  `pnpm-lock.yaml`. Before this, the CLI integration test built only when
+  `dist/cli/entrypoint.js` was absent and the sidecar test never built, so an
+  old build could run in place of current source. A run after a source edit
+  now spends a few seconds rebuilding; a run with a current `dist/` only scans
+  file times. Compiler diagnostics that still emit output print a warning and
+  the run continues; `pnpm typecheck` stays the type gate. If `src/` or one
+  of those config files is missing, the setup fails and names it instead of
+  accepting the old build. A `dist/` that lacks the `.js` of any `src/`
+  module is rebuilt. The setup builds into a private directory beside
+  `dist/` and replaces `dist/` by rename only once that build is complete,
+  so `dist/` is never a partial or mixed build and a build that fails leaves
+  it as it was. A source saved while that build runs is not accepted as
+  built: the setup rebuilds, and fails leaving `dist/` as it was if sources
+  change under three builds in a row, or if three builds in a row produce
+  output no newer than their inputs, naming the stale output. A source
+  dated in the future fails the setup, naming the file, before anything is
+  built. Two Vitest processes in
+  one checkout need no lock: each builds privately and publishes a complete
+  build, and one checking `dist/` while the other replaces it treats it as
+  stale instead of failing.
+
+- **Test repo cleanup**: temp Git repos created by the test helpers turn off
+  automatic maintenance and gc, and `cleanupTestRepo` (now async) retries a
+  removal that fails with `ENOTEMPTY` or `EBUSY` a few times with a short
+  backoff, printing a warning on every retry; any other error, or the last
+  retry's error, fails the test. It attempts both the repo and its graph root
+  even when one removal fails.
+
+- **Refused automatic authorization**: when a routed daemon call cannot
+  persist the default authorization for its workspace, Graft now discards that
+  worktree's cached routed binding, as an unauthorized route already did. The
+  next admitted call starts a fresh workspace slice instead of reviving the
+  refused one's governor and cache state.
+
+- **CLI index path aliases**: `graft index --path` canonicalizes an existing
+  requested working directory before worktree containment checks, so symlink
+  aliases no longer misclassify in-worktree paths as escapes.
+
+- **Monitor fallback re-anchoring**: when a persistent monitor falls back to a
+  different authorized worktree, it clears the prior sidecar's checkpoint and
+  fully seeds the new worktree-keyed sidecar even when both anchors have the
+  same `HEAD`.
+
+- **Non-mutating graph-root admission**: sidecar opening no longer changes the
+  mode of a pre-existing graph root or managed path component. Existing storage
+  must already be a private directory; unsafe paths fail closed unchanged.
+
+- **Concurrent sidecar opening**: exact simultaneous opens coalesce within one
+  process, while first-time bare-repository installation is atomic across
+  processes. Callers can no longer observe a partial sidecar or race its Git
+  configuration.
 
 ### Changed
 
@@ -24,6 +176,55 @@ Prerelease on the npm dist-tag `alpha`; see `docs/releases/v0.15.0-alpha.0.md`.
   logic is `planRelease` in `src/release/release-plan.ts`, run by
   `scripts/release-plan.ts`, and is tested. Before, npm refused a prerelease
   version without `--tag` at the final job.
+
+
+- **Dead symbols state their terms (schema `2.0.0`)**: `graft_dead_symbols`
+  and `struct_dead_symbols` return `residualPosture`, derived from
+  `currentTreeCoverage` (the indexable files at `HEAD` the index covers, with
+  excluded and missing files), and `history`, which states that the answer
+  examined only observed index history: how many indexed boundaries exist and
+  were compared, the earliest and latest examined, whether `maxCommits`
+  narrowed it, and that changes between boundaries are not observed. Each dead
+  symbol carries `lastObservedPresentAt` and `firstObservedAbsentAt` instead
+  of `removedInCommit`, which named the first absent boundary as though it
+  were the removing commit. `graft.mcp.graft_dead_symbols` and
+  `graft.cli.struct_dead_symbols` advance from `1.0.0` to `2.0.0`; strict
+  clients must select the v2 validators.
+
+- **`code_refs` reports what it left out (schema `3.0.0`)**: every response
+  carries `skipped`, counting matches in files omitted for relevance
+  (`BINARY`, `LOCKFILE`, `MINIFIED`, `BUILD_OUTPUT`, `GRAFTIGNORE`) or that
+  could not be loaded (`UNREADABLE`), by reason, and `contentDenial`, which
+  states that confidential (`SECRET`) files are not searched and not counted.
+  `graft.mcp.code_refs` advances from `2.0.0` to `3.0.0`; strict clients must
+  select the v3 validator.
+
+- **Actor-isolated WARP sidecars**: production MCP, daemon worker, persistent
+  monitor, API, and graph-backed CLI paths persist WARP state in private bare
+  repositories keyed by canonical repository, worktree, and actor identity.
+  Worker boundaries carry the locator's canonical graph root together with the
+  terminal repository path; sidecar opening rejects an omitted root instead of
+  inferring storage authority from path ancestry.
+  Source repositories receive no WARP refs, objects, config, or hooks. Existing
+  source-repository `refs/warp/*` are left untouched and are not imported.
+  Separate one-shot CLI processes in one worktree intentionally share the
+  stable CLI actor lane; independent MCP sessions remain actor-isolated.
+- **Copy-in-only Docker tests**: every supported Vitest path builds a pinned
+  Docker image from a source copy that excludes the live `.git`, scrubs remotes
+  and linked-worktree pointers after copying, disables network for every
+  post-copy build step, and executes without network, host mounts, Linux
+  capabilities, or a host-side fallback. The base digest and Git package are
+  exact, each invocation uses a unique image reference, and the runner rejects
+  unsafe image overrides before invoking Docker.
+
+- **Sidecar-keyed WARP residency**: the bounded resident pool from 0.14.0 now
+  keys each resident by `(repoId, worktreeId, writerId)` and opens it as that
+  identity's isolated sidecar under the configured graph root. Linked worktrees
+  of one repository therefore occupy separate resident slots and can never
+  share a pinned handle. `InMemoryWarpPool` takes an options object carrying
+  `graphRoot`, an optional sidecar opener, and the existing capacity options,
+  and `WarpResidentPool.acquire` takes the full workspace identity plus writer
+  lane instead of a `(repoId, writerId)` key and worktree root.
 
 ### Added
 
@@ -56,30 +257,6 @@ Prerelease on the npm dist-tag `alpha`; see `docs/releases/v0.15.0-alpha.0.md`.
   it. `graft protocol-version` is now listed in help; `graft daemon status`
   and `graft protocol-version` already existed.
 
-### Fixed
-
-- **Rust syntax spans now include comments, strings, numbers and keywords (#549)**:
-  `syntaxSpans` and projection bundles for `.rs` buffers classify `line_comment`,
-  `block_comment` (doc comments included), `string_literal`, `raw_string_literal`
-  and `char_literal` as one span each, integer and float literals as numbers, Rust
-  keywords (`fn`, `let`, `pub`, `struct`, `impl`, `use`, `mut`, `match`, `self`
-  and others), `primitive_type` as a type, function, struct, enum and trait names,
-  and struct fields as properties. Before, a Rust file produced only variable,
-  type, punctuation and operator spans. TypeScript, JavaScript, JSON and every
-  other grammar are unchanged: each language adds only its own node types and
-  keywords, and recorded fixtures from before the change pin that. Python and Go buffers also gain keywords (`def`, `is`,
-  `not`, `and`, `None`; `package`, `func`, `defer`, `range`), Go interpreted
-  string and rune literals as strings and integer, float and imaginary literals
-  as numbers, and are covered by
-  fixtures. `classifyLeaf` and `collectSyntaxSpans` (also exported from the
-  browser entry) gain an optional trailing `lang` argument; omitted or unknown
-  values keep the previous rules.
-
-- **repo-local-init restart tests no longer flake under load (#531)**: the
-  simulated-crash hook now signals arrival instead of the test polling the
-  filesystem for a fixed iteration count. Test-only change.
-
-### Added
 
 - **Operation explanation (internal, G3.9, #129)**: `OperationExplainer.explain`
   answers why one receipt-named operation was allowed. `ReceiptIssuer` can
@@ -992,177 +1169,6 @@ Prerelease on the npm dist-tag `alpha`; see `docs/releases/v0.15.0-alpha.0.md`.
   well-formed observation's `scope.filter` does not echo the requested
   `sessionId`, `workspaceId`, `repoId` and `limit` exactly, so rows captured
   under another selector are never reported as the answer to this one.
-
-### Changed
-
-- **Dead symbols state their terms (schema `2.0.0`)**: `graft_dead_symbols`
-  and `struct_dead_symbols` return `residualPosture`, derived from
-  `currentTreeCoverage` (the indexable files at `HEAD` the index covers, with
-  excluded and missing files), and `history`, which states that the answer
-  examined only observed index history: how many indexed boundaries exist and
-  were compared, the earliest and latest examined, whether `maxCommits`
-  narrowed it, and that changes between boundaries are not observed. Each dead
-  symbol carries `lastObservedPresentAt` and `firstObservedAbsentAt` instead
-  of `removedInCommit`, which named the first absent boundary as though it
-  were the removing commit. `graft.mcp.graft_dead_symbols` and
-  `graft.cli.struct_dead_symbols` advance from `1.0.0` to `2.0.0`; strict
-  clients must select the v2 validators.
-
-- **`code_refs` reports what it left out (schema `3.0.0`)**: every response
-  carries `skipped`, counting matches in files omitted for relevance
-  (`BINARY`, `LOCKFILE`, `MINIFIED`, `BUILD_OUTPUT`, `GRAFTIGNORE`) or that
-  could not be loaded (`UNREADABLE`), by reason, and `contentDenial`, which
-  states that confidential (`SECRET`) files are not searched and not counted.
-  `graft.mcp.code_refs` advances from `2.0.0` to `3.0.0`; strict clients must
-  select the v3 validator.
-
-- **Actor-isolated WARP sidecars**: production MCP, daemon worker, persistent
-  monitor, API, and graph-backed CLI paths persist WARP state in private bare
-  repositories keyed by canonical repository, worktree, and actor identity.
-  Worker boundaries carry the locator's canonical graph root together with the
-  terminal repository path; sidecar opening rejects an omitted root instead of
-  inferring storage authority from path ancestry.
-  Source repositories receive no WARP refs, objects, config, or hooks. Existing
-  source-repository `refs/warp/*` are left untouched and are not imported.
-  Separate one-shot CLI processes in one worktree intentionally share the
-  stable CLI actor lane; independent MCP sessions remain actor-isolated.
-- **Copy-in-only Docker tests**: every supported Vitest path builds a pinned
-  Docker image from a source copy that excludes the live `.git`, scrubs remotes
-  and linked-worktree pointers after copying, disables network for every
-  post-copy build step, and executes without network, host mounts, Linux
-  capabilities, or a host-side fallback. The base digest and Git package are
-  exact, each invocation uses a unique image reference, and the runner rejects
-  unsafe image overrides before invoking Docker.
-
-- **Sidecar-keyed WARP residency**: the bounded resident pool from 0.14.0 now
-  keys each resident by `(repoId, worktreeId, writerId)` and opens it as that
-  identity's isolated sidecar under the configured graph root. Linked worktrees
-  of one repository therefore occupy separate resident slots and can never
-  share a pinned handle. `InMemoryWarpPool` takes an options object carrying
-  `graphRoot`, an optional sidecar opener, and the existing capacity options,
-  and `WarpResidentPool.acquire` takes the full workspace identity plus writer
-  lane instead of a `(repoId, writerId)` key and worktree root.
-
-### Fixed
-
-- **Mutation-journal test flake under load (#502)**: the "aborts a prepared
-  operation" test waited a fixed 20 ms for the prepare write, so under load
-  reconcile ran first and teardown removed the store under the pending
-  operation (ENOENT). The test now waits for the apply callback to be entered,
-  which happens only after the prepared record is durable. No production change.
-
-- **Rollback restore fence (internal, #473)**: `rollbackManagedStore` now
-  journals `rolling-back` before restoring records, and opens refuse while it
-  is in that state, so a crash mid-restore can no longer leave the store
-  reporting the newer major over older-shaped records; a retry finishes the
-  rollback. An opener stalled inside `apply` that loses its marker
-  compare-and-set to a rollback restores the journaled backups instead of
-  leaving migrated records behind.
-
-- **Docker test image git pin**: the `Dockerfile` installs `git~2.54` instead of
-  `git=2.54.0-r0`. Alpine stopped serving `2.54.0-r0` after `2.54.1-r0` landed,
-  so `apk add` failed and the `test (20)`/`test (22)` jobs failed on every PR.
-  The minor-version pin keeps git on 2.54.x and survives Alpine patch updates.
-
-- **Fallback reference counts no longer claim the requested revision**: when
-  the committed reference scan fails and the structural reading port answers
-  from WARP graph counts, the reading now reports `freshness: "incomparable"`
-  and a `warp-indexed-graph` basis that records the `requestedRef` without
-  claiming it, instead of `freshness: "current"` at the requested ref.
-
-- **`code_find` is no longer an oracle for secret files**: confidential files
-  (`.env`, `.env.*` except `.example`, `*.pem`, `*.key`, `credentials.*`) are
-  never parsed on the live path, and their symbols are dropped from WARP-index
-  matches before any file is loaded, whatever reason their refusal would
-  display. Previously a query matching a symbol only in, for example,
-  `credentials.ts` returned a refusal naming that file with its size, while a
-  non-matching query returned zero matches.
-
-- **`code_refs` is no longer an oracle for secret files**: confidential files
-  (`.env`, `.env.*` except `.example`, `*.pem`, `*.key`, `credentials.*`) are
-  removed before the text search runs, whatever reason their refusal would
-  display, so `dist/.env` is excluded although it is refused as
-  `BUILD_OUTPUT`. Previously a query matching only a secret file returned a
-  refusal naming it with its size, while a non-matching query returned zero
-  matches, which let a caller test guesses at a secret's content.
-  `provenance.filesSearched` now counts only the files actually searched.
-
-- **A changed reread is never reported as unchanged by a hash collision**: the
-  observation cache identified content by 32-bit FNV-1a, and two realistic
-  one-line files (`export const limit = 33149;` and
-  `export const limit = 908276;`) shared a hash, so `safe_read` answered
-  `REREAD_UNCHANGED` and `file_outline` served the old outline. Content is now
-  identified by `sha256:<hex>` over its UTF-8 bytes, the SHA-256 of the
-  observed bytes on the read path; a string with a lone surrogate is hashed as
-  UTF-16LE code units under `sha256-utf16le:` so it cannot alias U+FFFD.
-  Identities recorded before this change never match, so old entries are
-  reparsed rather than suppressed. The pure SHA-256 used by the review digest
-  moved to `src/contracts/sha256.ts` and is shared.
-
-- **Sludge scan no longer crashes on untyped JavaScript parameters**:
-  `doctor --sludge` failed with `Cannot read properties of undefined` as soon
-  as it reached a JavaScript function whose first parameter had no type
-  annotation, and that one file aborted the whole scan. web-tree-sitter
-  returns `undefined`, not `null`, for a field the node's type does not define
-  at all, and the detector only guarded against `null`. A whole-repository
-  scan of graft now completes.
-
-- **Tests never run a stale `dist/`**: a Vitest global setup rebuilds `dist/`
-  with the repository's own build before any test starts, and before each
-  watch-mode rerun, whenever it is
-  missing or any of its files is not newer than every file and directory under
-  `src/`, `tsconfig.json`, `tsconfig.build.json`, `package.json` and
-  `pnpm-lock.yaml`. Before this, the CLI integration test built only when
-  `dist/cli/entrypoint.js` was absent and the sidecar test never built, so an
-  old build could run in place of current source. A run after a source edit
-  now spends a few seconds rebuilding; a run with a current `dist/` only scans
-  file times. Compiler diagnostics that still emit output print a warning and
-  the run continues; `pnpm typecheck` stays the type gate. If `src/` or one
-  of those config files is missing, the setup fails and names it instead of
-  accepting the old build. A `dist/` that lacks the `.js` of any `src/`
-  module is rebuilt. The setup builds into a private directory beside
-  `dist/` and replaces `dist/` by rename only once that build is complete,
-  so `dist/` is never a partial or mixed build and a build that fails leaves
-  it as it was. A source saved while that build runs is not accepted as
-  built: the setup rebuilds, and fails leaving `dist/` as it was if sources
-  change under three builds in a row, or if three builds in a row produce
-  output no newer than their inputs, naming the stale output. A source
-  dated in the future fails the setup, naming the file, before anything is
-  built. Two Vitest processes in
-  one checkout need no lock: each builds privately and publishes a complete
-  build, and one checking `dist/` while the other replaces it treats it as
-  stale instead of failing.
-
-- **Test repo cleanup**: temp Git repos created by the test helpers turn off
-  automatic maintenance and gc, and `cleanupTestRepo` (now async) retries a
-  removal that fails with `ENOTEMPTY` or `EBUSY` a few times with a short
-  backoff, printing a warning on every retry; any other error, or the last
-  retry's error, fails the test. It attempts both the repo and its graph root
-  even when one removal fails.
-
-- **Refused automatic authorization**: when a routed daemon call cannot
-  persist the default authorization for its workspace, Graft now discards that
-  worktree's cached routed binding, as an unauthorized route already did. The
-  next admitted call starts a fresh workspace slice instead of reviving the
-  refused one's governor and cache state.
-
-- **CLI index path aliases**: `graft index --path` canonicalizes an existing
-  requested working directory before worktree containment checks, so symlink
-  aliases no longer misclassify in-worktree paths as escapes.
-
-- **Monitor fallback re-anchoring**: when a persistent monitor falls back to a
-  different authorized worktree, it clears the prior sidecar's checkpoint and
-  fully seeds the new worktree-keyed sidecar even when both anchors have the
-  same `HEAD`.
-
-- **Non-mutating graph-root admission**: sidecar opening no longer changes the
-  mode of a pre-existing graph root or managed path component. Existing storage
-  must already be a private directory; unsafe paths fail closed unchanged.
-
-- **Concurrent sidecar opening**: exact simultaneous opens coalesce within one
-  process, while first-time bare-repository installation is atomic across
-  processes. Callers can no longer observe a partial sidecar or race its Git
-  configuration.
 
 ### Security
 

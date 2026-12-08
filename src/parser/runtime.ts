@@ -120,10 +120,13 @@ async function loadParserRuntime(): Promise<ParserRuntime> {
     const entries: [SupportedLang, ParserWasmSource][] = sources === null
       ? SUPPORTED_LANGS.map((lang) => [lang, nodeDefaultSource(NODE_DEFAULT_GRAMMARS[lang])])
       : (Object.entries(sources.languages ?? {}) as [SupportedLang, ParserWasmSource][]);
-    const loaded = await Promise.all(entries.map(async ([lang, source]) => {
-      const language = await Parser.Language.load(await resolveSource(source));
-      return [lang, language] as const;
-    }));
+    // One at a time: web-tree-sitter 0.20.8 races when grammars load
+    // concurrently on Node 20.11 ("bad export type for
+    // tree_sitter_<lang>_external_scanner_create"). Browsers share this path.
+    const loaded: (readonly [SupportedLang, Parser.Language])[] = [];
+    for (const [lang, source] of entries) {
+      loaded.push([lang, await Parser.Language.load(await resolveSource(source))] as const);
+    }
     return Object.fromEntries(loaded) as ParserRuntime;
   })();
 
