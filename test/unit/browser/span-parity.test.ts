@@ -19,7 +19,7 @@ describe("syntax span parity on a Rust fixture", () => {
     const tree = parseStructuredTree("rust", RUST_FIXTURE);
     const buffer = createStructuredBuffer("fixture.rs", RUST_FIXTURE);
     try {
-      const direct = collectSyntaxSpans(tree.root);
+      const direct = collectSyntaxSpans(tree.root, undefined, "rust");
       expect(direct.length).toBeGreaterThan(0);
       expect(direct).toEqual(buffer.syntaxSpans().spans);
       // Pinned expectations, so a classification regression cannot hide behind shared code.

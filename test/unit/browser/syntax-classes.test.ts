@@ -101,3 +101,18 @@ describe("TypeScript syntax classes stay unchanged", () => {
     }
   });
 });
+
+describe("Other grammars keep the spans recorded before the Rust, Python and Go change", () => {
+  // edge.ts holds constructs whose keywords other grammars gained (`true`, `is`,
+  // `declare global`, `with`); edge.json holds `true`. Both were recorded from the
+  // merge-base, so a keyword added for one language cannot leak into these.
+  it.each(["edge.ts", "edge.json"])("%s", (file) => {
+    const buffer = createStructuredBuffer(file, read(file));
+    try {
+      const actual = buffer.syntaxSpans().spans.map((span) => [span.className, span.text, span.range.start.row, span.range.start.column]);
+      expect(actual).toEqual(JSON.parse(read(`${file}.spans.json`)));
+    } finally {
+      buffer.dispose();
+    }
+  });
+});

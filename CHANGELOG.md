@@ -61,8 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   keywords (`fn`, `let`, `pub`, `struct`, `impl`, `use`, `mut`, `match`, `self`
   and others), `primitive_type` as a type, function, struct, enum and trait names,
   and struct fields as properties. Before, a Rust file produced only variable,
-  type, punctuation and operator spans. TypeScript output is unchanged (pinned by
-  a recorded fixture). Python and Go buffers also gain keywords (`def`, `is`,
+  type, punctuation and operator spans. TypeScript, JavaScript, JSON and every
+  other grammar are unchanged: each language adds only its own node types and
+  keywords, and recorded fixtures from before the change pin that. Python and Go buffers also gain keywords (`def`, `is`,
   `not`, `and`, `None`; `package`, `func`, `defer`, `range`), Go interpreted
   string, rune and integer literals as strings and numbers, and are covered by
   fixtures.
