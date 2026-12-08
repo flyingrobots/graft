@@ -1,6 +1,7 @@
 import type Parser from "web-tree-sitter";
 import { extractOutline } from "../parser/outline.js";
 import type { SupportedStructuredFormat } from "../parser/lang.js";
+import { collectSyntaxSpans } from "../highlight/syntax-classes.js";
 import { buildXmlSyntaxSpans } from "./xml-syntax.js";
 import {
   type BufferDiagnostic,
@@ -21,12 +22,9 @@ import {
   type StructuredBufferSnapshot,
   type SymbolOccurrence,
   type SymbolOccurrencesResult,
-  type SyntaxClass,
-  type SyntaxSpan,
   type SyntaxSpanResult,
   type WarmProjectionBundleResult,
   collectIdentifierNodes,
-  comparePoints,
   findCoveringNamedNode,
   isIdentifierType,
   nearestNamedChild,
@@ -73,86 +71,6 @@ function parseStatus(snapshot: StructuredBufferSnapshot): "full" | "partial" | "
   return snapshot.partial ? "partial" : "full";
 }
 
-const KEYWORDS = new Set([
-  "as",
-  "async",
-  "await",
-  "break",
-  "case",
-  "catch",
-  "class",
-  "const",
-  "continue",
-  "debugger",
-  "default",
-  "delete",
-  "do",
-  "else",
-  "enum",
-  "export",
-  "extends",
-  "false",
-  "finally",
-  "for",
-  "from",
-  "function",
-  "if",
-  "implements",
-  "import",
-  "in",
-  "instanceof",
-  "interface",
-  "let",
-  "new",
-  "null",
-  "private",
-  "protected",
-  "public",
-  "readonly",
-  "return",
-  "static",
-  "super",
-  "switch",
-  "this",
-  "throw",
-  "true",
-  "try",
-  "type",
-  "typeof",
-  "var",
-  "void",
-  "while",
-  "yield",
-]);
-
-const OPERATORS = new Set([
-  "=",
-  "=>",
-  "+",
-  "-",
-  "*",
-  "/",
-  "%",
-  "&&",
-  "||",
-  "??",
-  "!",
-  "!=",
-  "!==",
-  "==",
-  "===",
-  "<",
-  "<=",
-  ">",
-  ">=",
-  ".",
-  "?.",
-  ":",
-  "|",
-  "&",
-]);
-
-const PUNCTUATION = new Set(["(", ")", "{", "}", "[", "]", ";", ","]);
 
 const FOLDABLE_NODE_TYPES = new Set([
   "class_declaration",
@@ -172,84 +90,6 @@ interface SymbolResolution {
   readonly symbol: string;
   readonly kind: "declaration" | "occurrence";
   readonly nodeType: string;
-}
-
-function isLeaf(node: Parser.SyntaxNode): boolean {
-  return node.childCount === 0;
-}
-
-function roleForIdentifier(node: Parser.SyntaxNode): SyntaxClass {
-  const parent = node.parent;
-  if (parent === null) {
-    return node.type === "type_identifier" ? "type" : "variable";
-  }
-  const nameField = parent.childForFieldName("name");
-  if (nameField !== null && nameField.id === node.id) {
-    if (
-      parent.type === "class_declaration"
-      || parent.type === "interface_declaration"
-      || parent.type === "type_alias_declaration"
-      || parent.type === "enum_declaration"
-    ) {
-      return "type";
-    }
-    if (
-      parent.type === "function_declaration"
-      || parent.type === "generator_function_declaration"
-      || parent.type === "method_definition"
-      || parent.type === "function"
-      || parent.type === "arrow_function"
-    ) {
-      return "function";
-    }
-  }
-  if (node.type === "property_identifier" || parent.type === "member_expression" || parent.type === "pair") {
-    return "property";
-  }
-  if (node.type === "type_identifier" || parent.type.includes("type")) {
-    return "type";
-  }
-  return "variable";
-}
-
-function classifyLeaf(node: Parser.SyntaxNode): SyntaxClass | null {
-  if (node.type === "comment") {
-    return "comment";
-  }
-  if (node.parent?.type.includes("type") === true) {
-    if (node.type === "type_identifier" || /^[A-Z]/.test(node.text)) {
-      return "type";
-    }
-    if (new Set(["string", "number", "boolean", "unknown", "never", "void", "any"]).has(node.text)) {
-      return "type";
-    }
-  }
-  if (node.type === "string" || node.type === "template_string" || node.type === "regex") {
-    return "string";
-  }
-  if (
-    node.type === "number"
-    || node.type === "number_literal"
-    || node.type === "integer"
-    || node.type === "float"
-  ) {
-    return "number";
-  }
-  if (isIdentifierType(node.type)) {
-    return roleForIdentifier(node);
-  }
-  if (!node.isNamed()) {
-    if (KEYWORDS.has(node.type)) {
-      return "keyword";
-    }
-    if (PUNCTUATION.has(node.type)) {
-      return "punctuation";
-    }
-    if (OPERATORS.has(node.type)) {
-      return "operator";
-    }
-  }
-  return null;
 }
 
 function collectMissingNodes(node: Parser.SyntaxNode, output: Parser.SyntaxNode[]): void {
@@ -593,57 +433,7 @@ export function buildSyntaxSpansResult(
       reason: unavailableReason(snapshot),
     };
   }
-  const viewport = opts.viewport;
-  const spans: SyntaxSpan[] = [];
-  const stack: Parser.SyntaxNode[] = [snapshot.parsed.root];
-  while (stack.length > 0) {
-    const node = stack.pop();
-    if (node === undefined) {
-      continue;
-    }
-    const currentRange = nodeRange(node);
-    if (viewport !== undefined && !rangeOverlaps(currentRange, viewport)) {
-      continue;
-    }
-    if (
-      (node.type === "comment" || node.type === "string" || node.type === "template_string" || node.type === "regex")
-      && comparePoints(currentRange.start, currentRange.end) < 0
-    ) {
-      const className = classifyLeaf(node);
-      if (className !== null) {
-        spans.push({
-          className,
-          range: currentRange,
-          text: node.text,
-        });
-      }
-      continue;
-    }
-    if (isLeaf(node)) {
-      const className = classifyLeaf(node);
-      if (className !== null && comparePoints(currentRange.start, currentRange.end) < 0) {
-        spans.push({
-          className,
-          range: currentRange,
-          text: node.text,
-        });
-      }
-      continue;
-    }
-    for (let index = node.children.length - 1; index >= 0; index -= 1) {
-      const child = node.children[index];
-      if (child !== undefined) {
-        stack.push(child);
-      }
-    }
-  }
-  spans.sort((left, right) => {
-    const startCompare = comparePoints(left.range.start, right.range.start);
-    if (startCompare !== 0) {
-      return startCompare;
-    }
-    return comparePoints(left.range.end, right.range.end);
-  });
+  const spans = collectSyntaxSpans(snapshot.parsed.root, opts.viewport);
   return {
     path: snapshot.path,
     format: snapshot.format,

@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Browser-safe single-buffer core (#545)**: new subpath export
+  `@flyingrobots/graft/browser`. It exposes `StructuredBuffer`,
+  `createStructuredBuffer`, `createProjectionBundle`, syntax spans and classes,
+  diagnostics, outline, folding, selection, rename preview and diff, the
+  projection registry and profile resolver, and the structured-buffer types,
+  with no Node built-ins, git-warp, plumbing, MCP SDK or Bijou imports.
+  Parser wasm is injected with `configureParserWasm({ runtime, languages })`
+  (URL, `URL`, bytes or a function), and only the supplied languages load; an
+  unsupplied one reports `UNSUPPORTED_LANGUAGE`. The root entry point is
+  unchanged in exports and results and still loads the bundled grammars by
+  default. It now resolves them with `import.meta.resolve` (available in Node
+  20.6 and later), so a host that lacks it, such as some VM-module test
+  runners, must call `configureParserWasm`. Repository-level APIs and the CLI
+  projection providers stay out of the subpath. Needs a minor version bump when
+  released.
+
 - **Managed store diagnostics (G1.8, #110)**: `graft doctor store [--json]`
   reports whether the managed store under the Graft root is intact:
   version marker, migration journal, identity record and every workspace

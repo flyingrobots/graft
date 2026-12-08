@@ -181,6 +181,25 @@ const bundle = createProjectionBundle("src/app.tsx", liveEditorText, {
 
 `createProjectionBundle` owns the WASM buffer lifecycle internally. Use `createStructuredBuffer` directly if you need to hold a buffer across multiple operations and manage `dispose()` yourself.
 
+**In the browser:** import from `@flyingrobots/graft/browser`. It has the same buffer-level API with no Node-only imports, and you supply the wasm:
+
+```ts
+import {
+  configureParserWasm,
+  ensureParserReady,
+  createProjectionBundle,
+} from "@flyingrobots/graft/browser";
+
+configureParserWasm({
+  runtime: "/wasm/tree-sitter.wasm",
+  languages: { rust: "/wasm/tree-sitter-rust.wasm" },
+});
+await ensureParserReady();
+const { syntax } = createProjectionBundle("main.rs", sourceText);
+```
+
+Repository-level APIs and CLI-backed providers are not in the browser entry. See [docs/public-api.md](docs/public-api.md).
+
 **Ambyte projection bridge** (dirty `.edict` buffer to syntax/Core/Target IR):
 
 ```ts
@@ -255,7 +274,7 @@ That queue is the public view for priorities and discussion. Internal execution 
 | [Setup Guide](./docs/SETUP.md) | Client-specific MCP setup, first-call workspace opening, and daemon control-plane posture |
 | [Advanced Guide](./ADVANCED_GUIDE.md) | Pipeline internals, worldlines, and daemon mechanics |
 | [Architecture](./ARCHITECTURE.md) | Authoritative structural reference: Ports, Adapters, WARP |
-| [Public API Contract](./docs/public-api.md) | Semver-public root import surface and stability policy |
+| [Public API Contract](./docs/public-api.md) | Semver-public import paths (root and `./browser`) and stability policy |
 | [Three-Surface Capability Matrix](./docs/three-surface-capability-matrix.md) | API / CLI / MCP feature baseline and peer posture |
 | [Repo Topology](./docs/repo-topology.md) | Where API, CLI, MCP, and core live in the source tree |
 | [Security Model](./docs/strategy/security-model.md) | Same-user daemon trust boundaries, authz, and observability |
