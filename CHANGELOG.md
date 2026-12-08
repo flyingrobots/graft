@@ -1162,6 +1162,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- **Release security gate clear again (#555)**: `pnpm security:check` reported one
+  critical and 27 high advisories on `main`, published since the last bump.
+  `pnpm.overrides` now pins `tar` 8.1.5 (reached through git-warp's roaring and
+  node-pre-gyp install path), `cross-spawn` 7.1.2 (through eslint), `body-parser`
+  2.4.0 (through the MCP SDK) and `zod` 4.6.7 for every dependent, including
+  git-warp and git-cas, which declare a 3.x range that has no patched release.
+  The full test suite passes with these versions; the gate itself is unchanged.
+
 - **Dependency advisories cleared**: `@modelcontextprotocol/sdk` is raised to
   `^1.32.0` (resolving 1.32.1) and `vite` to `8.1.6`, and the transitive pins in
   `pnpm.overrides` move to the first releases clear of every open advisory:
