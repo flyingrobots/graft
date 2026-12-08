@@ -62,6 +62,34 @@ describe("Rust syntax classes", () => {
   });
 });
 
+describe("Python syntax classes", () => {
+  it("classifies comments, strings, numbers and keywords", () => {
+    const python = pairs("sample.py");
+    expect(python).toEqual(expect.arrayContaining(["comment:# line comment", 'string:"hello"', "number:2.5", "number:42"]));
+    for (const keyword of ["def", "class", "import", "if", "return", "is", "not", "and", "None"]) {
+      expect(python, keyword).toContain(`keyword:${keyword}`);
+    }
+  });
+});
+
+describe("Go syntax classes", () => {
+  it("classifies comments, strings, numbers and keywords", () => {
+    const go = pairs("sample.go");
+    expect(go).toEqual(expect.arrayContaining([
+      "comment:// line comment",
+      "comment:/* block comment */",
+      'string:"hello"',
+      "string:'x'",
+      "number:42",
+      "number:0",
+      "number:1.5",
+    ]));
+    for (const keyword of ["package", "import", "func", "type", "struct", "if", "return"]) {
+      expect(go, keyword).toContain(`keyword:${keyword}`);
+    }
+  });
+});
+
 describe("TypeScript syntax classes stay unchanged", () => {
   it("matches the spans recorded before the Rust change", () => {
     const buffer = createStructuredBuffer("sample.ts", read("sample.ts"));

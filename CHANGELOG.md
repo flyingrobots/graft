@@ -48,8 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and others), `primitive_type` as a type, function, struct, enum and trait names,
   and struct fields as properties. Before, a Rust file produced only variable,
   type, punctuation and operator spans. TypeScript output is unchanged (pinned by
-  a recorded fixture). Other grammars only change where they share these node
-  types or keyword tokens (for example Go gains `struct` as a keyword).
+  a recorded fixture). Python and Go buffers also gain keywords (`def`, `is`,
+  `not`, `and`, `None`; `package`, `func`, `defer`, `range`), Go interpreted
+  string, rune and integer literals as strings and numbers, and are covered by
+  fixtures.
 
 - **repo-local-init restart tests no longer flake under load (#531)**: the
   simulated-crash hook now signals arrival instead of the test polling the

@@ -127,6 +127,34 @@ const KEYWORDS = new Set([
   "unsafe",
   "use",
   "where",
+  // Python
+  "and",
+  "def",
+  "elif",
+  "except",
+  "from",
+  "global",
+  "is",
+  "is not",
+  "not in",
+  "lambda",
+  "nonlocal",
+  "not",
+  "or",
+  "pass",
+  "raise",
+  "with",
+  // Go
+  "chan",
+  "defer",
+  "fallthrough",
+  "func",
+  "go",
+  "interface",
+  "map",
+  "package",
+  "range",
+  "select",
 ]);
 
 const COMMENT_TYPES = new Set(["comment", "line_comment", "block_comment"]);
@@ -137,8 +165,10 @@ const STRING_TYPES = new Set([
   "string_literal",
   "raw_string_literal",
   "char_literal",
+  "interpreted_string_literal",
+  "rune_literal",
 ]);
-const NUMBER_TYPES = new Set(["number", "number_literal", "integer", "float", "integer_literal", "float_literal"]);
+const NUMBER_TYPES = new Set(["number", "number_literal", "integer", "float", "integer_literal", "float_literal", "int_literal", "imaginary_literal"]);
 
 /** Nodes classified as one span, without descending into their children. */
 function isWholeSpanType(type: string): boolean {
@@ -245,7 +275,7 @@ export function classifyLeaf(node: Parser.SyntaxNode): SyntaxClass | null {
   if (node.type === "field_identifier") {
     return "property";
   }
-  if (node.type === "self") {
+  if (node.type === "self" || node.type === "none" || node.type === "true" || node.type === "false") {
     return "keyword";
   }
   if (!node.isNamed()) {
