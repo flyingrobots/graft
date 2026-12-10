@@ -1,0 +1,89 @@
+---
+title: "G6.7 durable-grant maintenance"
+legend: SURFACE
+cycle: SURFACE_g6-7-durable-grant-maintenance
+---
+
+# G6.7 durable-grant maintenance
+
+Issue: flyingrobots/graft#152. Contract: "Tracking authorization" in
+[SURFACE_graft-managed-workspace-store.md](SURFACE_graft-managed-workspace-store.md)
+("Durable-grant tracking may maintain history between sessions";
+"Grant expiration or revocation pauses maintenance automatically").
+Builds on G6.5 activation (registration), G6.6 (session-bound sibling) and
+G6.8 (pause and resume).
+
+## Hill
+
+A history binding registered `durable-grant` is updated between sessions while
+a host-issued grant is live. When the grant expires or is revoked, the binding
+pauses automatically and its history stays frozen but readable. A paused
+binding cannot resume without a live grant.
+
+## Decisions
+
+- Module `src/mcp/durable-grant-maintenance.ts`,
+  `createDurableGrantMaintenance({ root, now, hooks? })` with `installGrant`,
+  `revokeGrant`, `update`, `enforce` and `grant`.
+- New record `workspaces/<ws>/maintenance-grants/<hb>.json`, one per binding
+  (strict: `schemaVersion`, `workspaceId`, `historyBindingId`, `grantId`,
+  `state` `active | revoked`, `expiresAt`, `revocationEpoch`, `sequence`;
+  unknown fields quarantine, identity fields must equal the key). The grant ID
+  is an opaque host ID (`[a-z][a-z0-9_]{2,127}`); no bearer token is stored.
+- `installGrant` is host-issued: it needs a `durable-grant` registration (fail
+  closed on a quarantined or missing one, refuse `session-bound`) and an
+  existing, non-quarantined binding (it may be paused: a grant is installed
+  before a lapsed binding resumes). `expiresAt` must be a future ISO time and
+  `revocationEpoch` a non-negative safe integer. By compare-and-set an install
+  replaces the record only when its epoch is at least the recorded epoch, and
+  when the record is revoked only when the epoch is strictly greater: a
+  revoked epoch is never reactivated and a lower epoch never replaces a
+  higher one (`STALE_EPOCH`).
+- `revokeGrant({ grantId, revocationEpoch })` records `revoked` at an epoch at
+  least the recorded one and then pauses the binding. A revoke naming another
+  grant ID is refused. A revoke that is interrupted before the pause is still
+  honored: `update` and `enforce` see `revoked`.
+- `update` re-reads exclusion, registration and grant, refuses a missing,
+  mismatched, revoked or expired grant, and otherwise advances the grant
+  record's `sequence` by compare-and-set and only then writes the binding
+  update. Expiry is checked at the read and again after the authorizing write
+  lands; the clock reading after the write defines authorization.
+- Automatic pause: when `update` or `enforce` finds the grant revoked or
+  expired, it pauses the binding (reason `authority-expired`) and `update`
+  then refuses (`GRANT_REVOKED` or `GRANT_EXPIRED`). The pause is bound to the
+  observed grant version: the grant record is first advanced by
+  compare-and-set at the observed generation, so a renewal that landed since
+  the read fails the CAS and the pause is not applied to a newer grant.
+  Pausing is the only state change; nothing is deleted.
+- `enforce(key)` is the maintenance tick a runner calls; it returns a fresh
+  `{ outcome: "live" | "paused" | "no-grant" | "inapplicable" }` projection.
+- `grant(key)` is read-only: it reads with `quarantine: false`, never
+  mutates, and returns a fresh named-field projection
+  (`none`, `quarantined`, or `active | revoked | expired` with `grantId`,
+  `expiresAt`, `revocationEpoch`).
+- G6.8 `resume` of a `durable-grant` binding additionally requires a live
+  active grant for it; without one resume is refused, so an automatic pause
+  cannot be undone without fresh authority.
+- The update payload and install inputs are copied as plain data (null
+  prototype, own properties only), validated once, and only the copy is used.
+- `hooks.afterGrantRead` and `hooks.afterAuthorizingWrite` are test seams.
+
+## Acceptance criteria
+
+1. A live grant allows updates across restarts, with no session.
+2. No grant, wrong grant ID, revoked, expired, or `session-bound`
+   registration: update refused, binding unchanged.
+3. Expiry or revocation pauses the binding automatically; frozen history stays
+   queryable.
+4. A renewal racing an automatic pause (seam) is not paused by the stale
+   observation; a revoke racing an update (seam) refuses the update.
+5. A stale or lower revocation epoch cannot replace or reactivate a grant.
+6. Quarantined or foreign-keyed grant records fail closed; `grant()` does not
+   quarantine or write.
+7. Resume of a durable-grant binding needs a live grant.
+
+## Non-goals
+
+A background runner, public tools, matching the grant ID to the track plan's
+`grantId` precondition (not recorded in the registration), purge of grant
+records.

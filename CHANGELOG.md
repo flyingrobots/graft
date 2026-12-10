@@ -268,6 +268,17 @@ Prerelease on the npm dist-tag `alpha`; see `docs/releases/v0.15.0-alpha.0.md`.
   shape (`assertExplanationShape`) with no host path, view root or credential.
   Explaining never mutates the ledger. MCP/CLI wiring is a later slice.
 
+- **Durable-grant maintenance (internal, G6.7, #152)**:
+  `createDurableGrantMaintenance` keeps a `durable-grant` binding up to date
+  between sessions while a host-issued grant is live. The grant record carries
+  an opaque grant ID, an expiry and a revocation epoch (never a bearer token).
+  An expired or revoked grant pauses the binding automatically
+  (`authority-expired`), bound to the grant version observed so a concurrent
+  renewal is not paused; frozen history stays readable. A lower epoch never
+  replaces a grant and a revoked epoch never reactivates. `grant` is read-only
+  and returns a fresh projection. Resuming a durable-grant binding now needs a
+  live grant. Quarantined records fail closed.
+
 - **Deterministic observation promotion (internal, G3.4, #124)**:
   `observeAfterSuccess` runs an operation and, only when it succeeded, registers
   the workspace it ran in under Graft home: a Git workspace under a granted
