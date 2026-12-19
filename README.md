@@ -1,289 +1,161 @@
 # Graft
 
-A context governor for coding agents. Graft enforces read policy so agents consume the smallest structurally correct view of a codebase instead of dumping raw files into their context window.
+**A context governor for coding agents.** Graft enforces read policy so agents consume the smallest structurally correct view of a codebase instead of dumping raw files into their context window.
 
 [![npm version](https://img.shields.io/npm/v/@flyingrobots/graft)](https://www.npmjs.com/package/@flyingrobots/graft)
 
 ![Graft demo](./docs/assets/graft.svg)
 
----
-
-## TL;DR — Up and Running in 30 Seconds
-
-**What it is**: Graft sits between your AI coding agent and the filesystem. Instead of dumping entire files into the context window, it returns the minimum structurally correct view — full content for small files, AST-derived outlines for large ones, hard refusals for secrets and binaries. Tool responses carry receipts so agents know exactly how much context they've consumed.
-
-**Why you want it**: Agents that read files naively fill their context window with lockfiles, minified output, and 2,000-line modules they only needed 10 lines of. Graft fixes that automatically.
-
-```bash
-# Install and bootstrap your repo
-npx @flyingrobots/graft init --write-claude-hooks --write-codex-mcp
-
-# Start serving (MCP over stdio — point your agent at this)
-npx @flyingrobots/graft serve
-
-# Or try a governed read from the CLI right now
-npx @flyingrobots/graft read safe src/app.ts
-```
-
-That's it. `init` scaffolds `.graftignore`, appends agent read guidance, and writes the client config requested by the flags you pass. `serve` starts listening on stdio. Your agent calls `safe_read` instead of reading files directly, and Graft handles the rest.
-
----
-
-## The Problem
-
 AI coding agents read files the same way a first-year developer does: grab the whole thing, every time. A 2,000-line module goes straight into the context window. So does the lockfile. So does the compiled output. So does the `.env`.
 
-Context windows are finite. Once they fill up, the agent starts forgetting what it already read. Performance degrades. Hallucinations increase. You burn tokens on noise.
+Graft sits between your agent and your repository to fix that automatically:
 
-Graft sits between the agent and the filesystem and enforces a simple rule: **return the minimum structurally correct view**.
-
-- Small file? Full content.
-- Large file? A structural outline — function names, signatures, line ranges. The agent can drill in with a range read if it needs a specific function body.
-- Binary, secret, or lockfile? Hard refusal with a machine-readable reason code and a suggested alternative.
-
-Tool responses carry receipts: bytes consumed, bytes avoided, session depth, policy decision. Agents can self-regulate. Operators can audit.
+1. **Governed Reads & Edits** — Returns full content for small files, Tree-Sitter AST outlines + jump tables for large ones, and hard refusals for secrets, binaries, lockfiles, and build output. Every response carries a metered `_receipt` (bytes returned, bytes avoided, budget remaining, tripwires).
+2. **Structural Code Intelligence (WARP)** — Indexes symbols, imports, qualified references, and commit history into isolated sidecar graphs (never touching your repo's `.git` refs) to answer symbol-level blame, churn, dead symbols, refactor difficulty, test coverage, and breaking-change PR reviews.
+3. **Between-Commit Causal Activity** — Tracks reads, staged subsets, git transitions, and concurrent agent handoffs between commits so sessions stay resumable and auditable.
+4. **Three Native Surfaces** — Use Graft as an **MCP server** (repo-local or shared multi-repo daemon), a **CLI / `git graft` subcommand**, or an **in-process TypeScript library** (including a dirty-buffer `StructuredBuffer` API for editors and browsers).
 
 ---
 
-## Why Graft?
-
-- **Parser-backed outlines.** Outlines come from Tree-Sitter ASTs, not heuristic line-scanning. Function signatures, class hierarchies, and jump tables are structurally accurate across JavaScript, TypeScript, Rust, Python, Go, GraphQL, JSON, TOML, YAML, Markdown, and more.
-
-- **Machine-readable contracts.** Tool responses carry versioned `_schema` metadata and decision receipts. Agents reason about outcomes without scraping prose. Receipts accumulate cumulative session stats so agents know when they're burning budget.
-
-- **Structural memory across Git history.** WARP (Structural Worldline Memory) is the current git-warp-backed structural history layer. Query what changed structurally — which symbols were added, removed, or renamed — without dumping source into the agent context. Graft is converging on a `StructuralReadingPort` boundary so Echo can become the primary causal-history substrate after parity is proven.
-
-- **Session governance.** The `GovernorTracker` watches for anti-patterns: runaway tool loops, late-session large reads, edit/bash thrash. Tripwire signals surface in receipts so agents and operators can act before context is exhausted.
-
-- **Industrial-grade daemon.** A same-user local runtime manages multi-repo authorization, persistent monitors, and shared worker pools. WARP contexts stay warm within their exact repository, worktree, and actor lanes, while bare sidecar repositories keep one agent's working graph out of both the source repository and every other agent's lane.
-
----
-
-## Three Official Entry Points
-
-Graft exposes capabilities through three official product entry points: CLI, MCP, and API. MCP has two runtimes: repo-local stdio for a single checkout and daemon-backed stdio for multi-repo sessions.
-
-### 1. CLI — Operator and Debugging Workflows
+## Quick Start (30 seconds)
 
 ```bash
-npx @flyingrobots/graft read safe src/app.ts
-npx @flyingrobots/graft struct since HEAD~3
-npx @flyingrobots/graft struct dead-symbols --limit 20
-npx @flyingrobots/graft symbol history createUser --path src/users.ts
-npx @flyingrobots/graft review --base HEAD~1
-npx @flyingrobots/graft review cooldown --pr 48
-```
-
-Each CLI process prints and exits, which keeps scripting predictable. Commands
-that use WARP structural history persist their graph in a stable private CLI
-sidecar, so later invocations can reuse that history without writing to the
-source repository. That stability is one operator lane per worktree: separate
-one-shot CLI processes in the same worktree intentionally share it. Parallel
-agents that need isolated working histories should use separate MCP sessions.
-
-### 2. MCP — Agent Sessions
-
-#### Repo-Local Stdio
-
-The simplest path for single-repo agent work. The current checkout is the authority. No workspace binding required.
-
-```bash
-npx @flyingrobots/graft serve
-```
-
-Point your MCP client at this process. Graft speaks JSON-RPC over stdin/stdout. The same binary auto-detects non-TTY stdio and enters serve mode automatically — so `npx @flyingrobots/graft` with no arguments works as an MCP server when piped.
-
-#### Daemon-Backed Stdio
-
-A persistent same-user runtime for long-running or multi-repo agent work. Exact
-repository/worktree/actor WARP contexts stay warm within the daemon, and
-persistent monitors can keep structural history current without storing WARP
-refs or objects in the source repository.
-
-```bash
-# Start the daemon explicitly
-npx @flyingrobots/graft daemon
-
-# Or let the stdio bridge auto-start/connect to the daemon
-npx @flyingrobots/graft serve --runtime daemon
-```
-
-Daemon sessions start unbound. The shortest agent flow is:
-
-1. Call a routed repository tool such as `safe_read` with an explicit `cwd`
-   anywhere inside the target Git worktree.
-2. Graft resolves and opens the canonical containing worktree with the default
-   daemon capability profile, then runs the call without changing the active
-   workspace binding.
-3. Optionally call `workspace_list_opened` to inspect the opened worktrees.
-
-When several agents share one daemon-backed MCP session, repo tools can
-carry their own explicit route: pass `cwd` to `safe_read`,
-`file_outline`, `read_range`, `changed_since`, `graft_diff`,
-`graft_since`, `graft_map`, `code_show`, `code_find`, or `code_refs` to
-open and resolve that call against the requested worktree without changing
-the active workspace. A missing `cwd` still uses the active binding, so an
-unbound session needs either an explicit route or an explicit open/bind first.
-
-Use `workspace_open` when you want to activate a worktree or configure its
-capabilities. For lower-level control-plane posture, use
-`workspace_authorize` followed by `workspace_bind`.
-
-WARP persistence is private sidecar state, not source-repository state. By
-default, Graft creates bare repositories under
-`~/.graft/graphs/<project>/<worktree>/<actor>/warp.git`, or under
-`$GRAFT_ROOT_PATH/graphs` when that variable is set. The readable path
-names carry identity suffixes, and separate worktrees and MCP sessions receive
-separate graph stores. Advanced `graphRoot` overrides fail closed when blank,
-symlink-aliased, or overlapping the source worktree or common Git directory.
-
-See [docs/SETUP.md](./docs/SETUP.md) for client-specific bootstrap and daemon control-plane configuration.
-
-### 3. API — In-Process Integration
-
-Embed Graft directly when you want structural reads or syntax data without spawning a subprocess or going through MCP transport.
-
-**Governed repo reads** (same policy enforcement as MCP, no receipts):
-
-```ts
-import { createRepoWorkspace } from "@flyingrobots/graft";
-
-const workspace = await createRepoWorkspace({ cwd: process.cwd() });
-const result = await workspace.safeRead({ path: "src/app.ts" });
-// result.projection: "content" | "outline" | "refused" | "cache_hit" | "diff"
-```
-
-**In-process tool calls with receipts** (full MCP behavior, no subprocess):
-
-```ts
-import { createRepoLocalGraft, callGraftTool } from "@flyingrobots/graft";
-
-const graft = createRepoLocalGraft({ cwd: process.cwd() });
-const outline = await callGraftTool(graft, "file_outline", { path: "src/app.ts" });
-```
-
-**Editor-native syntax highlighting** (Tree-Sitter WASM, no I/O, viewport-aware):
-
-```ts
-import { createProjectionBundle, ensureParserReady } from "@flyingrobots/graft";
-
-await ensureParserReady();
-
-const bundle = createProjectionBundle("src/app.tsx", liveEditorText, {
-  basis: { kind: "editor_head", headId: "head-42", tick: 17 },
-  viewport: {
-    start: { row: 0, column: 0 },
-    end: { row: 80, column: 0 },
-  },
-});
-// bundle.syntax.spans — highlight ranges for the visible viewport only
-```
-
-`createProjectionBundle` owns the WASM buffer lifecycle internally. Use `createStructuredBuffer` directly if you need to hold a buffer across multiple operations and manage `dispose()` yourself.
-
-**In the browser:** import from `@flyingrobots/graft/browser`. It has the same buffer-level API with no Node-only imports, and you supply the wasm:
-
-```ts
-import {
-  configureParserWasm,
-  ensureParserReady,
-  createProjectionBundle,
-} from "@flyingrobots/graft/browser";
-
-configureParserWasm({
-  runtime: "/wasm/tree-sitter.wasm",
-  languages: { rust: "/wasm/tree-sitter-rust.wasm" },
-});
-await ensureParserReady();
-const { syntax } = createProjectionBundle("main.rs", sourceText);
-```
-
-Repository-level APIs and CLI-backed providers are not in the browser entry. See [docs/public-api.md](docs/public-api.md).
-
-**Ambyte projection bridge** (dirty `.edict` buffer to syntax/Core/Target IR):
-
-```ts
-import {
-  createAmbyteCliProjectionProvider,
-  createProjectionProviderRegistry,
-  createStructuredBuffer,
-} from "@flyingrobots/graft";
-import { nodeProcessRunner } from "./your-process-runner.js";
-
-const ambyteProjector = createAmbyteCliProjectionProvider({
-  processRunner: nodeProcessRunner,
-  cwd: process.cwd(),
-  target: {
-    coordinate: "echo.dpo@1",
-    profileDigest: "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-    irDomain: "echo.span-ir/v1",
-  },
-});
-
-const projectionRegistry = createProjectionProviderRegistry().register({
-  language: "edict",
-  extensions: [".edict"],
-  provider: { kind: "edict", provider: ambyteProjector },
-});
-
-const buffer = createStructuredBuffer("demo.edict", liveEditorText, {
-  basis: { kind: "editor_head", headId: "head-42", tick: 18 },
-  projectionRegistry,
-});
-
-const syntax = buffer.syntaxSpans();
-const ambyte = buffer.ambyteProjection();
-// ambyte?.core and ambyte?.targetIr preserve available/blocked/failed slot truth.
-```
-
-This bridge invokes Ambyte's projection CLI over stdin JSONL. It does not execute
-Echo, admit bundles, or require the editor buffer to exist on disk.
-The exported names use the `Ambyte` prefix; the `Edict` names remain as deprecated
-aliases. The `.edict` extension and `language: "edict"` are unchanged.
-Hosts may pass `language: "edict"` with a registry for synthetic dirty buffers
-such as untitled editor tabs. Direct `ambyteProjector` injection remains
-supported for single-language hosts.
-
----
-
-## Quick Start
-
-```bash
-# 1. Bootstrap the repo: scaffold .graftignore, seed agent instructions
+# 1. Bootstrap a repo (.graftignore, agent instructions, optional client hooks/MCP config)
 npx @flyingrobots/graft init --write-claude-hooks --write-codex-mcp
 
-# 2. Start serving (repo-local stdio MCP)
+# 2. Try a governed read or structural review right from the CLI
+npx @flyingrobots/graft read safe src/app.ts
+npx @flyingrobots/graft struct review --base main
+
+# 3. Start the MCP server (repo-local stdio, or shared multi-repo daemon)
 npx @flyingrobots/graft serve
+npx @flyingrobots/graft serve --runtime daemon
+
 ```
 
-## Contributing with public visibility
+> **Tip:** Running `npx @flyingrobots/graft` with no arguments on a non-TTY pipe automatically enters `serve` mode for MCP clients. Installing globally also exposes `git graft` (e.g., `git graft enhance --since main`).
 
-For bugs, capability requests, and ideas, start at
-[GitHub Issues](https://github.com/flyingrobots/graft/issues).
-That queue is the public view for priorities and discussion. Internal execution and design rigor still lives in
-`docs/method/backlog/` and `docs/design/` so details remain deterministic for contributors.
+---
+
+## What a Governed Read Looks Like
+
+When an agent calls `safe_read` on a file over the threshold (150 lines or 12 KB, tightened automatically as session depth grows or budget shrinks), Graft returns an AST outline instead of raw source — plus a self-accounting receipt:
+
+```json
+{
+  "path": "src/policy/evaluate.ts",
+  "projection": "outline",
+  "reason": "OUTLINE",
+  "outline": [
+    {
+      "name": "evaluatePolicy",
+      "kind": "function",
+      "exported": true,
+      "signature": "(input: PolicyInput, options?: PolicyOptions): PolicyResult"
+    }
+  ],
+  "jumpTable": [
+    { "name": "evaluatePolicy", "start": 96, "end": 179 }
+  ],
+  "estimatedBytesAvoided": 4820,
+  "_receipt": {
+    "tool": "safe_read",
+    "projection": "outline",
+    "fileBytes": 5412,
+    "returnedBytes": 592,
+    "compressionRatio": 0.109,
+    "cumulative": {
+      "reads": 4,
+      "outlines": 3,
+      "refusals": 1,
+      "bytesAvoided": 41280
+    }
+  }
+}
+
+```
+
+From there, the agent drills in surgically with `read_range` or `code_show`, checks `changed_since` on re-reads, and queries `knowledge_map` to see what it has already observed and which files went stale on disk.
+
+---
+
+## Capabilities at a Glance
+
+| Area | What it does | Key MCP tools / CLI commands |
+| --- | --- | --- |
+| **Context Governor** | Enforces bans (`.env`, `.pem`, lockfiles, binaries, `dist/`, `.graftignore`), strict UTF-8 checks, session-depth caps (`20 KB → 10 KB → 4 KB`), 5% per-read budget limits, and readability-horizon fallback | `safe_read`, `read_range`, `changed_since`, `knowledge_map`, `set_budget`, `explain` (`graft read ...`) |
+| **Governed Writes & Shell** | Policy-checked exact replacement edits with session drift warnings; secret-scrubbed bounded shell capture | `graft_edit`, `run_capture` (`graft diag capture`) |
+| **Navigation & References** | Tree-Sitter outlines, directory maps, symbol lookup, and scope-aware qualified reference resolution across TS/JS, Python, Rust, and Go | `file_outline`, `graft_map`, `code_show`, `code_find`, `code_refs`, `graft_import_diagnostics` (`graft symbol ...`) |
+| **Structural History & Review** | Symbol-level diff, log, blame, churn, dead-symbol detection, export-surface diffs, refactor difficulty (`curvature × friction`), structural test coverage, AST sludge scan, and zero-noise PR review | `graft_diff`, `graft_since`, `graft_log`, `graft_blame`, `graft_churn`, `graft_difficulty`, `graft_dead_symbols`, `graft_exports`, `graft_review`, `graft_test_coverage`, `doctor` (`graft struct ...`, `graft review`, `git graft enhance`) |
+| **Session & Causal Activity** | Tripwires (`SESSION_LONG`, `EDIT_BASH_LOOP`, `RUNAWAY_TOOLS`, `LATE_LARGE_READ`), bookmarks, between-commit activity windows, and explicit handoff/continuation | `activity_view`, `causal_status`, `causal_attach`, `state_save`, `state_load`, `stats` (`graft diag activity`, `graft diag local-history-dag`) |
+| **Multi-Repo Daemon** | Shared same-user Unix-socket daemon with workspace authorization, per-call `cwd` routing, fair interactive/background job scheduling, child worker pools, and persistent repo monitors | `workspace_*`, `daemon_*`, `monitor_*` (`graft daemon`, `graft daemon status`, `graft daemon inspect`) |
+
+**Supported languages:** TypeScript, TSX/JSX, JavaScript, Rust, Python, Go, GraphQL, JSON, TOML, YAML (Tree-Sitter WASM), plus Markdown outlines and XML/SVG syntax spans.
+
+---
+
+## How Hooks & Storage Work
+
+* **Editor / Agent Hooks (`--write-claude-hooks`)**: Installs `PreToolUse` and `PostToolUse` hooks for `Read`. Banned files and oversized code reads are blocked before entering context and redirected to Graft's bounded tools; any oversized read that slips through gets a post-read byte-savings reminder.
+* **Zero-Pollution Graph Storage**: Structural history is stored in private bare sidecar repos under `~/.graft/graphs/` (relocatable via `GRAFT_ROOT_PATH`), strictly isolated from your source worktree and `.git` directory.
+
+---
+
+## Three Entry Points
+
+### 1. CLI & `git graft`
+
+```bash
+graft read outline src/server.ts
+graft symbol difficulty evaluatePolicy
+graft struct churn --limit 10
+graft struct dead-symbols --limit 20
+graft struct test-coverage --src src --tests test
+graft review --base main
+graft doctor --sludge
+graft daemon status
+
+```
+
+Every command supports `--json` for scripting.
+
+### 2. MCP Server (Repo-Local or Daemon)
+
+* **Repo-local (`graft serve`)**: Zero setup for single-repo sessions; the current working directory is the workspace.
+* **Daemon-backed (`graft serve --runtime daemon`)**: One persistent local daemon across worktrees and repos. Pass `cwd` on routed tools (`safe_read`, `code_show`, `graft_diff`, etc.) to target any worktree without rebinding, or manage persistent background indexers with `monitor_start`.
+
+See [docs/SETUP.md](https://www.google.com/search?q=./docs/SETUP.md) for Claude Code, Cursor, Codex, and Continue setup.
+
+### 3. Programmatic TypeScript API
+
+Embed governed reads, in-process MCP tool calls, or dirty-buffer editor projections directly without spawning a subprocess:
+
+```ts
+import {
+  createRepoWorkspace,
+  createProjectionBundle,
+  ensureParserReady,
+} from "@flyingrobots/graft";
+
+// Governed repo read (same policy + observation cache, no MCP transport)
+const workspace = await createRepoWorkspace({ cwd: process.cwd() });
+const read = await workspace.safeRead({ path: "src/app.ts" });
+
+// Viewport-aware syntax + outline bundle for live editor buffers
+await ensureParserReady();
+const bundle = createProjectionBundle("src/app.tsx", liveBufferText, {
+  viewport: { start: { row: 0, column: 0 }, end: { row: 80, column: 0 } },
+});
+
+```
+
+Browser-only buffer projections are available via `@flyingrobots/graft/browser` (with no Node-only imports), and pluggable projection providers (e.g., prose and compiler IR bridges) are supported via `createProjectionProviderRegistry` — see [docs/public-api.md](https://www.google.com/search?q=./docs/public-api.md).
 
 ---
 
 ## Documentation
 
-| Document | What it covers |
-|----------|---------------|
-| [Technical Teardown](./docs/TECHNICAL_TEARDOWN.md) | Zero-to-hero deep dive: entry points, golden paths, data schemas, policy engine, WARP, session governance, trade-offs |
-| [Guide](./GUIDE.md) | Orientation, the fast path, and agent bootstrap |
-| [Setup Guide](./docs/SETUP.md) | Client-specific MCP setup, first-call workspace opening, and daemon control-plane posture |
-| [Advanced Guide](./ADVANCED_GUIDE.md) | Pipeline internals, worldlines, and daemon mechanics |
-| [Architecture](./ARCHITECTURE.md) | Authoritative structural reference: Ports, Adapters, WARP |
-| [Public API Contract](./docs/public-api.md) | Semver-public import paths (root and `./browser`) and stability policy |
-| [Three-Surface Capability Matrix](./docs/three-surface-capability-matrix.md) | API / CLI / MCP feature baseline and peer posture |
-| [Repo Topology](./docs/repo-topology.md) | Where API, CLI, MCP, and core live in the source tree |
-| [Security Model](./docs/strategy/security-model.md) | Same-user daemon trust boundaries, authz, and observability |
-| [Causal Provenance](./docs/strategy/causal-provenance.md) | Transport sessions, causal workspaces, strands, and handoff truth |
-| [North Star](./NORTHSTAR.md) | Long-term stack position and Continuum-shaped direction |
-| [Vision](./docs/VISION.md) | Core tenets and the provenance-aware mission |
-| [Method](./METHOD.md) | Repo work doctrine and the cycle loop |
-| [Issue visibility and backlog mapping](./docs/github-issues-mirroring.md) | Public issue triage plus internal backlog synchronization |
-
----
-
-Built with precision by [FLYING ROBOTS](https://github.com/flyingrobots)
+* **Getting Started:** [Guide](https://www.google.com/search?q=./GUIDE.md) · [Editor & MCP Setup](https://www.google.com/search?q=./docs/SETUP.md) · [CLI Reference](https://www.google.com/search?q=./docs/CLI.md) · [MCP Reference](https://www.google.com/search?q=./docs/MCP.md)
+* **Deep Dives:** [Technical Teardown](https://www.google.com/search?q=./docs/TECHNICAL_TEARDOWN.md) · [Architecture](https://www.google.com/search?q=./ARCHITECTURE.md) · [Advanced Guide](https://www.google.com/search?q=./ADVANCED_GUIDE.md) · [Public API Contract](https://www.google.com/search?q=./docs/public-api.md) · [Capability Matrix](https://www.google.com/search?q=./docs/three-surface-capability-matrix.md)
+* **Security & Provenance:** [Security Model](https://www.google.com/search?q=./docs/strategy/security-model.md) · [Causal Provenance](https://www.google.com/search?q=./docs/strategy/causal-provenance.md)
+* **Contributing:** [GitHub Issues](https://github.com/flyingrobots/graft/issues) · [Method](https://www.google.com/search?q=./METHOD.md) · [Vision](https://www.google.com/search?q=./docs/VISION.md)
