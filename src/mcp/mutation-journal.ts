@@ -73,6 +73,14 @@ export interface ReconcileReport {
   readonly corrupt: readonly string[];
 }
 
+export interface ReconcileOptions {
+  /**
+   * Whether this caller owns operations on a fenced resource. Consumers share one journal
+   * directory, so a prepared record on a resource it does not own is left for its owner.
+   */
+  readonly owns?: (fenceResource: string) => boolean;
+}
+
 export interface MutationJournalOptions {
   readonly store: RecordStore;
   /** Current generation of a fenced resource. */
@@ -83,7 +91,7 @@ export interface MutationJournalOptions {
 export interface MutationJournal {
   execute(input: ExecuteInput): Promise<ExecuteResult>;
   /** Startup repair of every prepared record; never guesses. */
-  reconcile(probe: (record: JournalRecord) => Promise<ProbeOutcome>): Promise<ReconcileReport>;
+  reconcile(probe: (record: JournalRecord) => Promise<ProbeOutcome>, options?: ReconcileOptions): Promise<ReconcileReport>;
   inspect(idempotencyKey: string): Promise<JournalRecord | undefined>;
 }
 
@@ -209,7 +217,7 @@ export function createMutationJournal(options: MutationJournalOptions): Mutation
     return { status: "committed", operationId, replayed: false, result };
   }
 
-  async function reconcile(probe: (record: JournalRecord) => Promise<ProbeOutcome>): Promise<ReconcileReport> {
+  async function reconcile(probe: (record: JournalRecord) => Promise<ProbeOutcome>, _options: ReconcileOptions = {}): Promise<ReconcileReport> {
     const committed: string[] = [];
     const aborted: string[] = [];
     const quarantined: string[] = [];

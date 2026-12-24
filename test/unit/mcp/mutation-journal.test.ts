@@ -209,6 +209,22 @@ describe("mutation journal", () => {
       expect(log).toHaveLength(0);
     });
 
+    it("leaves a prepared record on a resource the caller does not own untouched", async () => {
+      await expect(journalOver(crashingStore(2)).execute({ idempotencyKey: "k", plan: plan(), fence: fence(), apply: casApply([]) })).rejects.toThrow();
+      const restarted = journalOver(store);
+      const resource = fence().resource;
+      const probed: string[] = [];
+      const probe = (r: { fence: { resource: string } }): Promise<{ outcome: "indeterminate" }> => {
+        probed.push(r.fence.resource);
+        return Promise.resolve({ outcome: "indeterminate" });
+      };
+      expect(await restarted.reconcile(probe, { owns: (r) => r !== resource })).toEqual({ committed: [], aborted: [], quarantined: [], corrupt: [] });
+      expect(probed).toEqual([]);
+      expect(await restarted.inspect("k")).toMatchObject({ state: "prepared" });
+      expect((await restarted.reconcile(probe, { owns: (r) => r === resource })).quarantined).toHaveLength(1);
+      expect(probed).toEqual([resource]);
+    });
+
     it("quarantines when the probe throws, and leaves committed records alone", async () => {
       const j = journalOver(store);
       await j.execute({ idempotencyKey: "done", plan: plan(), fence: fence(), apply: casApply([]) });
