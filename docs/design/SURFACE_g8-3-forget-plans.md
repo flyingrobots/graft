@@ -119,11 +119,16 @@ exclusion policy.
   manifest and claim go only once it is absent, and a consent authority only once no
   binding cites it, so a binding that could not be removed, or was activated
   meanwhile, keeps them all. What stays behind still names the workspace, so a fresh
-  plan finds it. Two gaps remain. A binding created between that check and the unlink
-  can lose a record: only the claim's check runs under a lock activation shares. And
-  an activation confirms the store lock right before it creates the binding, so one
-  suspended past 30 s exactly there can create a binding whose claim is gone. Neither
-  maintains history without valid consent, which every update checks.
+  plan finds it. Two gaps remain. First, activation does not take the posture lock, so any
+  activation already past its prerequisite steps (manifest, consent, registration)
+  when forget deletes them is exposed, even if its binding appears after the last
+  unlink. Commit can then return `partial` and leave an active binding without its
+  registration, or without registration and manifest, while its consent is still
+  valid; or it can return `committed` while a paused binding and its claim remain
+  without consent, registration or manifest. Such a binding is inert, because
+  maintenance needs the registration, and forgetting again cleans it up (an active
+  one must be paused first). Second, an activation confirms the store lock right before it creates the binding, so one
+  suspended past 30 s exactly there can create a binding whose claim is gone.
 - Residual disclosure (`residualRecords`): consent audit receipts of the
   workspace (read-only scan, unreadable ones disclosed as
   `consent-audit-unreadable` with absolute paths assumed, including one whose
@@ -160,6 +165,9 @@ exclusion policy.
   the host must call `reconcile` again whenever a report lists `pending`, and until
   then a retry of the commit answers `IN_PROGRESS`. If recovery records the outcome
   before a commit that has just released the lock, the commit returns that record.
+  The reverse also happens: when a commit settles its record between recovery's
+  re-read and its verdict write, `reconcile` throws `RecordGenerationConflictError`.
+  Nothing is lost, and calling it again works.
   A commit whose operation recovery aborted before it got the lock refuses before
   the fence moves. A reviewed binding that exists again in another state was
   activated anew: recovery keeps it and its claim, manifest and maintenance records,

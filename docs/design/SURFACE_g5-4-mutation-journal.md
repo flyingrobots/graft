@@ -51,7 +51,9 @@ reconciled result or quarantine, never an unrecorded partial outcome.
   it recovers passes `exclusive(record, settle)`: the re-read, probe and verdict
   write run inside its lock, and a record whose lock is busy stays prepared and is
   reported `pending`; its caller must reconcile again later. A commit that finds its
-  record already settled by recovery returns the settled record. `apply` can ask `ctx.stillPrepared()` under the same lock.
+  record already settled by recovery returns the settled record. When the commit wins instead, between recovery's
+  re-read and its verdict write, `reconcile` throws `RecordGenerationConflictError`;
+  the commit's record stands and calling `reconcile` again works. `apply` can ask `ctx.stillPrepared()` under the same lock.
 - The clock is injected.
 
 ## Non-goals
