@@ -55,6 +55,16 @@ binding cannot resume without a live grant.
   compare-and-set at the observed generation, so a renewal that landed since
   the read fails the CAS and the pause is not applied to a newer grant.
   Pausing is the only state change; nothing is deleted.
+- Grant lock: `installGrant`, `revokeGrant`, the automatic pause and a G6.8
+  `resume` of a `durable-grant` binding hold one per-binding lock
+  (`workspaces/<ws>/maintenance-grant-locks/<hb>.json`, the record store's
+  owner-token lock) from the grant write or check through the pause it implies.
+  A renewal therefore lands wholly before the pause, whose compare-and-set then
+  fails, or wholly after it. A renewal that lands after it does not reactivate
+  the binding; that still takes a resume. An authorizing `update` does not take
+  the lock; its compare-and-set orders it. Lock order: grant lock, then record
+  locks. The lock has the record store's limits: a holder stalled past 30 s can
+  be taken over, and a waiter gives up after 10 s with an error and no change.
 - `enforce(key)` is the maintenance tick a runner calls; it returns a fresh
   `{ outcome: "live" | "paused" | "no-grant" | "inapplicable" }` projection.
 - `grant(key)` is read-only: it reads with `quarantine: false`, never
@@ -63,10 +73,14 @@ binding cannot resume without a live grant.
   `expiresAt`, `revocationEpoch`).
 - G6.8 `resume` of a `durable-grant` binding additionally requires a live
   active grant for it; without one resume is refused, so an automatic pause
-  cannot be undone without fresh authority.
+  cannot be undone without fresh authority. The grant is checked again after the
+  binding is written: if it lapsed, or the check itself fails, the binding is
+  paused again before the resume is refused.
 - The update payload and install inputs are copied as plain data (null
   prototype, own properties only), validated once, and only the copy is used.
-- `hooks.afterGrantRead` and `hooks.afterAuthorizingWrite` are test seams.
+  An optional history field given as `undefined` is the same as an omitted one;
+  an unknown key is refused whatever its value.
+- The `hooks`, `lockWaitMs` and G6.8 `seams.beforeGrantPause` are test seams.
 
 ## Acceptance criteria
 
@@ -76,11 +90,13 @@ binding cannot resume without a live grant.
 3. Expiry or revocation pauses the binding automatically; frozen history stays
    queryable.
 4. A renewal racing an automatic pause (seam) is not paused by the stale
-   observation; a revoke racing an update (seam) refuses the update.
+   observation, and none lands between a recorded lapse or revocation and its
+   pause (seams); a revoke racing an update (seam) refuses the update.
 5. A stale or lower revocation epoch cannot replace or reactivate a grant.
 6. Quarantined or foreign-keyed grant records fail closed; `grant()` does not
    quarantine or write.
-7. Resume of a durable-grant binding needs a live grant.
+7. Resume of a durable-grant binding needs a live grant, and never leaves the
+   binding active when the grant lapses or cannot be read during the resume.
 
 ## Non-goals
 
