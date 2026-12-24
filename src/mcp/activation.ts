@@ -10,6 +10,7 @@ import {
   type HistoryBindingInput,
   type HistoryQueryResult,
 } from "./history-binding.js";
+import { hasLiveGrant, withGrantLock } from "./durable-grant-record.js";
 import { createMutationJournal, type MutationJournal, type ProbeOutcome } from "./mutation-journal.js";
 import { createProviderStoreService } from "./provider-store.js";
 import { createRecordRepositories, type JsonObject } from "./record-repositories.js";
@@ -194,6 +195,24 @@ export function createActivationService(options: { readonly root: string; readon
     });
   }
 
+  /**
+   * The grant check a crashed resume of a durable-grant binding never reached: false once the
+   * grant lapsed, with the binding paused again. A grant that cannot be read pauses it and throws.
+   */
+  async function keepsResumed(key: { readonly workspaceId: string; readonly historyBindingId: string }): Promise<boolean> {
+    const m = await store.read(maintenancePath(key.workspaceId, key.historyBindingId), isMaintenanceRegistration, { failClosedOnQuarantine: true });
+    if (m.status !== "ok" || m.data.mode !== "durable-grant") return true;
+    return withGrantLock(store, key, async () => {
+      let live = false;
+      try {
+        live = await hasLiveGrant(store, key, now);
+      } finally {
+        if (!live) await bindings.pause(key, "authority-expired");
+      }
+      return live;
+    });
+  }
+
   async function probe(record: { readonly fence: { readonly resource: string }; readonly subject?: unknown }): Promise<ProbeOutcome> {
     const { workspaceId, historyBindingId } = parseResource(record.fence.resource);
     const read = await readBinding(workspaceId, historyBindingId);
@@ -211,7 +230,8 @@ export function createActivationService(options: { readonly root: string; readon
       // A resume's own effect is the binding turning active; still paused means it never landed.
       if (record.subject["historyBindingId"] !== historyBindingId || !isBinding(read.data)) return { outcome: "indeterminate" };
       if (read.data.availability !== "readable") return { outcome: "indeterminate" };
-      return read.data.lifecycle === "active"
+      if (read.data.lifecycle !== "active") return { outcome: "not-applied" };
+      return (await keepsResumed({ workspaceId, historyBindingId }))
         ? { outcome: "applied", result: { workspaceId, historyBindingId } }
         : { outcome: "not-applied" };
     }
