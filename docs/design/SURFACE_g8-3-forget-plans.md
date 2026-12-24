@@ -42,16 +42,27 @@ exclusion policy.
   `.../maintenance`, `.../manifest`, `.../claim/<store>`, `history/consent/<id>`.
   Every record is read by key with an identity guard (its own IDs equal the
   path's), `failClosedOnQuarantine` and `quarantine: false`, so planning and
-  observing never move anything aside.
+  observing never move anything aside. History records (binding, manifest, claim,
+  maintenance registration, consent authority) must also pass the model check of
+  the service that owns them, so forget never plans a record that service rejects.
+- Store claims are found through bindings and, because activation writes the claim
+  before its binding, also by the `workspaceId` inside each claim. An unnamed claim
+  is a target like any other (generation and digest), but only while its binding is
+  still absent: a binding that appears after review makes the plan stale, and one
+  that appears during the commit keeps the claim and reports it failed. A claim
+  whose owner cannot be read may belong to another workspace, so it does not block;
+  it is disclosed once, unnamed, as `history-claim-unreadable`.
 - Registry metadata (`metadata.json` of the workspace and of each incarnation)
   is not always a record-store envelope (the registry writes plain JSON), so it
   is fingerprinted as raw bytes (SHA-256) with a check that its identity fields
   match its path and that it passes the registry schema for its writer format
   (plain registry JSON, or a record-store envelope with a valid body), and removed only while the fingerprint still matches, under
-  the registry's own workspace lock (`workspace-registry.ts`, an already
+  both locks its writers take: the record lock (incarnation records), then the
+  registry's own workspace lock (`workspace-registry.ts`, an already
   allowlisted boundary). Other targets use record generations plus a content
   digest of the record data, checked under the record lock on removal, because a
-  generation restarts at 1 when a deleted record is recreated.
+  generation restarts at 1 when a deleted record is recreated. A digest-guarded
+  removal that meets an invalid record refuses and leaves it in place.
 - Fail closed: a quarantined, malformed or mismatched record, or a quarantine
   sibling, in a selected category refuses planning with `STATE_UNREADABLE` and
   the target names. A history category with a binding that is `active` while the
@@ -80,7 +91,8 @@ exclusion policy.
   kept and reported failed, so a fresh plan still finds the claim.
 - Residual disclosure (`residualRecords`): consent audit receipts of the
   workspace (read-only scan, unreadable ones disclosed as
-  `consent-audit-unreadable` with absolute paths assumed), plus the operation
+  `consent-audit-unreadable` with absolute paths assumed, including one whose
+  file mode or owner is refused), plus the operation
   plan, operation journal, commit claim and forget fence, and the cache prune
   fence when present. `retentionDays: 0` means no automatic expiry. No tombstone
   is kept. Empty store directories may remain; they hold IDs, no records.
@@ -88,14 +100,22 @@ exclusion policy.
   (a fence inside it would be deleted and its generation restart). Commit runs
   `journal.execute`; inside `apply` `guardedCommit` rechecks fence, exclusion and
   every target's generation or fingerprint; any difference refuses
-  `OPERATION_PLAN_STALE` and deletes nothing. Apply bumps the fence by CAS, then
+  `OPERATION_PLAN_STALE` and deletes nothing. Expiry is judged by a clock reading
+  taken after those reads. Apply bumps the fence by CAS, then
   deletes in dependency order (binding last, workspace metadata last overall). A
-  failed removal is reported in `failed` (status `partial`); the plan is spent.
+  failed removal is reported in `failed` (status `partial`); the plan is spent. A
+  target that vanishes after the recheck counts as failed, because this commit did
+  not delete it; only recovery accepts an absent target as done.
 - Outputs are fresh named-field projections (`deleted`, `failed`, `exclusion`,
   `targets`); stored journal results are re-validated on replay.
 - Restart: probe fence unchanged is `not-applied`; advanced by this operation is
   roll-forward of the remaining subject at the reviewed generation or
   fingerprint; any other state is `indeterminate` and quarantines.
+  The fence is read again under the posture lock, so a forget that commits while
+  recovery waits supersedes it and recovery deletes nothing.
+- Known limit: activation takes no lock that forget holds, so a retry of an
+  interrupted activation can still create its binding between the last check of an
+  unnamed claim and that claim's removal.
 - Approval (G5.2) and consent (G5.5) are enforced by the G5.7 engine before
   `commit`.
 

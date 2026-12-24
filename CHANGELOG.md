@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Forget plans (internal, G8.3, #165)**: `createWorkspaceForgetter` plans the
+  deletion of one workspace's Graft-managed registry, cache and history records
+  without mutating anything, then commits the reviewed plan through the
+  journal so the commit deletes exactly the reviewed set (its `executor` plugs
+  into the G5.7 commit engine as `forget`). The plan discloses audit residue
+  (consent receipts, plans, journal, claims, fence) and the exclusion posture;
+  forget never changes exclusion policy, so an excluded-and-forgotten location
+  stays excluded. Unreadable or mismatched records, active history,
+  provider data and an unreadable exclusion registry refuse planning; a plan is
+  stale if any target, the fence or the exclusion posture changed. Authorization
+  is rechecked before any result that reveals store state. A target that
+  vanishes mid-commit is reported as failed, a store claim left by an interrupted
+  activation is found and deleted, registry metadata is removed under both of its
+  writers' locks, and recovery stops if another forget moved the fence while it
+  waited. A digest-guarded record-store `remove` now refuses an invalid record in
+  place instead of quarantining it. No public tool yet.
+
 ## [0.15.0-alpha.0] - 2026-12-07
 
 Prerelease on the npm dist-tag `alpha`; see `docs/releases/v0.15.0-alpha.0.md`.
@@ -285,18 +304,6 @@ Prerelease on the npm dist-tag `alpha`; see `docs/releases/v0.15.0-alpha.0.md`.
   request is deep-copied once as plain data; the outcome is a closed shape
   (`isPromotionOutcome`). A promotion that cannot complete never fails the
   operation. No public tool, MCP or CLI wiring.
-
-- **Forget plans (internal, G8.3, #165)**: `createWorkspaceForgetter` plans the
-  deletion of one workspace's Graft-managed registry, cache and history records
-  without mutating anything, then commits the reviewed plan through the
-  journal so the commit deletes exactly the reviewed set (its `executor` plugs
-  into the G5.7 commit engine as `forget`). The plan discloses audit residue
-  (consent receipts, plans, journal, claims, fence) and the exclusion posture;
-  forget never changes exclusion policy, so an excluded-and-forgotten location
-  stays excluded. Unreadable or mismatched records, active history,
-  provider data and an unreadable exclusion registry refuse planning; a plan is
-  stale if any target, the fence or the exclusion posture changed. Authorization
-  is rechecked before any result that reveals store state. No public tool yet.
 
 - **Ephemeral fallback (internal, G3.8, #128)**: `safeReadWithEphemeralFallback`
   runs the daemon path first and, only when it reports `daemon-unavailable`,
