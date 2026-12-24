@@ -209,6 +209,15 @@ function guardFor(k: GrantKey): (v: unknown) => v is GrantRecord {
   return (v: unknown): v is GrantRecord => isGrantRecord(v) && v.workspaceId === k.workspaceId && v.historyBindingId === k.historyBindingId;
 }
 
+/**
+ * Serializes replacing a binding's grant with every pause that follows from its lapse or
+ * revocation, so a late pause never lands on a binding whose grant was renewed meanwhile.
+ * Not reentrant. Lock order: this lock, then any record lock.
+ */
+export function withGrantLock<T>(store: RecordStore, k: GrantKey, body: () => Promise<T>): Promise<T> {
+  return store.withLock(`workspaces/${k.workspaceId}/maintenance-grant-locks/${k.historyBindingId}.json`, body);
+}
+
 /** Whether a live, active grant is recorded for the binding; the read never moves anything. */
 export async function hasLiveGrant(store: RecordStore, k: GrantKey, now: () => Date): Promise<boolean> {
   const read = await store.read(grantPath(k), guardFor(k), { failClosedOnQuarantine: true, quarantine: false });
@@ -268,12 +277,15 @@ export function createDurableGrantMaintenance(options: DurableGrantOptions): Dur
   /**
    * Pause for a lapsed grant, bound to the version observed: the record is advanced at that
    * generation first, so a renewal that landed since the read fails it and nothing is paused.
+   * The grant lock keeps a renewal from landing between that write and the pause.
    */
-  async function pauseLapsed(k: GrantKey, held: GrantRecord, generation: number): Promise<boolean> {
-    if ((await put(k, { ...held, sequence: held.sequence + 1 }, generation)) === undefined) return false;
-    await options.hooks?.afterLapseRecorded?.();
-    await bindings.pause(k, "authority-expired");
-    return true;
+  function pauseLapsed(k: GrantKey, held: GrantRecord, generation: number): Promise<boolean> {
+    return withGrantLock(store, k, async () => {
+      if ((await put(k, { ...held, sequence: held.sequence + 1 }, generation)) === undefined) return false;
+      await options.hooks?.afterLapseRecorded?.();
+      await bindings.pause(k, "authority-expired");
+      return true;
+    });
   }
 
   async function installGrant(input: InstallGrantInput): Promise<void> {
@@ -287,6 +299,12 @@ export function createDurableGrantMaintenance(options: DurableGrantOptions): Dur
     const queried = await bindings.query(k);
     if (queried.status === "quarantined") throw quarantined("History binding");
     if (queried.status === "absent") throw new DurableGrantError("BINDING_ABSENT", "History binding does not exist");
+    await withGrantLock(store, k, () => recordGrant(k, { grantId, expiresAt, revocationEpoch }));
+  }
+
+  /** Call under the grant lock. Other writers (an authorizing update) still race it, so it stays a compare-and-set. */
+  async function recordGrant(k: GrantKey, grant: { grantId: string; expiresAt: string; revocationEpoch: number }): Promise<void> {
+    const { revocationEpoch } = grant;
     for (let attempt = 0; attempt < RETRIES; attempt += 1) {
       const current = await readGrant(k);
       if (current.status === "quarantined") throw quarantined("Grant record");
@@ -295,7 +313,7 @@ export function createDurableGrantMaintenance(options: DurableGrantOptions): Dur
         throw new DurableGrantError("STALE_EPOCH", "Grant epoch is not newer than the recorded epoch");
       }
       const record: GrantRecord = {
-        schemaVersion: 1, ...k, grantId, state: "active", expiresAt, revocationEpoch,
+        schemaVersion: 1, ...k, ...grant, state: "active",
         sequence: prior === undefined ? 0 : prior.sequence + 1,
       };
       if ((await put(k, record, current.status === "ok" ? current.generation : 0)) !== undefined) return;
@@ -307,6 +325,13 @@ export function createDurableGrantMaintenance(options: DurableGrantOptions): Dur
     const k = parseKey(input);
     const grantId = parseGrantId(input);
     const revocationEpoch = parseEpoch(input);
+    // Taking the lock creates the workspace directory, so refuse an unknown binding first.
+    if ((await readGrant(k)).status === "absent") throw new DurableGrantError("NO_GRANT", "No grant for this binding");
+    await withGrantLock(store, k, () => recordRevocation(k, grantId, revocationEpoch));
+  }
+
+  /** Call under the grant lock: records the revocation, then pauses the binding. */
+  async function recordRevocation(k: GrantKey, grantId: string, revocationEpoch: number): Promise<void> {
     for (let attempt = 0; ; attempt += 1) {
       if (attempt >= RETRIES) throw contended();
       const current = await readGrant(k);
