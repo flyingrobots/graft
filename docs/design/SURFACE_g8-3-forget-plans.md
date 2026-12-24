@@ -48,8 +48,7 @@ exclusion policy.
 - Store claims are found through bindings and, because activation writes the claim
   before its binding, also by the `workspaceId` inside each claim. An unnamed claim
   is a target like any other (generation and digest), but only while its binding is
-  still absent: a binding that appears after review makes the plan stale, and one
-  that appears during the commit keeps the claim and reports it failed. A claim
+  still absent: a binding that appears after review makes the plan stale. A claim
   whose owner cannot be read may belong to another workspace, so it does not block;
   it is disclosed once, unnamed, as `history-claim-unreadable`.
 - Registry metadata (`metadata.json` of the workspace and of each incarnation)
@@ -82,17 +81,21 @@ exclusion policy.
   (`exclusions/posture/<workspaceId>.json`, the record store's owner-token lock):
   `exclude`/`include` hold it for the change, and forget commit and recovery hold
   it from the posture recheck through the last deletion, so an include for the
-  workspace waits until the reviewed set is gone. Lock order is the posture lock,
-  then record locks. Unreadable records and failed
+  workspace waits until the reviewed set is gone. Removing a claim also holds the store's lifecycle lock
+  (`history-store-locks/<historyStoreId>.json`), which activation holds from
+  claiming the store through creating the binding. Lock order is the posture lock,
+  then the store lock, then record locks. Unreadable records and failed
   directory listings are classified by category: they block only a selected
   category, and an unselected one discloses them in `retainedArtifacts` (a failed
   listing as `<category>/unlisted`). A plan past the commit parser's node bound
-  refuses `PLAN_TOO_LARGE`. A binding whose store claim could not be removed is
-  kept and reported failed, so a fresh plan still finds the claim.
+  refuses `PLAN_TOO_LARGE`. A claim is removed after its binding, and only
+  while no binding uses the store, so a surviving binding always keeps its store.
+  A claim that could not be removed still names the workspace, so a fresh plan
+  finds it.
 - Residual disclosure (`residualRecords`): consent audit receipts of the
   workspace (read-only scan, unreadable ones disclosed as
   `consent-audit-unreadable` with absolute paths assumed, including one whose
-  file mode or owner is refused), plus the operation
+  file mode or owner is refused or that the consent service would reject), plus the operation
   plan, operation journal, commit claim and forget fence, and the cache prune
   fence when present. `retentionDays: 0` means no automatic expiry. No tombstone
   is kept. Empty store directories may remain; they hold IDs, no records.
@@ -102,7 +105,7 @@ exclusion policy.
   every target's generation or fingerprint; any difference refuses
   `OPERATION_PLAN_STALE` and deletes nothing. Expiry is judged by a clock reading
   taken after those reads. Apply bumps the fence by CAS, then
-  deletes in dependency order (binding last, workspace metadata last overall). A
+  deletes in dependency order (a claim after its binding, workspace metadata last). A
   failed removal is reported in `failed` (status `partial`); the plan is spent. A
   target that vanishes after the recheck counts as failed, because this commit did
   not delete it; only recovery accepts an absent target as done.
@@ -113,9 +116,9 @@ exclusion policy.
   fingerprint; any other state is `indeterminate` and quarantines.
   The fence is read again under the posture lock, so a forget that commits while
   recovery waits supersedes it and recovery deletes nothing.
-- Known limit: activation takes no lock that forget holds, so a retry of an
-  interrupted activation can still create its binding between the last check of an
-  unnamed claim and that claim's removal.
+- All journal consumers share one journal directory, so each reconciles only the
+  prepared records whose fence resource it owns (forget: `forget-fences/`) and
+  leaves the rest for their owners.
 - Approval (G5.2) and consent (G5.5) are enforced by the G5.7 engine before
   `commit`.
 

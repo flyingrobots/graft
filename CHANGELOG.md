@@ -23,7 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   vanishes mid-commit is reported as failed, a store claim left by an interrupted
   activation is found and deleted, registry metadata is removed under both of its
   writers' locks, and recovery stops if another forget moved the fence while it
-  waited. A digest-guarded record-store `remove` now refuses an invalid record in
+  waited. A store claim is removed only after its binding, under a per-store lock
+  that activation shares. Each consumer of the shared mutation journal now
+  reconciles only its own records; before, one could quarantine another's crashed
+  operation and block its recovery. A digest-guarded record-store `remove` now refuses an invalid record in
   place instead of quarantining it. No public tool yet.
 
 ## [0.15.0-alpha.0] - 2026-12-07

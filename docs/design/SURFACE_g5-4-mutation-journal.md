@@ -45,7 +45,9 @@ reconciled result or quarantine, never an unrecorded partial outcome.
   returns `applied` (with result, record becomes `committed`), `not-applied`
   (record becomes `aborted`) or `indeterminate`/throws (record becomes
   `quarantined`). Corrupt journal records are quarantined by the store and
-  reported; reconcile never guesses.
+  reported; reconcile never guesses. Consumers share the journal directory, so
+  each passes `owns(fenceResource)`: a prepared record on a resource it does not
+  own is neither probed nor changed.
 - The clock is injected.
 
 ## Non-goals
