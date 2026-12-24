@@ -318,7 +318,9 @@ describe("record store", () => {
     const lock = path.join(storeRoot, "rec.json.lock");
     fs.writeFileSync(lock, "dead-owner", { mode: 0o600 });
     fs.utimesSync(lock, new Date(0), new Date(0));
-    const stores = Array.from({ length: 32 }, () => createRecordStore({ root: storeRoot, staleLockMs: 50 }));
+    // The planted lock dates from 1970. The bound is generous so that no live holder looks dead on
+    // a loaded machine: its successor would sweep its temp file and its rename would fail with ENOENT.
+    const stores = Array.from({ length: 32 }, () => createRecordStore({ root: storeRoot, staleLockMs: 5_000 }));
     const outcomes = await Promise.allSettled(
       stores.map((store, i) => store.write("rec.json", { n: i + 1 }, { expectedGeneration: 1 })),
     );
