@@ -314,7 +314,10 @@ describe("history binding model", () => {
       const first = createHistoryBindingService(slow, () => new Date(nowMs)).activate(wanted);
       const firstOutcome = first.then(() => "ok", () => "failed");
       await reached;
-      await open().svc.activate(wanted);
+      // The first activation still holds the store's lifecycle lock, so the retry gets in by
+      // taking that lock over as stale, which is how this interleaving can still happen.
+      const taker = createRecordRepositories(createRecordStore({ root: storeRoot, staleLockMs: 1 }));
+      await createHistoryBindingService(taker, () => new Date(nowMs)).activate(wanted);
       proceed();
       expect(await firstOutcome).toBe("failed");
       expect((await open().svc.query(key)).status).toBe("readable");

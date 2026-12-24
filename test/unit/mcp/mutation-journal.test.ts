@@ -225,6 +225,50 @@ describe("mutation journal", () => {
       expect(probed).toEqual([resource]);
     });
 
+    it("settles a record inside the caller's exclusion and leaves it when that cannot be entered", async () => {
+      await expect(journalOver(crashingStore(2)).execute({ idempotencyKey: "k", plan: plan(), fence: fence(), apply: casApply([]) })).rejects.toThrow();
+      const j = journalOver(store);
+      const probe = (): Promise<{ outcome: "not-applied" }> => Promise.resolve({ outcome: "not-applied" });
+      const busy = await j.reconcile(probe, { exclusive: () => Promise.reject(new Error("busy")) });
+      expect(busy).toEqual({ committed: [], aborted: [], quarantined: [], corrupt: [], pending: [expect.stringMatching(/^mut_/)] });
+      expect(await j.inspect("k")).toMatchObject({ state: "prepared" });
+      const states: unknown[] = [];
+      const done = await j.reconcile(probe, {
+        exclusive: async (_record, settle) => {
+          await settle();
+          states.push((await j.inspect("k"))?.state);
+        },
+      });
+      expect(done.aborted).toHaveLength(1);
+      expect(states).toEqual(["aborted"]);
+    });
+
+    it("skips a record that was settled while it waited for the exclusion", async () => {
+      await expect(journalOver(crashingStore(2)).execute({ idempotencyKey: "k", plan: plan(), fence: fence(), apply: casApply([]) })).rejects.toThrow();
+      const j = journalOver(store);
+      let probed = 0;
+      const probe = (): Promise<{ outcome: "not-applied" }> => { probed += 1; return Promise.resolve({ outcome: "not-applied" }); };
+      const report = await j.reconcile(probe, { exclusive: async (_record, settle) => { await j.reconcile(probe); await settle(); } });
+      expect(probed).toBe(1);
+      expect(report).toEqual({ committed: [], aborted: [], quarantined: [], corrupt: [] });
+    });
+
+    it("tells apply whether its operation is still prepared", async () => {
+      const j = journalOver(store);
+      const seen: boolean[] = [];
+      const r = await j.execute({
+        idempotencyKey: "k", plan: plan(), fence: fence(),
+        apply: async (ctx) => {
+          seen.push(await ctx.stillPrepared());
+          await journalOver(store).reconcile(() => Promise.resolve({ outcome: "not-applied" }));
+          seen.push(await ctx.stillPrepared());
+          throw new Error("settled by recovery");
+        },
+      });
+      expect(seen).toEqual([true, false]);
+      expect(r).toMatchObject({ status: "refused", reason: "APPLY_FAILED" });
+    });
+
     it("quarantines when the probe throws, and leaves committed records alone", async () => {
       const j = journalOver(store);
       await j.execute({ idempotencyKey: "done", plan: plan(), fence: fence(), apply: casApply([]) });
