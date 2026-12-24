@@ -140,10 +140,13 @@ function parseEpoch(input: unknown): number {
   return epoch;
 }
 
-/** Deep copy as plain data: null prototypes, own enumerable properties only, defined (never assigned). */
+/**
+ * Deep copy as plain data: null prototypes, own enumerable properties only, defined (never
+ * assigned). `undefined` is kept so the validators see the key; they decide whether it is optional.
+ */
 function plainCopy(value: unknown, depth = 0): unknown {
   if (depth > 8) throw new Error("Value is nested too deeply");
-  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (value === null || value === undefined || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number") {
     if (!Number.isFinite(value)) throw new Error("Non-finite number");
     return value;
