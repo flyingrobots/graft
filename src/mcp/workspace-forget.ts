@@ -276,7 +276,7 @@ function specFor(ws: string, name: string): Spec {
       if (what === "claim") {
         arity(4);
         const hs = need("historyStore", 3);
-        return { mode: "record", rank: 3, category: "history", rel: `history-stores/${hs}.json`, guard: modelGuard(isClaim, { historyStoreId: hs, historyBindingId: hb, workspaceId: ws }) };
+        return { mode: "record", rank: 6, category: "history", rel: `history-stores/${hs}.json`, guard: modelGuard(isClaim, { historyStoreId: hs, historyBindingId: hb, workspaceId: ws }) };
       }
       break;
     }
@@ -370,15 +370,17 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     }
   }
 
-  /**
-   * True when a claim target has no reviewed binding and its binding exists after all: the
-   * interrupted activation finished, so the claim is in use again and must stay.
-   */
-  async function claimRevived(ws: string, name: string, subject: Subject): Promise<boolean> {
+  /** The binding and store a claim target names, or undefined for any other target. */
+  function claimOf(name: string): { readonly binding: string; readonly historyStoreId: string } | undefined {
     const parts = name.split("/");
-    if (parts[0] !== "history" || parts[2] !== "claim") return false;
-    const binding = `history/${seg(parts, 1)}/binding`;
-    return !subject.targets.includes(binding) && (await observeName(ws, binding)).status !== "absent";
+    return parts[0] === "history" && parts[2] === "claim"
+      ? { binding: `history/${seg(parts, 1)}/binding`, historyStoreId: seg(parts, 3) } : undefined;
+  }
+
+  /** Whether the claim's binding exists and uses the store; an unreadable binding counts as using it. */
+  async function claimInUse(ws: string, claim: { readonly binding: string; readonly historyStoreId: string }): Promise<boolean> {
+    const seen = await observeName(ws, claim.binding);
+    return seen.status !== "absent" && (seen.status !== "record" || seen.data["historyStoreId"] === claim.historyStoreId);
   }
 
   /**
@@ -398,11 +400,18 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const generation = subject.generations[name];
     const digest = subject.digests[name];
     if (generation === undefined || digest === undefined) throw new RangeError("No reviewed generation for target");
-    if (await claimRevived(ws, name, subject)) throw new Error("the claim's binding was created since review");
+    // The digest is checked under the record lock: a record recreated at the same
+    // generation with other data is refused, never deleted.
+    const remove = () => store.remove(spec.rel, { expectedGeneration: generation, expectedDigest: digest });
+    const claim = claimOf(name);
     try {
-      // The digest is checked under the record lock: a record recreated at the same
-      // generation with other data is refused, never deleted.
-      await store.remove(spec.rel, { expectedGeneration: generation, expectedDigest: digest });
+      if (claim === undefined) await remove();
+      else {
+        await repos.withHistoryStoreLock(claim, async () => {
+          if (await claimInUse(ws, claim)) throw new Error("the claim's binding still uses the store");
+          await remove();
+        });
+      }
     } catch (error: unknown) {
       if (run === "commit" || !(error instanceof RecordGenerationConflictError)) throw error;
       const peek = await store.read(spec.rel, (v): v is unknown => v !== undefined, { failClosedOnQuarantine: true, quarantine: false });
@@ -411,28 +420,21 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
   }
 
   /**
-   * Removes the reviewed set in dependency order. A binding whose store claim could
-   * not be removed is kept (and reported failed), so a fresh plan can still reach
-   * the claim through the binding's `historyStoreId`.
+   * Removes the reviewed set in dependency order. A claim is removed only after its binding
+   * is gone, so a surviving binding keeps its store. A claim left behind still names this
+   * workspace, so a fresh plan finds it.
    */
   async function removeReviewed(ws: string, subject: Subject, run: "commit" | "recovery"): Promise<ForgetResult> {
     const withHooks = run === "commit";
     const deleted: string[] = [];
     const failed: string[] = [];
-    const keptClaims = new Set<string>();
     for (const target of orderTargets(ws, subject.targets)) {
-      const parts = target.split("/");
-      if (parts[0] === "history" && parts[2] === "binding" && keptClaims.has(seg(parts, 1))) {
-        failed.push(target);
-        continue;
-      }
       try {
         if (withHooks) await hooks?.beforeRemove?.(target);
         await removeExact(ws, target, subject, run);
         deleted.push(target);
       } catch {
         failed.push(target);
-        if (parts[0] === "history" && parts[2] === "claim") keptClaims.add(seg(parts, 1));
       }
       if (withHooks) await hooks?.afterRemove?.(target);
     }
@@ -752,7 +754,9 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const digests: Record<string, string> = {};
     const fingerprints: Record<string, string> = {};
     for (const t of shape.subject.targets) {
-      if (await claimRevived(ws, t, shape.subject)) continue;
+      // An interrupted activation that finished since review put the claim back in use.
+      const claim = claimOf(t);
+      if (claim !== undefined && !shape.subject.targets.includes(claim.binding) && (await claimInUse(ws, claim))) continue;
       const seen = await observeName(ws, t);
       if (seen.status === "record") { present.push(t); generations[t] = seen.generation; digests[t] = seen.digest; }
       else if (seen.status === "raw") { present.push(t); fingerprints[t] = seen.sha256; }
