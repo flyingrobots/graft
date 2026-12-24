@@ -850,6 +850,7 @@ export async function removeRegistryRecordIf(
   graftDir: string,
   key: RegistryRecordKey,
   sha256: string,
+  _options: { readonly lockWaitMs?: number } = {},
 ): Promise<"removed" | "absent" | "changed"> {
   const resolved = path.resolve(graftDir);
   const file = registryRecordFile(resolved, key);

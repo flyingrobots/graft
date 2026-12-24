@@ -64,6 +64,8 @@ export interface WorkspaceForgetterOptions {
   readonly approvalAudience?: string;
   /** Test seam: the store the journal writes through. */
   readonly journalStore?: RecordStore;
+  /** Test seam: the store that targets, the fence and the posture lock are read, removed and locked through. */
+  readonly store?: RecordStore;
   readonly hooks?: ForgetHooks;
   /** Test seam: narrows the commit parser's node bound that plans are checked against. */
   readonly maxPlanNodes?: number;
@@ -320,7 +322,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
   const { root, now, hooks } = options;
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
   const approvalAudience = options.approvalAudience ?? "graft-daemon";
-  const store = createRecordStore({ root });
+  const store = options.store ?? createRecordStore({ root });
   const repos = createRecordRepositories(store);
 
   const authorized = async (ws: string): Promise<boolean> => {

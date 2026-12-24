@@ -10,11 +10,13 @@ import { WorkspaceViewRegistry, type VisibilityContext } from "../../../src/daem
 import { generateTypedId } from "../../../src/identity/id-codec.js";
 import { createApprovalAdapter, issueApprovalToken } from "../../../src/mcp/approval-adapter.js";
 import { createExclusionPolicy } from "../../../src/mcp/exclusion-policy.js";
+import { isHistoryBinding } from "../../../src/mcp/history-binding.js";
 import { createIncarnationRecords } from "../../../src/mcp/incarnation-records.js";
 import { createOperationCommitEngine, plainCopy } from "../../../src/mcp/operation-commit.js";
 import { createRecordRepositories, exclusionPostureLockPath } from "../../../src/mcp/record-repositories.js";
 import { createRecordStore, type RecordStore } from "../../../src/mcp/record-store.js";
 import { createWorkspaceForgetter, type ForgetHooks, type WorkspaceForgetter } from "../../../src/mcp/workspace-forget.js";
+import { inspectRegistryRecord, removeRegistryRecordIf } from "../../../src/mcp/workspace-registry.js";
 import type { OperationPlan } from "../../../src/contracts/operation-plan.js";
 
 const WS = generateTypedId("workspace");
@@ -27,6 +29,8 @@ const HS = generateTypedId("historyStore");
 const CA = generateTypedId("consentAuthority");
 const HB_OTHER = generateTypedId("historyBinding");
 const HS_OTHER = generateTypedId("historyStore");
+const SCOPE = generateTypedId("trackingScope");
+const PROVIDER = { kind: "echo-native", adapter: "echo" } as const;
 const T0 = new Date("2026-12-06T00:00:00.000Z");
 const TRANSFORM = { name: "tree-sitter-outline", version: "1.2.3" };
 const SNAPSHOT = { fileIdentity: "dev1:ino9", size: 1, mtimeNs: "1700000000123456789", sha256: null, stability: "stable" } as const;
@@ -42,6 +46,19 @@ function visibility(ws: string): { viewId: string; context: VisibilityContext } 
   const r = views.open(g.credential, viewId);
   if (!r.ok) throw new Error("open failed");
   return { viewId, context: r.visibilityContext };
+}
+
+/** A complete binding record the history service accepts; a paused one carries its reason. */
+function bindingRecord(ws: string, hb: string, hs: string, lifecycle: "active" | "paused"): Record<string, unknown> {
+  const record = {
+    schemaVersion: 1, workspaceId: ws, historyBindingId: hb, historyStoreId: hs, incarnationId: INC, trackingScopeId: SCOPE,
+    scope: { root: "docs", include: ["**/*.md"], exclude: [] }, storage: "graft-managed", provider: PROVIDER,
+    watermark: { observedAt: T0.toISOString() }, coverage: { basis: "git-history", continuity: "continuous" },
+    trackingAuthorizationRef: "ta_456", consentAuthorityRecordId: CA, lifecycle, availability: "readable",
+    ...(lifecycle === "paused" ? { pauseReason: "operator" } : {}),
+  };
+  if (!isHistoryBinding(record)) throw new Error("seed is not a valid binding");
+  return record;
 }
 
 /** Every file under the home as `relative path` to its bytes, for exact before/after comparison. */
@@ -83,7 +100,7 @@ describe("workspace forget plans", () => {
   const artifactFile = (ws: string, inc: string, kind: CacheKind, id: string): string[] =>
     ["workspaces", ws, "incarnations", inc, "cache", kind, `${id}.json`];
 
-  async function seedWorkspace(ws: string, incs: string[], hb: string, hs: string, binding: { lifecycle?: string } = {}): Promise<{
+  async function seedWorkspace(ws: string, incs: string[], hb: string, hs: string): Promise<{
     artifacts: string[]; viewId: string; observationId: string;
   }> {
     const records = createIncarnationRecords({ root: home });
@@ -106,24 +123,30 @@ describe("workspace forget plans", () => {
     await repos.views.create({ workspaceId: ws, viewId }, { workspaceId: ws, viewId });
     const observationId = `obs_${String(++seq)}abc`;
     await repos.observations.create({ workspaceId: ws, observationId }, { workspaceId: ws, observationId });
-    await repos.historyBindings.create({ workspaceId: ws, historyBindingId: hb }, {
-      workspaceId: ws, historyBindingId: hb, historyStoreId: hs, lifecycle: binding.lifecycle ?? "paused",
+    await repos.historyBindings.create({ workspaceId: ws, historyBindingId: hb }, bindingRecord(ws, hb, hs, "paused"));
+    await repos.maintenanceRegistrations.create({ workspaceId: ws, historyBindingId: hb }, {
+      schemaVersion: 1, workspaceId: ws, historyBindingId: hb, mode: "durable-grant", registeredAt: T0.toISOString(),
     });
-    await repos.maintenanceRegistrations.create({ workspaceId: ws, historyBindingId: hb }, { workspaceId: ws, historyBindingId: hb });
-    await store.write(`workspaces/${ws}/history/${hb}/store.json`, { workspaceId: ws, historyBindingId: hb, historyStoreId: hs }, { expectedGeneration: 0 });
+    await store.write(`workspaces/${ws}/history/${hb}/store.json`, {
+      schemaVersion: 1, workspaceId: ws, historyBindingId: hb, historyStoreId: hs, provider: PROVIDER, state: "initialized",
+    }, { expectedGeneration: 0 });
     await repos.historyStoreClaims.create({ historyStoreId: hs }, { historyStoreId: hs, historyBindingId: hb, workspaceId: ws, state: "claimed" });
     const ca = ws === WS ? CA : generateTypedId("consentAuthority");
-    await repos.consentAuthorities.create({ workspaceId: ws, consentAuthorityRecordId: ca }, { workspaceId: ws, consentAuthorityRecordId: ca });
+    await repos.consentAuthorities.create({ workspaceId: ws, consentAuthorityRecordId: ca }, {
+      schemaVersion: 1, workspaceId: ws, consentAuthorityRecordId: ca, incarnationId: incs[0], trackingScopeId: SCOPE,
+      grantedAt: T0.toISOString(), state: "granted",
+    });
     await repos.receipts.create({ receiptId: `rcpt_${ws.slice(3, 12)}` }, {
       receiptId: `rcpt_${ws.slice(3, 12)}`, workspaceId: ws, consentAuthorityRecordId: ca, recordedAt: T0.toISOString(), retentionDays: 90, containsAbsolutePaths: false,
     });
     return { artifacts, viewId, observationId };
   }
 
-  function forgetter(extra: { journalStore?: RecordStore; hooks?: ForgetHooks; now?: () => Date; authorize?: (ws: string) => boolean } = {}): WorkspaceForgetter {
+  function forgetter(extra: { journalStore?: RecordStore; store?: RecordStore; hooks?: ForgetHooks; now?: () => Date; authorize?: (ws: string) => boolean } = {}): WorkspaceForgetter {
     return createWorkspaceForgetter({
       root: home, now: extra.now ?? (() => T0), authorize: extra.authorize ?? (() => allow),
       ...(extra.journalStore === undefined ? {} : { journalStore: extra.journalStore }),
+      ...(extra.store === undefined ? {} : { store: extra.store }),
       ...(extra.hooks === undefined ? {} : { hooks: extra.hooks }),
     });
   }
@@ -148,6 +171,14 @@ describe("workspace forget plans", () => {
         return base.write(r, data, opts);
       },
     };
+  }
+
+  /** Changes the workspace metadata bytes while keeping it a valid registry record. */
+  function renameWorkspace(): Record<string, unknown> {
+    const file = rel("workspaces", WS, "metadata.json");
+    const edited = { ...(JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>), displayName: "renamed" };
+    fs.writeFileSync(file, JSON.stringify(edited), { mode: 0o600 });
+    return edited;
   }
 
   let seeded: Awaited<ReturnType<typeof seedWorkspace>>;
@@ -222,7 +253,7 @@ describe("workspace forget plans", () => {
     });
 
     it("blocks on an active binding unless the workspace is excluded", async () => {
-      await store.write(`workspaces/${WS}/history-bindings/${HB}.json`, { workspaceId: WS, historyBindingId: HB, historyStoreId: HS, lifecycle: "active" }, { expectedGeneration: 1 });
+      await store.write(`workspaces/${WS}/history-bindings/${HB}.json`, bindingRecord(WS, HB, HS, "active"), { expectedGeneration: 1 });
       expect(await forgetter().plan(request())).toEqual({ status: "blocked", reason: "HISTORY_ACTIVE", targets: [`history/${HB}/binding`] });
       expect((await forgetter().plan(request({ registry: true, cache: true, history: false }))).status).toBe("planned");
       await repos.exclusions.exclude(WS);
@@ -390,9 +421,7 @@ describe("workspace forget plans", () => {
       ["a record whose generation moved", async () => {
         await store.write(`workspaces/${WS}/views/${seeded.viewId}.json`, { workspaceId: WS, viewId: seeded.viewId, touched: true }, { expectedGeneration: 1 });
       }],
-      ["registry metadata whose bytes changed", () => {
-        fs.writeFileSync(rel("workspaces", WS, "metadata.json"), JSON.stringify({ workspaceId: WS, edited: true }), { mode: 0o600 });
-      }],
+      ["registry metadata whose bytes changed", () => { renameWorkspace(); }],
       ["a reviewed record that vanished", () => {
         fs.rmSync(rel(...artifactFile(WS, INC, "maps", seeded.artifacts[1]!)));
       }],
@@ -445,15 +474,14 @@ describe("workspace forget plans", () => {
     });
 
     it("keeps a record that changes between the recheck and its removal", async () => {
+      let edited: Record<string, unknown> = {};
       const f = forgetter({
         hooks: {
           beforeRemove: async (t) => {
             if (t === `registry/view/${seeded.viewId}`) {
               await store.write(`workspaces/${WS}/views/${seeded.viewId}.json`, { workspaceId: WS, viewId: seeded.viewId, touched: true }, { expectedGeneration: 1 });
             }
-            if (t === "registry/workspace") {
-              fs.writeFileSync(rel("workspaces", WS, "metadata.json"), JSON.stringify({ workspaceId: WS, edited: true }), { mode: 0o600 });
-            }
+            if (t === "registry/workspace") edited = renameWorkspace();
           },
         },
       });
@@ -461,7 +489,8 @@ describe("workspace forget plans", () => {
       expect(r).toMatchObject({ status: "partial" });
       if (r.status !== "partial") throw new Error("expected partial");
       expect([...r.failed].sort()).toEqual(["registry/workspace", `registry/view/${seeded.viewId}`].sort());
-      expect(JSON.parse(fs.readFileSync(rel("workspaces", WS, "metadata.json"), "utf8"))).toEqual({ workspaceId: WS, edited: true });
+      expect(JSON.parse(fs.readFileSync(rel("workspaces", WS, "metadata.json"), "utf8"))).toEqual(edited);
+      expect(edited["displayName"]).toBe("renamed");
       expect(exists("workspaces", WS, "views", `${seeded.viewId}.json`)).toBe(true);
     });
 
@@ -590,7 +619,7 @@ describe("workspace forget plans", () => {
     });
 
     it("refuses before deleting when the workspace is included after the posture check", async () => {
-      await store.write(`workspaces/${WS}/history-bindings/${HB}.json`, { workspaceId: WS, historyBindingId: HB, historyStoreId: HS, lifecycle: "active" }, { expectedGeneration: 1 });
+      await store.write(`workspaces/${WS}/history-bindings/${HB}.json`, bindingRecord(WS, HB, HS, "active"), { expectedGeneration: 1 });
       await repos.exclusions.exclude(WS);
       const removals: string[] = [];
       // A writer that bypasses the posture lock: the post-fence recheck still refuses.
@@ -612,7 +641,7 @@ describe("workspace forget plans", () => {
     it("an include attempted mid-deletion takes effect only after the reviewed binding is gone", async () => {
       const binding = `history/${HB}/binding`;
       const bindingFile = ["workspaces", WS, "history-bindings", `${HB}.json`];
-      await store.write(`workspaces/${WS}/history-bindings/${HB}.json`, { workspaceId: WS, historyBindingId: HB, historyStoreId: HS, lifecycle: "active" }, { expectedGeneration: 1 });
+      await store.write(`workspaces/${WS}/history-bindings/${HB}.json`, bindingRecord(WS, HB, HS, "active"), { expectedGeneration: 1 });
       await repos.exclusions.exclude(WS);
       let includeReturned = false;
       let bindingPresentWhenIncludeReturned: boolean | undefined;
@@ -642,7 +671,7 @@ describe("workspace forget plans", () => {
     });
 
     it("recovery does not delete when the workspace was included after the fence bump", async () => {
-      await store.write(`workspaces/${WS}/history-bindings/${HB}.json`, { workspaceId: WS, historyBindingId: HB, historyStoreId: HS, lifecycle: "active" }, { expectedGeneration: 1 });
+      await store.write(`workspaces/${WS}/history-bindings/${HB}.json`, bindingRecord(WS, HB, HS, "active"), { expectedGeneration: 1 });
       await repos.exclusions.exclude(WS);
       const f = forgetter({
         journalStore: crashingStore(2),
@@ -661,30 +690,205 @@ describe("workspace forget plans", () => {
       expect(() => plainCopy({ a: 1 }, Number.NaN)).toThrow(RangeError);
     });
 
-    it("recovery waits for the posture lock before deleting", async () => {
+    /** Crashes a commit right after its fence bump, leaving a prepared operation for recovery. */
+    async function crashAfterBump(select = SELECT_ALL): Promise<OperationPlan> {
       const f = forgetter({ journalStore: crashingStore(2), hooks: { afterFenceBump: () => { throw new Error("simulated crash"); } } });
-      const p = await plan(f);
+      const p = await plan(f, select);
       await expect(f.commit({ plan: p, idempotencyKey: "k" })).rejects.toThrow("simulated crash");
-      const binding = (): boolean => exists("workspaces", WS, "history-bindings", `${HB}.json`);
-      let release: () => void = () => undefined;
-      const gate = new Promise<void>((resolve) => { release = resolve; });
+      return p;
+    }
+
+    it("recovery deletes only while it holds the posture lock", async () => {
+      const p = await crashAfterBump();
+      const events: string[] = [];
+      let requested: (v: "requested") => void = () => undefined;
+      let removed: (v: "removed") => void = () => undefined;
+      const lockRequested = new Promise<"requested">((resolve) => { requested = resolve; });
+      const firstRemoval = new Promise<"removed">((resolve) => { removed = resolve; });
+      const observed: RecordStore = {
+        ...store,
+        read: store.read.bind(store),
+        withLock: (r, body) => {
+          if (r !== exclusionPostureLockPath(WS)) return store.withLock(r, body);
+          events.push("requested");
+          requested("requested");
+          return store.withLock(r, async () => {
+            events.push("acquired");
+            try { return await body(); } finally { events.push("released"); }
+          });
+        },
+        remove: (r, opts) => { events.push("remove"); removed("removed"); return store.remove(r, opts); },
+      };
+      let free: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => { free = resolve; });
       let held: () => void = () => undefined;
       const holding = new Promise<void>((resolve) => { held = resolve; });
-      const lock = store.withLock(exclusionPostureLockPath(WS), async () => { held(); await gate; });
+      const holder = store.withLock(exclusionPostureLockPath(WS), async () => { held(); await gate; });
       await holding;
-      let started: () => void = () => undefined;
-      const deletionStarted = new Promise<"started">((resolve) => { started = () => { resolve("started"); }; });
-      const recovery = forgetter({ hooks: { beforeRemove: () => { started(); } } }).reconcile();
-      // Recovery must be parked on the lock: no removal begins within the grace window.
-      // With the lock gone, the first removal fires within milliseconds and wins the race.
-      const first = await Promise.race([deletionStarted, new Promise<"parked">((resolve) => setTimeout(() => { resolve("parked"); }, 400))]);
-      expect(first).toBe("parked");
-      expect(binding()).toBe(true);
-      release();
-      await lock;
-      const report = await recovery;
-      expect(report.committed.length).toBe(1);
-      expect(binding()).toBe(false);
+      const recovery = forgetter({ store: observed }).reconcile();
+      try {
+        // A recovery that skips the lock reaches its first removal without ever requesting it.
+        expect(await Promise.race([lockRequested, firstRemoval])).toBe("requested");
+        events.push("holder releases");
+      } finally {
+        free();
+        await holder;
+        await recovery;
+      }
+      expect((await recovery).committed).toHaveLength(1);
+      const recordTargets = p.effects.targets.filter((t) => t !== "registry/workspace" && !t.startsWith("registry/incarnation/"));
+      expect(events).toEqual(["requested", "holder releases", "acquired", ...recordTargets.map(() => "remove"), "released"]);
+      expect(exists("workspaces", WS, "history-bindings", `${HB}.json`)).toBe(false);
+    });
+
+    it("recovery deletes nothing when another forget moved the fence while it waited for the lock", async () => {
+      await crashAfterBump();
+      const rival: RecordStore = {
+        ...store,
+        read: store.read.bind(store),
+        withLock: async (r, body) => {
+          // Lands after recovery read the fence and before it holds the lock.
+          await store.write(`forget-fences/${WS}.json`, { workspaceId: WS, lastOperationId: "mut_rival" }, { expectedGeneration: 1 });
+          return store.withLock(r, body);
+        },
+      };
+      const survivors = (): Record<string, string> =>
+        Object.fromEntries(Object.entries(snapshot(home)).filter(([k]) => !k.startsWith("journal") && !k.startsWith("forget-fences")));
+      const before = survivors();
+      const report = await forgetter({ store: rival }).reconcile();
+      expect(report.quarantined).toHaveLength(1);
+      expect(report.committed).toEqual([]);
+      expect(survivors()).toEqual(before);
+    });
+
+    it("refuses a plan that expires while its targets are being read", async () => {
+      let clock = T0;
+      const slow: RecordStore = {
+        ...store,
+        read: async (r, guard, opts) => {
+          const seen = await store.read(r, guard, opts);
+          if (r === viewRel()) clock = new Date(T0.getTime() + 3_600_000);
+          return seen;
+        },
+      };
+      const p = await plan(forgetter());
+      const r = await forgetter({ store: slow, now: () => clock }).commit({ plan: p, idempotencyKey: "k" });
+      expect(clock).not.toBe(T0);
+      expect(r).toEqual({ status: "refused", reason: "OPERATION_PLAN_STALE", changed: ["expired"] });
+      expect(exists("forget-fences", `${WS}.json`)).toBe(false);
+      expect(exists("workspaces", WS, "metadata.json")).toBe(true);
+    });
+
+    for (const [target, file] of [
+      ["a record", () => rel("workspaces", WS, "views", `${seeded.viewId}.json`)],
+      ["registry metadata", () => rel("workspaces", WS, "metadata.json")],
+    ] as const) {
+      it(`reports ${target} that vanishes during the commit as failed, not deleted`, async () => {
+        const name = target === "a record" ? `registry/view/${seeded.viewId}` : "registry/workspace";
+        const f = forgetter({ hooks: { beforeRemove: (t) => { if (t === name) fs.rmSync(file()); } } });
+        const p = await plan(f);
+        const r = await f.commit({ plan: p, idempotencyKey: "k" });
+        if (r.status !== "partial") throw new Error(`expected partial: ${JSON.stringify(r)}`);
+        expect(r.failed).toEqual([name]);
+        expect([...r.deleted].sort()).toEqual(p.effects.targets.filter((t) => t !== name).sort());
+      });
+    }
+
+    const malformed: [string, string, () => string, string][] = [
+      ["binding", "provider", () => `workspaces/${WS}/history-bindings/${HB}.json`, `history/${HB}/binding`],
+      ["manifest", "historyStoreId", () => `workspaces/${WS}/history/${HB}/store.json`, `history/${HB}/manifest`],
+      ["store claim", "state", () => `history-stores/${HS}.json`, `history/${HB}/claim/${HS}`],
+      ["maintenance registration", "mode", () => `workspaces/${WS}/maintenance/${HB}.json`, `history/${HB}/maintenance`],
+      ["consent authority", "state", () => `workspaces/${WS}/consent-authority/${CA}.json`, `history/consent/${CA}`],
+    ];
+    for (const [name, field, file, target] of malformed) {
+      it(`blocks on a ${name} its owning service would reject and leaves it in place`, async () => {
+        const full = rel(...file().split("/"));
+        const envelope = JSON.parse(fs.readFileSync(full, "utf8")) as { data: Record<string, unknown> };
+        expect(Object.hasOwn(envelope.data, field)).toBe(true);
+        envelope.data = Object.fromEntries(Object.entries(envelope.data).filter(([k]) => k !== field));
+        fs.writeFileSync(full, JSON.stringify(envelope), { mode: 0o600 });
+        const before = snapshot(home);
+        const r = await forgetter().plan(request());
+        expect(r).toEqual({ status: "blocked", reason: "STATE_UNREADABLE", targets: [target] });
+        expect(snapshot(home)).toEqual(before);
+      });
+    }
+
+    describe("a store claim whose binding was never written", () => {
+      const ORPHAN_HB = generateTypedId("historyBinding");
+      const ORPHAN_HS = generateTypedId("historyStore");
+      const orphan = `history/${ORPHAN_HB}/claim/${ORPHAN_HS}`;
+      const historyOnly = { registry: false, cache: false, history: true };
+      const claim = { historyStoreId: ORPHAN_HS, historyBindingId: ORPHAN_HB, workspaceId: WS, state: "claimed" };
+      const writeBinding = async (): Promise<void> => {
+        await repos.historyBindings.create({ workspaceId: WS, historyBindingId: ORPHAN_HB }, bindingRecord(WS, ORPHAN_HB, ORPHAN_HS, "paused"));
+      };
+
+      it("is planned and deleted, and other workspaces' claims are not named", async () => {
+        await repos.historyStoreClaims.create({ historyStoreId: ORPHAN_HS }, claim);
+        const f = forgetter();
+        const p = await plan(f, historyOnly);
+        expect(p.effects.targets).toContain(orphan);
+        expect(JSON.stringify(p)).not.toContain(HS_OTHER);
+        expect(p.residualRecords.map((x) => x.kind)).not.toContain("history-claim-unreadable");
+        expect(await f.commit({ plan: p, idempotencyKey: "k" })).toMatchObject({ status: "committed" });
+        expect(exists("history-stores", `${ORPHAN_HS}.json`)).toBe(false);
+        expect(exists("history-stores", `${HS_OTHER}.json`)).toBe(true);
+      });
+
+      it("is not deleted at a generation or content that was not reviewed", async () => {
+        await repos.historyStoreClaims.create({ historyStoreId: ORPHAN_HS }, claim);
+        const f = forgetter();
+        const p = await plan(f, historyOnly);
+        fs.rmSync(rel("history-stores", `${ORPHAN_HS}.json`));
+        await repos.historyStoreClaims.create({ historyStoreId: ORPHAN_HS }, { ...claim, state: "released" });
+        expect(await f.commit({ plan: p, idempotencyKey: "k" })).toMatchObject({ status: "refused", reason: "OPERATION_PLAN_STALE" });
+        expect(exists("history-stores", `${ORPHAN_HS}.json`)).toBe(true);
+      });
+
+      it("makes the plan stale when the interrupted activation finishes after review", async () => {
+        await repos.historyStoreClaims.create({ historyStoreId: ORPHAN_HS }, claim);
+        const f = forgetter();
+        const p = await plan(f, historyOnly);
+        await writeBinding();
+        expect(await f.commit({ plan: p, idempotencyKey: "k" })).toMatchObject({ status: "refused", reason: "OPERATION_PLAN_STALE", changed: ["precondition:digests", "precondition:generations", "targets"] });
+        expect(exists("history-stores", `${ORPHAN_HS}.json`)).toBe(true);
+        expect(exists("workspaces", WS, "history-bindings", `${HB}.json`)).toBe(true);
+      });
+
+      it("is kept when its binding lands between the recheck and the removal", async () => {
+        await repos.historyStoreClaims.create({ historyStoreId: ORPHAN_HS }, claim);
+        const f = forgetter({ hooks: { beforeRemove: async (t) => { if (t === orphan) await writeBinding(); } } });
+        const r = await f.commit({ plan: await plan(f, historyOnly), idempotencyKey: "k" });
+        expect(r).toMatchObject({ status: "partial", failed: [orphan] });
+        expect(exists("history-stores", `${ORPHAN_HS}.json`)).toBe(true);
+      });
+
+      it("blocks when the claim is ours but malformed", async () => {
+        const { state: _state, ...partial } = claim;
+        await repos.historyStoreClaims.create({ historyStoreId: ORPHAN_HS }, partial);
+        expect(await forgetter().plan(request(historyOnly))).toEqual({ status: "blocked", reason: "STATE_UNREADABLE", targets: [orphan] });
+      });
+
+      it("is disclosed without a name when its owner cannot be read", async () => {
+        fs.writeFileSync(rel("history-stores", `${ORPHAN_HS}.json`), "nope", { mode: 0o600 });
+        const before = snapshot(home);
+        const p = await plan(forgetter(), historyOnly);
+        expect(p.residualRecords).toContainEqual({ kind: "history-claim-unreadable", retentionDays: 0, containsAbsolutePaths: false });
+        expect(JSON.stringify(p)).not.toContain(ORPHAN_HS);
+        expect(snapshot(home)).toEqual(before);
+      });
+    });
+
+    it.skipIf(process.platform === "win32")("discloses a non-private receipt as unreadable instead of failing the plan", async () => {
+      const receipt = rel("consent", `rcpt_${WS.slice(3, 12)}.json`);
+      fs.chmodSync(receipt, 0o644);
+      const before = snapshot(home);
+      const p = await plan(forgetter(), { registry: true, cache: false, history: false });
+      expect(p.residualRecords).toContainEqual({ kind: "consent-audit-unreadable", retentionDays: 0, containsAbsolutePaths: true });
+      expect(p.residualRecords.map((x) => x.kind)).not.toContain("consent-audit");
+      expect(snapshot(home)).toEqual(before);
     });
 
     it("keeps the binding when its store claim cannot be removed, so a fresh plan finds the claim", async () => {
@@ -711,6 +915,37 @@ describe("workspace forget plans", () => {
       await forgetter().reconcile();
       expect(fs.existsSync(claimFile)).toBe(true);
       expect(exists("workspaces", WS, "history-bindings", `${HB}.json`)).toBe(true);
+    });
+
+    it("registry metadata removal is excluded while a record-store writer is replacing the file", async () => {
+      const key = { workspaceId: WS, incarnationId: INC };
+      const reviewed = await inspectRegistryRecord(home, key);
+      if (reviewed.status !== "ok") throw new Error("expected readable metadata");
+      let duringWrite: string | undefined;
+      const writer = createIncarnationRecords({
+        root: home,
+        hooks: {
+          // The writer holds the record lock here, between its generation check and the rename.
+          beforeRename: async () => {
+            duringWrite = await removeRegistryRecordIf(home, key, reviewed.sha256, { lockWaitMs: 20 })
+              .catch((error: unknown) => (error instanceof Error && error.message.startsWith("Timed out waiting for record lock") ? "locked out" : String(error)));
+          },
+        },
+      });
+      await writer.transition(WS, INC, "suspect", { reason: "moved", expectedGeneration: 1 });
+      expect(duringWrite).toBe("locked out");
+      expect(await removeRegistryRecordIf(home, key, reviewed.sha256)).toBe("changed");
+      expect(await createIncarnationRecords({ root: home }).get(WS, INC)).toMatchObject({ status: "ok", data: { incarnationStatus: "suspect" } });
+      const updated = await inspectRegistryRecord(home, key);
+      if (updated.status !== "ok") throw new Error("expected readable metadata");
+      expect(await removeRegistryRecordIf(home, key, updated.sha256)).toBe("removed");
+      expect(exists("workspaces", WS, "incarnations", INC, "metadata.json")).toBe(false);
+    });
+
+    it("removing absent registry metadata creates no directory", async () => {
+      const incarnationId = generateTypedId("incarnation");
+      expect(await removeRegistryRecordIf(home, { workspaceId: WS, incarnationId }, "0".repeat(64))).toBe("absent");
+      expect(exists("workspaces", WS, "incarnations", incarnationId)).toBe(false);
     });
 
     it("blocks on plain workspace metadata that fails the registry schema", async () => {
