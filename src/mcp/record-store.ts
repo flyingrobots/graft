@@ -61,7 +61,8 @@ export interface RecordStore {
    * The generation restarts at 1 if the record is written again, so only restore-style
    * callers that own the record's lifecycle should remove. With `expectedDigest` the
    * record's `recordDigest` must also match under the lock, so a record recreated at
-   * the same generation with other data is refused, not deleted.
+   * the same generation with other data is refused, not deleted. An invalid record is
+   * then refused in place; without a digest it is quarantined, as on any other write.
    */
   remove(
     relPath: string,
@@ -355,6 +356,8 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
       return withLock(file, async () => {
         let current = await inspect(file, (_value): _value is unknown => true);
         if (current.status === "invalid") {
+          // These are not the reviewed bytes, so a digest-guarded caller may not move them either.
+          if (expectedDigest !== undefined) throw new RecordDigestConflictError(relPath);
           await quarantine(file, current.reason);
           current = { status: "absent" };
         }
