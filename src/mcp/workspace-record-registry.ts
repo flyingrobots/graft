@@ -65,7 +65,19 @@ export interface WorkspaceRecordRegistry {
     workspaceId: string,
     reason: string,
   ): Promise<{ readonly status: "absent" } | { readonly status: "quarantined"; readonly quarantinePath: string }>;
+  /**
+   * Moves `lastObservedAt` forward by a generation-fenced write. Never moves it backwards:
+   * a record already at or past `observedAt` reads as `current` and is not rewritten.
+   */
+  touchObserved(
+    workspaceId: string,
+    observedAt: string,
+  ): Promise<{ readonly status: "touched" | "current" | "absent" | "quarantined" }>;
+  /** True when a record of this workspace was moved aside and still sits beside the (missing) record. */
+  hasQuarantined(workspaceId: string): Promise<boolean>;
 }
+
+const TOUCH_RETRIES = 50;
 
 export function isWorkspaceId(value: unknown): value is string {
   return typeof value === "string" && WORKSPACE_ID_PATTERN.test(value);
@@ -151,6 +163,31 @@ export function createWorkspaceRecordRegistry(options: RecordStoreOptions): Work
         }
       }
       return { workspaces, quarantined };
+    },
+
+    async touchObserved(workspaceId, observedAt) {
+      const at = Date.parse(observedAt);
+      if (!Number.isFinite(at)) throw new RangeError("observedAt must be an ISO timestamp");
+      for (let attempt = 0; attempt < TOUCH_RETRIES; attempt += 1) {
+        const current = await get(workspaceId);
+        if (current.status === "absent") return { status: "absent" };
+        if (current.status === "quarantined") return { status: "quarantined" };
+        if (Date.parse(current.data.lastObservedAt) >= at) return { status: "current" };
+        try {
+          await store.write(metadataPath(workspaceId), { ...current.data, lastObservedAt: observedAt }, {
+            expectedGeneration: current.generation,
+          });
+          return { status: "touched" };
+        } catch (error: unknown) {
+          if (!(error instanceof RecordGenerationConflictError)) throw error;
+        }
+      }
+      throw new Error("Could not update lastObservedAt: the record kept changing");
+    },
+
+    async hasQuarantined(workspaceId) {
+      assertWorkspaceId(workspaceId);
+      return (await store.findQuarantine(metadataPath(workspaceId))) !== undefined;
     },
 
     async quarantine(workspaceId, reason) {

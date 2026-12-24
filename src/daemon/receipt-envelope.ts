@@ -11,6 +11,7 @@ import { objectOnlyReceiptFields, OpenedResourceTable, FileObjectHandle, OpenedR
 import type { OpenedRootScope, FileObjectScope } from "../operations/opened-resource.js";
 import type { WorkspaceResolution } from "./repository-discovery.js";
 import type { SessionGrantRegistry } from "./session-auth.js";
+import type { ReceiptLedger } from "./operation-explanation.js";
 import type { VisibilityContext, WorkspaceViewRegistry } from "./workspace-views.js";
 
 export type ReceiptRuntime = "daemon" | "in-process" | "in-process-fallback";
@@ -77,6 +78,8 @@ export interface ReceiptIssuerOptions {
   readonly opened: OpenedResourceTable;
   readonly runtime: ReceiptRuntime;
   readonly randomBytes?: (size: number) => Uint8Array;
+  /** When set, every issued receipt is retained session-only for `explain-operation`. */
+  readonly ledger?: ReceiptLedger;
 }
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
@@ -121,7 +124,7 @@ export class ReceiptIssuer {
     grantId: string,
     parts: Pick<BaseReceipt, "resourceScope" | "workspace" | "workspaceView" | "visibilityContext" | "resolution">,
   ): BaseReceipt {
-    return {
+    const receipt: BaseReceipt = {
       schemaVersion: 1,
       receiptId: newReceiptId(this.options.randomBytes),
       operationId: request.operationId,
@@ -131,6 +134,8 @@ export class ReceiptIssuer {
       runtime: this.options.runtime,
       redaction: "host-paths-redacted",
     };
+    this.options.ledger?.record(receipt);
+    return receipt;
   }
 
   /** True only when this grant holds the opened root (an object ID or foreign root does not count). */

@@ -30,6 +30,7 @@ describe("release package library surface", () => {
   it("does not publish implementation subpath exports as semver-public modules", () => {
     expect(Object.keys(packageJson.exports).sort()).toEqual([
       ".",
+      "./browser",
       "./package.json",
     ]);
   });

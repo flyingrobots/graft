@@ -34,7 +34,8 @@ jobs:
       - uses: pnpm/action-setup@v6.0.9
       - uses: actions/setup-node@v5
         with:
-          node-version: ${{ matrix.node-version }}
+          # Node 20 is pinned to the declared minimum: graft#559 only reproduces there.
+          node-version: ${{ matrix.node-version == 20 && '20.11.1' || matrix.node-version }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
@@ -83,6 +84,8 @@ jobs:
       - name: Smoke Node 20 package runtime
         if: matrix.node-version == 20
         run: node bin/graft.js --version
+      - name: Packed tarball parser check
+        run: pnpm exec tsx scripts/check-packed-parser.ts
       - name: Tests
         if: matrix.node-version == 22
         run: pnpm test

@@ -8,34 +8,35 @@ import {
   WorkspaceRootMismatchError,
 } from "../operations/repo-workspace.js";
 import { StructuredBuffer } from "../operations/structured-buffer.js";
-import type { BufferRange, WarmProjectionBasis, WarmProjectionBundleResult } from "../operations/structured-buffer.js";
 import {
   COLORFUL_CLI_MINIMUM_VERSION,
   createColorfulCliProseProjector,
 } from "../adapters/colorful-cli-prose-projector.js";
-import type { ProseProjectionProvider } from "../operations/colorful-prose-projection.js";
 import {
   createAmbyteCliProjectionProvider,
   createEdictCliProjectionProvider,
 } from "../adapters/edict-cli-projection-provider.js";
 import { AmbyteProjectionError, EdictProjectionError } from "../operations/edict-projection.js";
-import type { AmbyteProjectionProvider } from "../operations/edict-projection.js";
 import {
   ProjectionProviderRegistryError,
   createProjectionProviderRegistry,
 } from "../operations/projection-provider-registry.js";
-import type { ProjectionProviderRegistry } from "../operations/projection-provider-registry.js";
 import {
   ProjectionProfileResolverError,
   createProjectionProfileResolver,
 } from "../operations/projection-profile-resolver.js";
-import type { ProjectionProfileResolver } from "../operations/projection-profile-resolver.js";
 import { GRAFT_VERSION } from "../version.js";
 export {
   GRAFT_MINIMUM_GIT_VERSION,
   ensureGitVersionSupportsGraft,
 } from "../git/version-guard.js";
 export { ensureParserReady, isParserReady } from "../parser/runtime.js";
+export {
+  createProjectionBundle,
+  createStructuredBuffer,
+  type CreateProjectionBundleOptions,
+  type CreateStructuredBufferOptions,
+} from "./structured-buffer-factory.js";
 export { createRepoLocalGraft, type CreateRepoLocalGraftOptions } from "./repo-local-graft.js";
 export { createRepoWorkspace, type CreateRepoWorkspaceOptions } from "./repo-workspace.js";
 export { callGraftTool, parseGraftToolPayload } from "./tool-bridge.js";
@@ -43,67 +44,6 @@ export { inspectLocalDaemon as inspectDaemon, type InspectDaemonOptions } from "
 export { inspectionObservationSchema, inspectionRequestSchema, inspectionResultSchema,
   type InspectionRequest, type InspectionObservation, type InspectionResult } from "../contracts/daemon-inspection.js";
 export type { GitVersion, GitVersionGuardOptions } from "../git/version-guard.js";
-
-export interface CreateStructuredBufferOptions {
-  readonly language?: string | undefined;
-  readonly profile?: string | null | undefined;
-  readonly basis?: WarmProjectionBasis | undefined;
-  readonly proseProjector?: ProseProjectionProvider | undefined;
-  readonly ambyteProjector?: AmbyteProjectionProvider | undefined;
-  /** @deprecated Use `ambyteProjector`. */
-  readonly edictProjector?: AmbyteProjectionProvider | undefined;
-  readonly projectionRegistry?: ProjectionProviderRegistry | undefined;
-  readonly projectionProfileResolver?: ProjectionProfileResolver | undefined;
-}
-
-export interface CreateProjectionBundleOptions extends CreateStructuredBufferOptions {
-  readonly viewport?: BufferRange | undefined;
-}
-
-export function createStructuredBuffer(
-  path: string,
-  content: string,
-  options: CreateStructuredBufferOptions = {},
-): StructuredBuffer {
-  return new StructuredBuffer({
-    path,
-    content,
-    language: options.language,
-    profile: options.profile,
-    basis: options.basis,
-    proseProjector: options.proseProjector,
-    ambyteProjector: options.ambyteProjector,
-    // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
-    edictProjector: options.edictProjector,
-    projectionRegistry: options.projectionRegistry,
-    projectionProfileResolver: options.projectionProfileResolver,
-  });
-}
-
-export function createProjectionBundle(
-  path: string,
-  content: string,
-  options: CreateProjectionBundleOptions = {},
-): WarmProjectionBundleResult {
-  const buffer = new StructuredBuffer({
-    path,
-    content,
-    language: options.language,
-    profile: options.profile,
-    basis: options.basis,
-    proseProjector: options.proseProjector,
-    ambyteProjector: options.ambyteProjector,
-    // eslint-disable-next-line @typescript-eslint/no-deprecated -- re-export of the deprecated Edict alias kept for compatibility (#280)
-    edictProjector: options.edictProjector,
-    projectionRegistry: options.projectionRegistry,
-    projectionProfileResolver: options.projectionProfileResolver,
-  });
-  try {
-    return buffer.projectionBundle({ viewport: options.viewport });
-  } finally {
-    buffer.dispose();
-  }
-}
 
 export {
   COLORFUL_CLI_MINIMUM_VERSION,

@@ -17,17 +17,19 @@ function read(pathname: string): string {
 }
 
 describe("0083 public api contract and stability policy", () => {
-  it("Can an integrator point to one repo-truth document that says the only semver-public module path is `@flyingrobots/graft`, and that deep imports into `src/` or `dist/` are not public contract?", () => {
+  it("Can an integrator point to one repo-truth document that says the semver-public module paths are the finite set `@flyingrobots/graft` and `@flyingrobots/graft/browser`, and that deep imports into `src/` or `dist/` are not public contract?", () => {
     const contract = read(PUBLIC_API);
     const invariant = read(PUBLIC_API_INVARIANT);
 
-    expect(contract).toContain("The only semver-public JavaScript module path is");
+    expect(contract).toContain("The semver-public JavaScript module paths are a finite, documented set");
     expect(contract).toContain('import { ... } from "@flyingrobots/graft";');
+    expect(contract).toContain('import { ... } from "@flyingrobots/graft/browser";');
     expect(contract).toContain("Deep imports into `src/`, `dist/`, or other package-internal paths are");
     expect(contract).toContain("not public contract.");
-    expect(invariant).toContain("The only semver-public JavaScript module path for Graft is:");
+    expect(invariant).toContain("The semver-public JavaScript module paths for Graft are a finite, documented");
     expect(Object.keys(packageJson.exports).sort()).toEqual([
       ".",
+      "./browser",
       "./package.json",
     ]);
   });

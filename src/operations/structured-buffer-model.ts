@@ -1,8 +1,11 @@
 import type Parser from "web-tree-sitter";
+import { isIdentifierType } from "../highlight/syntax-classes.js";
+import type { SyntaxClass } from "../highlight/syntax-classes.js";
 import { detectStructuredFormat, isSupportedLang } from "../parser/lang.js";
 import type { SupportedStructuredFormat } from "../parser/lang.js";
 import type { OutlineDiff } from "../parser/diff.js";
 import {
+  ParserLanguageUnavailableError,
   ParserRuntimeNotReadyError,
   ensureParserReady,
   parseStructuredTreeForFile,
@@ -69,17 +72,7 @@ export interface BufferOutlineResult {
   readonly reason?: BufferUnavailableReason | undefined;
 }
 
-export type SyntaxClass =
-  | "comment"
-  | "function"
-  | "keyword"
-  | "number"
-  | "operator"
-  | "property"
-  | "punctuation"
-  | "string"
-  | "type"
-  | "variable";
+export type { SyntaxClass } from "../highlight/syntax-classes.js";
 
 export interface SyntaxSpan {
   readonly className: SyntaxClass;
@@ -451,6 +444,9 @@ export function createStructuredBufferSnapshot(opts: {
         void ensureParserReady().catch(() => {
           // Best-effort warmup: snapshot already reports parser unavailability.
         });
+      } else if (error instanceof ParserLanguageUnavailableError) {
+        // The host injected wasm without this grammar: same posture as an unsupported language.
+        parseUnavailableReason = "UNSUPPORTED_LANGUAGE";
       } else {
         throw error;
       }
@@ -634,12 +630,7 @@ export function summarizeNode(node: Parser.SyntaxNode): NodeSummary {
   };
 }
 
-export function isIdentifierType(type: string): boolean {
-  return type === "identifier"
-    || type === "property_identifier"
-    || type === "private_property_identifier"
-    || type === "type_identifier";
-}
+export { isIdentifierType };
 
 export function findCoveringNamedNode(root: Parser.SyntaxNode, selection: BufferRange): Parser.SyntaxNode {
   let current = root.namedDescendantForPosition(selection.start, selection.end);
