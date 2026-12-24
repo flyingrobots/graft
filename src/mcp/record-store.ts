@@ -35,6 +35,12 @@ export interface RecordStoreOptions {
   readonly hooks?: RecordStoreHooks | undefined;
 }
 
+/** Passed to a `withLock` body, which may outlive the lock: the lock goes stale after `staleLockMs`. */
+export interface LockHold {
+  /** Confirm the lock is still held and make it fresh again; false means it is lost and the body must stop. */
+  renew(): Promise<boolean>;
+}
+
 export interface RecordStore {
   /**
    * With `failClosedOnQuarantine`, a missing record that has a quarantine sibling
@@ -72,7 +78,7 @@ export interface RecordStore {
    * Run `body` while holding the owner-token lock of `relPath` (the same lock its
    * writes take). Not reentrant: `body` must not write `relPath` itself.
    */
-  withLock<R>(relPath: string, body: () => Promise<R>): Promise<R>;
+  withLock<R>(relPath: string, body: (hold: LockHold) => Promise<R>): Promise<R>;
   /** Move a record aside under its lock, keeping the bytes. Absent records report absent. */
   quarantine(relPath: string, reason: string): Promise<RecordReadResult<never>>;
 }
@@ -274,11 +280,11 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
     beforeTakeover: () => options.hooks?.beforeTakeover?.(),
   });
 
-  async function withLock<R>(file: string, body: () => Promise<R>): Promise<R> {
+  async function withLock<R>(file: string, body: (hold: LockHold) => Promise<R>): Promise<R> {
     const lockPath = `${file}.lock`;
     const token = await lock.acquire(lockPath);
     try {
-      return await body();
+      return await body({ renew: () => lock.renew(lockPath, token) });
     } finally {
       // Only remove the lock if it is still ours; a takeover after staleLockMs
       // must not be undone by the slow original holder.
