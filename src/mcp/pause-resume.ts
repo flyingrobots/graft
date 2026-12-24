@@ -16,6 +16,7 @@ import {
 import { createMutationJournal, type MutationJournal } from "./mutation-journal.js";
 import { createRecordRepositories } from "./record-repositories.js";
 import { createRecordStore } from "./record-store.js";
+import { hasLiveGrant, withGrantLock } from "./durable-grant-record.js";
 
 export interface BindingKey {
   readonly workspaceId: string;
@@ -46,6 +47,8 @@ export interface ConsentCheckEvent {
 export interface PauseResumeSeams {
   /** Test seam: lets a race land deterministically around each consent check. */
   readonly onConsentCheck?: (event: ConsentCheckEvent) => Promise<void>;
+  /** Test seam: runs after a resume found its grant lapsed and before it pauses the binding again. */
+  readonly beforeGrantPause?: () => Promise<void>;
 }
 
 export interface PauseResumeService {
@@ -163,12 +166,32 @@ export function createPauseResumeService(options: {
         if (m.status === "quarantined") throw new Error(`Maintenance registration is quarantined: ${m.reason}`);
         if (m.status === "absent") throw new Error("Maintenance registration is absent; refusing to resume");
         if (!ownsRegistration(m.data, key)) throw new Error("Maintenance registration belongs to another binding; refusing to resume");
-        // Consent is rechecked inside resume, then fenced again after the write.
-        await bindings.resume(key, {
-          expectedGeneration: ctx.fence.generation,
-          ...(input.authorityExpiresAt === undefined ? {} : { authorityExpiresAt: input.authorityExpiresAt }),
-        });
-        return { workspaceId: key.workspaceId, historyBindingId: key.historyBindingId };
+        // A durable-grant binding that lapsed needs fresh host authority before it maintains again.
+        const durable = m.data.mode === "durable-grant";
+        const resumeBinding = async (): Promise<{ workspaceId: string; historyBindingId: string }> => {
+          if (durable && !(await hasLiveGrant(store, key, now))) throw new Error("No live durable grant; refusing to resume");
+          // Consent is rechecked inside resume, then fenced again after the write.
+          await bindings.resume(key, {
+            expectedGeneration: ctx.fence.generation,
+            ...(input.authorityExpiresAt === undefined ? {} : { authorityExpiresAt: input.authorityExpiresAt }),
+          });
+          // A grant that lapsed during the write, or can no longer be verified, pauses the binding again.
+          let live: boolean;
+          try {
+            live = !durable || await hasLiveGrant(store, key, now);
+          } catch (error: unknown) {
+            await bindings.pause(key, "authority-expired");
+            throw error;
+          }
+          if (!live) {
+            await options.seams?.beforeGrantPause?.();
+            await bindings.pause(key, "authority-expired");
+            throw new Error("Durable grant lapsed during resume; the binding is paused");
+          }
+          return { workspaceId: key.workspaceId, historyBindingId: key.historyBindingId };
+        };
+        // The grant checks and the pause that may follow are one step against a renewal or revocation.
+        return durable ? withGrantLock(store, key, resumeBinding) : resumeBinding();
       },
     });
   }

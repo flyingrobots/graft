@@ -198,7 +198,7 @@ export interface HistoryBindingService {
   /** Which binding owns a physical store, if any. */
   storeOwner(historyStoreId: string): Promise<StoreOwnerResult>;
   update(key: HistoryBindingKey, update: HistoryUpdate): Promise<void>;
-  pause(key: HistoryBindingKey, reason?: "operator" | "consent-revoked"): Promise<void>;
+  pause(key: HistoryBindingKey, reason?: "operator" | "consent-revoked" | "authority-expired"): Promise<void>;
   resume(
     key: HistoryBindingKey,
     options?: { readonly authorityExpiresAt?: string; readonly expectedGeneration?: number },

@@ -17,6 +17,7 @@ import { repoLocalBindingGuard } from "./repo-local-init.js";
 import { isSessionRecord } from "./session-maintenance.js";
 import { isAuthority, isReceipt, type AuditReceipt } from "./consent-authority.js";
 import { isClaim, isHistoryBinding } from "./history-binding.js";
+import { grantStanding } from "./durable-grant-record.js";
 import { createMutationJournal, type ProbeOutcome, type RefusalReason } from "./mutation-journal.js";
 import { plainCopy, planFromPlain, type ExecutorInput, type ExecutorOutcome, type OperationExecutor } from "./operation-commit.js";
 import { manifestGuard } from "./provider-store.js";
@@ -95,7 +96,9 @@ export type ForgetPlanRefusal =
   /** The plan would exceed the commit parser's size bound, so it could never be committed. */
   | "PLAN_TOO_LARGE"
   | PlanRejection;
-export type ForgetBlockedReason = "STATE_UNREADABLE" | "HISTORY_ACTIVE" | "PROVIDER_DATA_PRESENT";
+export type ForgetBlockedReason = "STATE_UNREADABLE" | "HISTORY_ACTIVE" | "PROVIDER_DATA_PRESENT"
+  /** A durable grant could authorize maintenance again after the binding is recreated; revoke it first. */
+  | "GRANT_NOT_REVOKED";
 
 export type ForgetPlanOutcome =
   | { readonly status: "planned"; readonly plan: OperationPlan; readonly exclusion: ExclusionPosture }
@@ -319,6 +322,8 @@ const WORKSPACE_ENTRIES: ReadonlyMap<string, readonly ForgetCategory[]> = new Ma
   ["history-bindings", ["history"]],
   ["maintenance", ["history"]],
   ["maintenance-sessions", ["history"]],
+  ["maintenance-grants", ["history"]],
+  ["maintenance-grant-locks", ["history"]],
   ["history", ["history"]],
 ]);
 
@@ -403,6 +408,26 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       return { status: "record", generation: read.generation, digest: recordDigest(read.data), data: read.data };
     } catch (error: unknown) {
       if (error instanceof Error) return { status: "unreadable" };
+      throw error;
+    }
+  }
+
+  /**
+   * Whether every grant of the workspace is still revoked. Call under the posture lock, which an
+   * install also takes; a grant that cannot be read or listed counts as not revoked.
+   */
+  async function grantsRevoked(ws: string, subject: Subject): Promise<boolean> {
+    if (!subject.targets.some((t) => t.startsWith("history/"))) return true;
+    try {
+      for (const n of await store.listNames(`workspaces/${ws}/maintenance-grants`)) {
+        const hb = n.split(".")[0];
+        if (!typed(hb, "historyBinding")) continue;
+        const standing = await grantStanding(store, { workspaceId: ws, historyBindingId: hb });
+        if (standing !== "revoked" && standing !== "none") return false;
+      }
+      return true;
+    } catch (error: unknown) {
+      if (error instanceof Error) return false;
       throw error;
     }
   }
@@ -538,6 +563,9 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     readonly fingerprints: Record<string, string>;
     readonly activeBindings: string[];
     readonly providerData: string[];
+    /** Grant records are never targets: a revoked one keeps the epoch an older grant must not pass. */
+    readonly grants: string[];
+    readonly unrevokedGrants: string[];
     readonly unrecognized: string[];
     cachePruneFence: boolean;
     epochFloor: boolean;
@@ -549,7 +577,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const found: Discovery = {
       names: { registry: [], cache: [], history: [] },
       unreadable: { registry: [], cache: [], history: [] },
-      generations: {}, digests: {}, fingerprints: {}, activeBindings: [], providerData: [], unrecognized: [],
+      generations: {}, digests: {}, fingerprints: {}, activeBindings: [], providerData: [], grants: [], unrevokedGrants: [], unrecognized: [],
       cachePruneFence: false, epochFloor: false, unownedClaim: false,
     };
     const base = `workspaces/${ws}`;
@@ -675,6 +703,15 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     for (const hb of await jsonIds("/maintenance-sessions", (i) => typed(i, "historyBinding"), "history")) {
       await consider(`history/${hb}/session`);
     }
+    for (const hb of await jsonIds("/maintenance-grants", (i) => typed(i, "historyBinding"), "history")) {
+      take();
+      const name = `history/${hb}/grant`;
+      const standing = await grantStanding(store, { workspaceId: ws, historyBindingId: hb });
+      if (standing === "unreadable") unreadable("history", name);
+      else if (standing !== "none") found.grants.push(name);
+      if (standing === "not-revoked") found.unrevokedGrants.push(name);
+    }
+    await entries("/maintenance-grant-locks", () => false, ["history"]);
     for (const n of await entries("/history", (i) => typed(i, "historyBinding"), ["history"])) {
       await entries(`/history/${n}`, (f) => f === "store.json" || f === "binding.json" || f === "provider", ["history"]);
       await consider(`history/${n}/manifest`);
@@ -735,6 +772,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const unreadable = chosen.flatMap((c) => found.unreadable[c]);
     if (unreadable.length > 0) return { status: "blocked", reason: "STATE_UNREADABLE", targets: [...unreadable].sort(byCodeUnit) };
     if (select.history) {
+      if (found.unrevokedGrants.length > 0) return { status: "blocked", reason: "GRANT_NOT_REVOKED", targets: found.unrevokedGrants };
       if (exclusion === "allowed" && found.activeBindings.length > 0) {
         return { status: "blocked", reason: "HISTORY_ACTIVE", targets: [...found.activeBindings].sort(byCodeUnit) };
       }
@@ -745,8 +783,8 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const targets = chosen.flatMap((c) => found.names[c]);
     // Unselected state stays; what could not be read is disclosed as retained too.
     const retained = SELECT_KEYS.filter((c) => !select[c]).flatMap((c) => [...found.names[c], ...[...found.unreadable[c]].sort(byCodeUnit)]);
-    // Records forget does not know are never deleted, whatever was selected.
-    retained.push(...found.unrecognized);
+    // Grants and records forget does not know are never deleted, whatever was selected.
+    retained.push(...found.grants, ...found.unrecognized);
     const generations: Record<string, number> = {};
     const digests: Record<string, string> = {};
     const fingerprints: Record<string, string> = {};
@@ -762,6 +800,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     if (select.cache && found.cachePruneFence) residuals.push({ kind: "cache-prune-fence", retentionDays: 0, containsAbsolutePaths: false });
     if (select.cache && found.epochFloor) residuals.push({ kind: "cache-epoch-floor", retentionDays: 0, containsAbsolutePaths: false });
     if (exclusion === "excluded") residuals.push({ kind: "exclusion-entry", retentionDays: 0, containsAbsolutePaths: false });
+    if (found.grants.length > 0) residuals.push({ kind: "maintenance-grant", retentionDays: 0, containsAbsolutePaths: false });
     if (found.unrecognized.length > 0) residuals.push({ kind: "unrecognized-record", retentionDays: 0, containsAbsolutePaths: true });
     if (select.history && found.unownedClaim) residuals.push({ kind: "history-claim-unreadable", retentionDays: 0, containsAbsolutePaths: false });
     const created = now();
@@ -910,6 +949,10 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
                 authority.lapsed = true;
                 throw new UnauthorizedSignal("authority lapsed");
               }
+              if (!(await grantsRevoked(ws, subject))) {
+                stale = ["grant:not-revoked"];
+                throw new StalePlanSignal("a maintenance grant is not revoked");
+              }
               // Recovery may have aborted this operation before the lock was acquired.
               if (!(await ctx.stillPrepared())) throw new Error("operation was settled by recovery");
               if (!(await hold.renew())) {
@@ -1016,6 +1059,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         // The posture may have changed between our fence bump and the crash; never finish
         // then.
         if (hold === undefined || (await exclusionOf(ws)) !== subject.exclusion) return { outcome: "indeterminate" };
+        if (!(await grantsRevoked(ws, subject))) return { outcome: "indeterminate" };
         return { outcome: "applied", result: await removeReviewed(ws, subject, "recovery", hold) };
       }, {
         owns: ownsFence,
