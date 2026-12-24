@@ -369,13 +369,18 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     }
   }
 
-  async function removeExact(ws: string, name: string, subject: Subject): Promise<void> {
+  /**
+   * Removes one target at its reviewed state. A target that is already gone is an error on a
+   * fresh commit, which did not delete it; recovery accepts it, because the crashed run may have.
+   */
+  async function removeExact(ws: string, name: string, subject: Subject, run: "commit" | "recovery"): Promise<void> {
     const spec = specFor(ws, name);
     if (spec.mode === "raw") {
       const sha = subject.fingerprints[name];
       if (sha === undefined) throw new RangeError("No reviewed fingerprint for target");
       const done = await removeRegistryRecordIf(root, { workspaceId: ws, incarnationId: spec.incarnationId }, sha);
       if (done === "changed") throw new Error("registry record changed since review");
+      if (done === "absent" && run === "commit") throw new Error("registry record vanished since review");
       return;
     }
     const generation = subject.generations[name];
@@ -386,7 +391,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       // generation with other data is refused, never deleted.
       await store.remove(spec.rel, { expectedGeneration: generation, expectedDigest: digest });
     } catch (error: unknown) {
-      if (!(error instanceof RecordGenerationConflictError)) throw error;
+      if (run === "commit" || !(error instanceof RecordGenerationConflictError)) throw error;
       const peek = await store.read(spec.rel, (v): v is unknown => v !== undefined, { failClosedOnQuarantine: true, quarantine: false });
       if (peek.status !== "absent") throw error;
     }
@@ -397,7 +402,8 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
    * not be removed is kept (and reported failed), so a fresh plan can still reach
    * the claim through the binding's `historyStoreId`.
    */
-  async function removeReviewed(ws: string, subject: Subject, withHooks: boolean): Promise<ForgetResult> {
+  async function removeReviewed(ws: string, subject: Subject, run: "commit" | "recovery"): Promise<ForgetResult> {
+    const withHooks = run === "commit";
     const deleted: string[] = [];
     const failed: string[] = [];
     const keptClaims = new Set<string>();
@@ -409,7 +415,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       }
       try {
         if (withHooks) await hooks?.beforeRemove?.(target);
-        await removeExact(ws, target, subject);
+        await removeExact(ws, target, subject, run);
         deleted.push(target);
       } catch {
         failed.push(target);
@@ -738,7 +744,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
               stale = ["precondition:exclusion"];
               throw new StalePlanSignal("exclusion posture changed after review");
             }
-            return removeReviewed(ws, subject, true);
+            return removeReviewed(ws, subject, "commit");
           }, now()));
           if (!guarded.ok) {
             stale = guarded.changed;
@@ -819,7 +825,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         // then. Recheck and delete under the posture lock, as commit does.
         return store.withLock(exclusionPostureLockPath(ws), async (): Promise<ProbeOutcome> => {
           if ((await exclusionOf(ws)) !== subject.exclusion) return { outcome: "indeterminate" };
-          return { outcome: "applied", result: await removeReviewed(ws, subject, false) };
+          return { outcome: "applied", result: await removeReviewed(ws, subject, "recovery") };
         });
       });
     },
