@@ -174,8 +174,15 @@ export function createPauseResumeService(options: {
           expectedGeneration: ctx.fence.generation,
           ...(input.authorityExpiresAt === undefined ? {} : { authorityExpiresAt: input.authorityExpiresAt }),
         });
-        // A grant that lapsed during the write pauses the binding again.
-        if (durable && !(await hasLiveGrant(store, key, now))) {
+        // A grant that lapsed during the write, or can no longer be verified, pauses the binding again.
+        let live: boolean;
+        try {
+          live = !durable || await hasLiveGrant(store, key, now);
+        } catch (error: unknown) {
+          await bindings.pause(key, "authority-expired");
+          throw error;
+        }
+        if (!live) {
           await options.seams?.beforeGrantPause?.();
           await bindings.pause(key, "authority-expired");
           throw new Error("Durable grant lapsed during resume; the binding is paused");
