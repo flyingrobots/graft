@@ -26,7 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   waited. A store claim is removed only after its binding, under a per-store lock
   that activation shares. Each consumer of the shared mutation journal now
   reconciles only its own records; before, one could quarantine another's crashed
-  operation and block its recovery. A digest-guarded record-store `remove` now refuses an invalid record in
+  operation and block its recovery. Forget
+  confirms and renews its exclusion lock before every removal and stops, reporting
+  `partial`, once the lock is lost. It discloses workspace records it does not know,
+  and a caller whose authority lapses after deletion began gets `undisclosed`
+  instead of a refusal. Recovery never aborts a live commit and keeps the records of
+  a binding that was activated again. The record store no longer reads, lists or
+  removes through a symlinked directory. A digest-guarded record-store `remove` now refuses an invalid record in
   place instead of quarantining it. No public tool yet.
 
 ## [0.15.0-alpha.0] - 2026-12-07

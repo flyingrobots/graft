@@ -47,7 +47,10 @@ reconciled result or quarantine, never an unrecorded partial outcome.
   `quarantined`). Corrupt journal records are quarantined by the store and
   reported; reconcile never guesses. Consumers share the journal directory, so
   each passes `owns(fenceResource)`: a prepared record on a resource it does not
-  own is neither probed nor changed.
+  own is neither probed nor changed. A consumer whose operations can be live while
+  it recovers passes `exclusive(record, settle)`: the re-read, probe and verdict
+  write run inside its lock, and a record whose lock is busy stays prepared and is
+  reported `pending`. `apply` can ask `ctx.stillPrepared()` under the same lock.
 - The clock is injected.
 
 ## Non-goals
