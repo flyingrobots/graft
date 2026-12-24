@@ -870,11 +870,11 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         const m = FENCE_RESOURCE.exec(record.fence.resource);
         const ws = m?.[1];
         if (ws === undefined || !typed(ws, "workspace") || !isSubject(record.subject)) return { outcome: "indeterminate" };
+        const bumpedByUs = (fence: { generation: number; lastOperationId: string | undefined }): boolean =>
+          fence.generation === record.fence.generation + 1 && fence.lastOperationId === record.operationId;
         const fence = await readFence(ws);
         if (fence.generation === record.fence.generation) return { outcome: "not-applied" };
-        if (fence.generation !== record.fence.generation + 1 || fence.lastOperationId !== record.operationId) {
-          return { outcome: "indeterminate" };
-        }
+        if (!bumpedByUs(fence)) return { outcome: "indeterminate" };
         // Our own bump landed: finish the reviewed set, and only that set.
         const subject = record.subject;
         for (const t of subject.targets) {
@@ -883,6 +883,8 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         // The posture may have changed between our fence bump and the crash; never finish
         // then. Recheck and delete under the posture lock, as commit does.
         return store.withLock(exclusionPostureLockPath(ws), async (): Promise<ProbeOutcome> => {
+          // Another forget may have committed while this waited for the lock; its fence supersedes ours.
+          if (!bumpedByUs(await readFence(ws))) return { outcome: "indeterminate" };
           if ((await exclusionOf(ws)) !== subject.exclusion) return { outcome: "indeterminate" };
           return { outcome: "applied", result: await removeReviewed(ws, subject, "recovery") };
         });
