@@ -12,8 +12,12 @@ import {
 } from "../contracts/operation-plan.js";
 import { guardedCommit, type Observation } from "../contracts/operation-precondition-engine.js";
 import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
+import { isMaintenanceRegistration } from "./activation.js";
+import { isAuthority } from "./consent-authority.js";
+import { isClaim, isHistoryBinding } from "./history-binding.js";
 import { createMutationJournal, type ProbeOutcome, type RefusalReason } from "./mutation-journal.js";
 import { plainCopy, planFromPlain, type ExecutorInput, type ExecutorOutcome, type OperationExecutor } from "./operation-commit.js";
+import { manifestGuard } from "./provider-store.js";
 import { createRecordRepositories, exclusionPostureLockPath, ExclusionRegistryQuarantinedError } from "./record-repositories.js";
 import {
   RecordGenerationConflictError,
@@ -195,12 +199,9 @@ function parseRequest(raw: unknown): Request | undefined {
 const identityGuard = (fields: Readonly<Record<string, string>>) => (v: unknown): boolean =>
   isPlain(v) && Object.entries(fields).every(([k, id]) => Object.hasOwn(v, k) && v[k] === id);
 
-function bindingGuard(workspaceId: string, bindingId: string) {
-  return (v: unknown): boolean =>
-    identityGuard({ workspaceId, historyBindingId: bindingId })(v)
-    && typed((v as Record<string, unknown>)["historyStoreId"], "historyStore")
-    && ((v as Record<string, unknown>)["lifecycle"] === "active" || (v as Record<string, unknown>)["lifecycle"] === "paused");
-}
+/** The owning service's model check plus the identity its path names, so forget never plans a record that service rejects. */
+const modelGuard = (model: (v: unknown) => boolean, fields: Readonly<Record<string, string>>) => (v: unknown): boolean =>
+  model(v) && identityGuard(fields)(v);
 
 function seg(parts: readonly string[], i: number): string {
   const v = parts[i];
@@ -255,26 +256,26 @@ function specFor(ws: string, name: string): Spec {
       if (seg(parts, 1) === "consent") {
         arity(3);
         const id = need("consentAuthority", 2);
-        return { mode: "record", rank: 4, category: "history", rel: `${base}/consent-authority/${id}.json`, guard: identityGuard({ workspaceId: ws, consentAuthorityRecordId: id }) };
+        return { mode: "record", rank: 4, category: "history", rel: `${base}/consent-authority/${id}.json`, guard: modelGuard(isAuthority, { workspaceId: ws, consentAuthorityRecordId: id }) };
       }
       const hb = need("historyBinding", 1);
       const what = seg(parts, 2);
       if (what === "binding") {
         arity(3);
-        return { mode: "record", rank: 5, category: "history", rel: `${base}/history-bindings/${hb}.json`, guard: bindingGuard(ws, hb) };
+        return { mode: "record", rank: 5, category: "history", rel: `${base}/history-bindings/${hb}.json`, guard: modelGuard(isHistoryBinding, { workspaceId: ws, historyBindingId: hb }) };
       }
       if (what === "maintenance") {
         arity(3);
-        return { mode: "record", rank: 1, category: "history", rel: `${base}/maintenance/${hb}.json`, guard: identityGuard({ workspaceId: ws, historyBindingId: hb }) };
+        return { mode: "record", rank: 1, category: "history", rel: `${base}/maintenance/${hb}.json`, guard: modelGuard(isMaintenanceRegistration, { workspaceId: ws, historyBindingId: hb }) };
       }
       if (what === "manifest") {
         arity(3);
-        return { mode: "record", rank: 2, category: "history", rel: `${base}/history/${hb}/store.json`, guard: identityGuard({ workspaceId: ws, historyBindingId: hb }) };
+        return { mode: "record", rank: 2, category: "history", rel: `${base}/history/${hb}/store.json`, guard: manifestGuard({ workspaceId: ws, historyBindingId: hb }) };
       }
       if (what === "claim") {
         arity(4);
         const hs = need("historyStore", 3);
-        return { mode: "record", rank: 3, category: "history", rel: `history-stores/${hs}.json`, guard: identityGuard({ historyStoreId: hs, historyBindingId: hb, workspaceId: ws }) };
+        return { mode: "record", rank: 3, category: "history", rel: `history-stores/${hs}.json`, guard: modelGuard(isClaim, { historyStoreId: hs, historyBindingId: hb, workspaceId: ws }) };
       }
       break;
     }

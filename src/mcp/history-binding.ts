@@ -76,14 +76,14 @@ export class HistoryStoreBoundError extends Error {
   }
 }
 
-interface StoreClaim extends JsonObject {
+export interface StoreClaim extends JsonObject {
   readonly historyStoreId: string;
   readonly historyBindingId: string;
   readonly workspaceId: string;
   readonly state: "claimed" | "released";
 }
 
-function isClaim(v: unknown): v is StoreClaim {
+export function isClaim(v: unknown): v is StoreClaim {
   return isObject(v) && isTyped(v["historyStoreId"], "historyStore") && isTyped(v["historyBindingId"], "historyBinding")
     && isTyped(v["workspaceId"], "workspace") && (v["state"] === "claimed" || v["state"] === "released");
 }
