@@ -74,7 +74,7 @@ function isTyped(v: unknown, kind: IdKind): v is string {
 function isIso(v: unknown): v is string {
   return typeof v === "string" && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v;
 }
-function isSessionRecord(v: unknown): v is SessionRecord {
+export function isSessionRecord(v: unknown): v is SessionRecord {
   return isObject(v) && Object.keys(v).every((k) => KEYS.includes(k))
     && v["schemaVersion"] === 1 && isTyped(v["workspaceId"], "workspace") && isTyped(v["historyBindingId"], "historyBinding")
     && typeof v["sessionId"] === "string" && SESSION_ID.test(v["sessionId"])
