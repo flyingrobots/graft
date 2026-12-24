@@ -116,7 +116,7 @@ export function isAuthority(v: unknown): v is ConsentAuthorityRecord {
   return v["state"] === "revoked" && isIso(v["revokedAt"]);
 }
 
-function isReceipt(v: unknown): v is AuditReceipt {
+export function isReceipt(v: unknown): v is AuditReceipt {
   return isObject(v) && onlyKeys(v, RECEIPT_KEYS)
     && typeof v["receiptId"] === "string" && RECEIPT_ID.test(v["receiptId"])
     && isTyped(v["workspaceId"], "workspace") && isTyped(v["consentAuthorityRecordId"], "consentAuthority")

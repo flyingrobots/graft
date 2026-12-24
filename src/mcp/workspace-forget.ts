@@ -13,7 +13,7 @@ import {
 import { guardedCommit, type Observation } from "../contracts/operation-precondition-engine.js";
 import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
 import { isMaintenanceRegistration } from "./activation.js";
-import { isAuthority } from "./consent-authority.js";
+import { isAuthority, isReceipt, type AuditReceipt } from "./consent-authority.js";
 import { isClaim, isHistoryBinding } from "./history-binding.js";
 import { createMutationJournal, type ProbeOutcome, type RefusalReason } from "./mutation-journal.js";
 import { plainCopy, planFromPlain, type ExecutorInput, type ExecutorOutcome, type OperationExecutor } from "./operation-commit.js";
@@ -603,10 +603,8 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       if (id === undefined) continue;
       const unreadableReceipt: ResidualRecord = { kind: "consent-audit-unreadable", retentionDays: 0, containsAbsolutePaths: true };
       if (m?.[2] !== undefined) { out.push(unreadableReceipt); continue; }
-      const guard = (v: unknown): v is Record<string, unknown> =>
-        isPlain(v) && v["receiptId"] === id && typeof v["workspaceId"] === "string"
-        && Number.isSafeInteger(v["retentionDays"]) && (v["retentionDays"] as number) >= 0;
-      let read: RecordReadResult<Record<string, unknown>>;
+      const guard = (v: unknown): v is AuditReceipt => isReceipt(v) && v.receiptId === id;
+      let read: RecordReadResult<AuditReceipt>;
       try {
         read = await store.read(`consent/${id}.json`, guard, { failClosedOnQuarantine: true, quarantine: false });
       } catch (error: unknown) {
@@ -616,8 +614,8 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         continue;
       }
       if (read.status === "quarantined") out.push(unreadableReceipt);
-      else if (read.status === "ok" && read.data["workspaceId"] === ws) {
-        out.push({ kind: "consent-audit", retentionDays: read.data["retentionDays"] as number, containsAbsolutePaths: false });
+      else if (read.status === "ok" && read.data.workspaceId === ws) {
+        out.push({ kind: "consent-audit", retentionDays: read.data.retentionDays, containsAbsolutePaths: read.data.containsAbsolutePaths });
       }
     }
     return out;
