@@ -784,23 +784,27 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         apply: async (ctx) => {
           // Hold the posture lock from the recheck through the last deletion: an include
           // or exclude for this workspace waits until the reviewed set is gone.
-          const guarded = await store.withLock(exclusionPostureLockPath(ws), () => guardedCommit(planned, () => observePlan(shape), async () => {
-            await hooks?.beforeFenceBump?.();
-            await store.write(
-              fenceRel,
-              { workspaceId: ws, lastOperationId: ctx.operationId },
-              { expectedGeneration: ctx.fence.generation, failClosedOnQuarantine: true },
-            );
-            await hooks?.afterFenceBump?.();
-            // An include or exclude can land between the posture read and the fence write.
-            // Recheck after the fence write: a change refuses before anything is deleted, and
-            // the journal records the operation as aborted, so recovery does not roll it forward.
-            if ((await exclusionOf(ws)) !== subject.exclusion) {
-              stale = ["precondition:exclusion"];
-              throw new StalePlanSignal("exclusion posture changed after review");
-            }
-            return removeReviewed(ws, subject, "commit");
-          }, now()));
+          const guarded = await store.withLock(exclusionPostureLockPath(ws), async () => {
+            const observed = await observePlan(shape);
+            // The clock is sampled after the reads, so a plan that expired during them is refused.
+            return guardedCommit(planned, () => observed, async () => {
+              await hooks?.beforeFenceBump?.();
+              await store.write(
+                fenceRel,
+                { workspaceId: ws, lastOperationId: ctx.operationId },
+                { expectedGeneration: ctx.fence.generation, failClosedOnQuarantine: true },
+              );
+              await hooks?.afterFenceBump?.();
+              // An include or exclude can land between the posture read and the fence write.
+              // Recheck after the fence write: a change refuses before anything is deleted, and
+              // the journal records the operation as aborted, so recovery does not roll it forward.
+              if ((await exclusionOf(ws)) !== subject.exclusion) {
+                stale = ["precondition:exclusion"];
+                throw new StalePlanSignal("exclusion posture changed after review");
+              }
+              return removeReviewed(ws, subject, "commit");
+            }, now());
+          });
           if (!guarded.ok) {
             stale = guarded.changed;
             throw new StalePlanSignal("stale plan");
