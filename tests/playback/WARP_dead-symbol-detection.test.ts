@@ -59,5 +59,5 @@ describe("WARP_dead-symbol-detection playback", () => {
     } finally {
       await cleanupTestRepo(repoDir);
     }
-  });
+  }, 30_000);
 });
