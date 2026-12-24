@@ -11,7 +11,7 @@ import {
   type HistoryQueryResult,
 } from "./history-binding.js";
 import { hasLiveGrant, withGrantLock } from "./durable-grant-record.js";
-import { createMutationJournal, type MutationJournal, type ProbeOutcome } from "./mutation-journal.js";
+import { createMutationJournal, type JournalRecord, type MutationJournal, type ProbeOutcome } from "./mutation-journal.js";
 import { createProviderStoreService } from "./provider-store.js";
 import { createRecordRepositories, type JsonObject } from "./record-repositories.js";
 import { RecordGenerationConflictError, createRecordStore } from "./record-store.js";
@@ -102,9 +102,14 @@ function parseResource(resource: string): { readonly workspaceId: string; readon
   return { workspaceId, historyBindingId };
 }
 
-export function createActivationService(options: { readonly root: string; readonly now: () => Date }): ActivationService {
+export function createActivationService(options: {
+  readonly root: string;
+  readonly now: () => Date;
+  /** Test seam: bounds the wait for store locks. */
+  readonly lockWaitMs?: number;
+}): ActivationService {
   const { now } = options;
-  const store = createRecordStore({ root: options.root });
+  const store = createRecordStore({ root: options.root, lockWaitMs: options.lockWaitMs });
   const repos = createRecordRepositories(store);
   const consent = createConsentAuthority({ store, repos, now });
   const bindings = createHistoryBindingService(repos, now, consent.gate);
@@ -196,21 +201,35 @@ export function createActivationService(options: { readonly root: string; readon
   }
 
   /**
-   * The grant check a crashed resume of a durable-grant binding never reached: false once the
-   * grant lapsed, with the binding paused again. A grant that cannot be read pauses it and throws.
+   * The checks a live resume makes and a crashed one may not have reached: false, with the binding
+   * paused again, once its registration is not intact or its durable grant lapsed. A record that
+   * cannot be read pauses it and throws. Call under the grant lock.
    */
   async function keepsResumed(key: { readonly workspaceId: string; readonly historyBindingId: string }): Promise<boolean> {
-    const m = await store.read(maintenancePath(key.workspaceId, key.historyBindingId), isMaintenanceRegistration, { failClosedOnQuarantine: true });
-    if (m.status !== "ok" || m.data.mode !== "durable-grant") return true;
-    return withGrantLock(store, key, async () => {
-      let live = false;
-      try {
-        live = await hasLiveGrant(store, key, now);
-      } finally {
-        if (!live) await bindings.pause(key, "authority-expired");
-      }
-      return live;
-    });
+    let keeps = false;
+    try {
+      const m = await store.read(maintenancePath(key.workspaceId, key.historyBindingId), isMaintenanceRegistration, { failClosedOnQuarantine: true });
+      keeps = m.status === "ok" && m.data.workspaceId === key.workspaceId && m.data.historyBindingId === key.historyBindingId
+        && (m.data.mode !== "durable-grant" || await hasLiveGrant(store, key, now));
+    } finally {
+      if (!keeps) await bindings.pause(key, "authority-expired");
+    }
+    return keeps;
+  }
+
+  /**
+   * Settles a resume under the grant lock its live run holds. A process that died holding it
+   * leaves it fresh until it goes stale; the operation then stays pending for a later reconcile.
+   */
+  async function settleExclusively(record: JournalRecord, settle: () => Promise<void>): Promise<void> {
+    if (!isObject(record.subject) || record.subject["operation"] !== "resume") return settle();
+    let key: ReturnType<typeof parseResource>;
+    try {
+      key = parseResource(record.fence.resource);
+    } catch {
+      return settle(); // no lock to take; the probe quarantines a malformed resource
+    }
+    return withGrantLock(store, key, settle);
   }
 
   async function probe(record: { readonly fence: { readonly resource: string }; readonly subject?: unknown }): Promise<ProbeOutcome> {
@@ -254,5 +273,8 @@ export function createActivationService(options: { readonly root: string; readon
     return { binding, maintenance, maintaining };
   }
 
-  return { activate, reconcile: () => journal.reconcile(probe, { owns: (resource) => resource.startsWith("history-binding/") }), status };
+  return { activate, reconcile: () => journal.reconcile(probe, {
+    owns: (resource) => resource.startsWith("history-binding/"),
+    exclusive: settleExclusively,
+  }), status };
 }
