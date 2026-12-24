@@ -36,20 +36,26 @@ exclusion policy.
 - Authorization is a required host seam `authorize(workspaceId)`. It runs before
   planning and again before any result that reveals store state (a plan, a
   blocker list, a stale `changed` list); a denial returns only `UNAUTHORIZED`.
+  Commit also asks under the posture lock right before the fence moves, and a
+  denial there deletes nothing. If authority lapses after that, the caller gets
+  `{ status: "undisclosed", reason: "AUTHORITY_LAPSED" }`: the operation ran and
+  may have deleted records, but no detail is returned. To the commit engine this
+  is a commit whose result is `{ undisclosed: "AUTHORITY_LAPSED" }`, not a refusal.
 - Targets are exact names, none an absolute path: `registry/workspace`,
   `registry/incarnation/<id>`, `registry/view/<id>`, `registry/observation/<id>`,
   `cache/<incarnation>/<kind>/<artifact>`, `history/<binding>/binding`,
-  `.../maintenance`, `.../manifest`, `.../claim/<store>`, `history/consent/<id>`.
+  `.../maintenance`, `.../session` (session-bound maintenance), `.../manifest`,
+  `.../repo-local-binding` (the managed record only; the target repository's
+  `.graft` stays), `.../claim/<store>`, `history/consent/<id>`.
   Every record is read by key with an identity guard (its own IDs equal the
   path's), `failClosedOnQuarantine` and `quarantine: false`, so planning and
   observing never move anything aside. History records (binding, manifest, claim,
-  maintenance registration, consent authority) must also pass the model check of
+  maintenance registration and session, repo-local binding, consent authority) must also pass the model check of
   the service that owns them, so forget never plans a record that service rejects.
 - Store claims are found through bindings and, because activation writes the claim
   before its binding, also by the `workspaceId` inside each claim. An unnamed claim
   is a target like any other (generation and digest), but only while its binding is
-  still absent: a binding that appears after review makes the plan stale, and one
-  that appears during the commit keeps the claim and reports it failed. A claim
+  still absent: a binding that appears after review makes the plan stale. A claim
   whose owner cannot be read may belong to another workspace, so it does not block;
   it is disclosed once, unnamed, as `history-claim-unreadable`.
 - Registry metadata (`metadata.json` of the workspace and of each incarnation)
@@ -63,9 +69,13 @@ exclusion policy.
   digest of the record data, checked under the record lock on removal, because a
   generation restarts at 1 when a deleted record is recreated. A digest-guarded
   removal that meets an invalid record refuses and leaves it in place.
-- Fail closed: a quarantined, malformed or mismatched record, or a quarantine
-  sibling, in a selected category refuses planning with `STATE_UNREADABLE` and
-  the target names. A history category with a binding that is `active` while the
+- No directory below the managed root is followed if it is a symlink: the record
+  store checks every parent for reads, listings and removals, as it always did for
+  writes, and registry metadata uses the same check. Node has no `openat`, so a
+  directory swapped between the check and the unlink remains a gap.
+- Fail closed: a quarantined, malformed or mismatched record, or a quarantined
+  copy (even beside a valid record), in a selected category refuses planning with
+  `STATE_UNREADABLE` and the target names, a copy as `<category>/quarantined`. A history category with a binding that is `active` while the
   workspace is not excluded refuses `HISTORY_ACTIVE` (maintenance must be paused
   or fenced by exclusion first). A non-empty provider directory refuses
   `PROVIDER_DATA_PRESENT`: the record store cannot delete an opaque provider tree
@@ -82,19 +92,34 @@ exclusion policy.
   (`exclusions/posture/<workspaceId>.json`, the record store's owner-token lock):
   `exclude`/`include` hold it for the change, and forget commit and recovery hold
   it from the posture recheck through the last deletion, so an include for the
-  workspace waits until the reviewed set is gone. Lock order is the posture lock,
-  then record locks. Unreadable records and failed
+  workspace waits until the reviewed set is gone. The lock goes stale after 30 s,
+  so its holder confirms and renews it while it rechecks the plan, before the fence
+  moves and before every removal; the posture is also read again before each binding
+  or claim. A lock past the stale bound counts as lost even if nobody has taken it.
+  On loss, commit refuses if the fence has not moved (`changed: ["lock:exclusion-posture"]`);
+  otherwise it removes nothing more and reports the rest as failed (`partial`). A
+  process suspended between that check and the unlink remains a gap (#544). Removing a claim also holds the store's lifecycle lock
+  (`history-store-locks/<historyStoreId>.json`), which activation holds from
+  claiming the store through creating the binding. Lock order is the posture lock,
+  then the store lock, then record locks. Unreadable records and failed
   directory listings are classified by category: they block only a selected
   category, and an unselected one discloses them in `retainedArtifacts` (a failed
   listing as `<category>/unlisted`). A plan past the commit parser's node bound
-  refuses `PLAN_TOO_LARGE`. A binding whose store claim could not be removed is
-  kept and reported failed, so a fresh plan still finds the claim.
+  refuses `PLAN_TOO_LARGE`. A claim is removed after its binding, and only
+  while no binding uses the store, so a surviving binding always keeps its store.
+  A claim that could not be removed still names the workspace, so a fresh plan
+  finds it.
 - Residual disclosure (`residualRecords`): consent audit receipts of the
   workspace (read-only scan, unreadable ones disclosed as
   `consent-audit-unreadable` with absolute paths assumed, including one whose
-  file mode or owner is refused), plus the operation
-  plan, operation journal, commit claim and forget fence, and the cache prune
-  fence when present. `retentionDays: 0` means no automatic expiry. No tombstone
+  file mode or owner is refused or that the consent service would reject), plus the operation
+  plan, operation journal, commit claim and forget fence, and when present the
+  cache prune fence, the cache epoch floors (`cache-epoch-floor`, kept because a
+  floor only guards against stale writes) and the exclusion entry
+  (`exclusion-entry`). Every other entry in the workspace directory that forget
+  does not know is kept, named in `retainedArtifacts` as `unrecognized/<path>` and
+  disclosed as `unrecognized-record` with absolute paths assumed. Lock files hold
+  only random tokens and are not listed. `retentionDays: 0` means no automatic expiry. No tombstone
   is kept. Empty store directories may remain; they hold IDs, no records.
 - Fence: record `forget-fences/<workspaceId>.json` outside the forgotten tree
   (a fence inside it would be deleted and its generation restart). Commit runs
@@ -102,7 +127,7 @@ exclusion policy.
   every target's generation or fingerprint; any difference refuses
   `OPERATION_PLAN_STALE` and deletes nothing. Expiry is judged by a clock reading
   taken after those reads. Apply bumps the fence by CAS, then
-  deletes in dependency order (binding last, workspace metadata last overall). A
+  deletes in dependency order (a claim after its binding, workspace metadata last). A
   failed removal is reported in `failed` (status `partial`); the plan is spent. A
   target that vanishes after the recheck counts as failed, because this commit did
   not delete it; only recovery accepts an absent target as done.
@@ -111,11 +136,17 @@ exclusion policy.
 - Restart: probe fence unchanged is `not-applied`; advanced by this operation is
   roll-forward of the remaining subject at the reviewed generation or
   fingerprint; any other state is `indeterminate` and quarantines.
-  The fence is read again under the posture lock, so a forget that commits while
-  recovery waits supersedes it and recovery deletes nothing.
-- Known limit: activation takes no lock that forget holds, so a retry of an
-  interrupted activation can still create its binding between the last check of an
-  unnamed claim and that claim's removal.
+  Recovery holds the posture lock from its first fence read through its journal
+  verdict, so a forget that commits while it waits supersedes it, and a live commit
+  is never aborted: its operation is reported `pending` and left for a later pass.
+  A commit whose operation recovery aborted before it got the lock refuses before
+  the fence moves. A reviewed binding that exists again in another state was
+  activated anew: recovery keeps it and its claim, manifest and maintenance records,
+  because some of those carry no timestamp and an identical replacement cannot be
+  told from the reviewed record.
+- All journal consumers share one journal directory, so each reconciles only the
+  prepared records whose fence resource it owns (forget: `forget-fences/`) and
+  leaves the rest for their owners.
 - Approval (G5.2) and consent (G5.5) are enforced by the G5.7 engine before
   `commit`.
 

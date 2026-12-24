@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { readRetentionCachePolicy, type CachePolicy } from "../cache/cache-policy.js";
 import { encodeCanonicalCbor, type CborValue } from "../echo/canonical-cbor.js";
 import { isIncarnationRecord } from "./incarnation-records.js";
-import { createRecordStore } from "./record-store.js";
+import { createRecordStore, managedDirectoryExists } from "./record-store.js";
 import { isWorkspaceMetadata } from "./workspace-record-registry.js";
 
 /** The identity version `deriveWorkspaceId` hashes; changing it changes every derived workspace ID. */
@@ -823,7 +823,9 @@ async function hasQuarantineSibling(file: string): Promise<boolean> {
  * with a quarantined sibling is `invalid`, not `absent`.
  */
 export async function inspectRegistryRecord(graftDir: string, key: RegistryRecordKey): Promise<RegistryRecordInspection> {
-  const file = registryRecordFile(graftDir, key);
+  const resolved = path.resolve(graftDir);
+  const file = registryRecordFile(resolved, key);
+  if (!(await managedDirectoryExists(resolved, path.relative(resolved, path.dirname(file)).split(path.sep)))) return { status: "absent" };
   try {
     const stat = await fsp.lstat(file);
     if (stat.isSymbolicLink() || !stat.isFile()) return { status: "invalid" };

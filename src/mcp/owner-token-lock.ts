@@ -19,7 +19,8 @@ import * as fsp from "node:fs/promises";
  * that gap loses its lock; that needs a holder already past staleLockMs.
  * (2) Takeover of one stale token is claimed by an exclusive link named for
  * that token, so two contenders cannot both replace the same stale lock. A
- * claim left by a crashed contender blocks that token until swept (one more
+ * (3) A holder suspended between renewing and acting can still act on a lost
+ * lock; no file lock can prevent that. A takeover claim left by a crashed contender blocks that token until swept (one more
  * staleLockMs).
  */
 
@@ -41,6 +42,11 @@ export interface OwnerTokenLockOptions {
 export interface OwnerTokenLock {
   acquire(lockPath: string): Promise<string>;
   release(lockPath: string, token: string): Promise<boolean>;
+  /**
+   * Make a held lock fresh again. False when it is no longer ours, or is already past the
+   * stale bound: a contender may then be replacing it, so the holder must treat it as lost.
+   */
+  renew(lockPath: string, token: string): Promise<boolean>;
 }
 
 function hasErrorCode(error: unknown, code: string): boolean {
@@ -164,5 +170,18 @@ export function createOwnerTokenLock(options: OwnerTokenLockOptions): OwnerToken
     return true;
   }
 
-  return { acquire, release };
+  async function renew(lockPath: string, token: string): Promise<boolean> {
+    try {
+      const stat = await fsp.lstat(lockPath);
+      if (Date.now() - stat.mtimeMs >= staleLockMs || (await readToken(lockPath)) !== token) return false;
+      const at = new Date();
+      await fsp.utimes(lockPath, at, at);
+    } catch (error: unknown) {
+      if (hasErrorCode(error, "ENOENT")) return false;
+      throw error;
+    }
+    return (await readToken(lockPath)) === token;
+  }
+
+  return { acquire, release, renew };
 }

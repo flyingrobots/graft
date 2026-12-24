@@ -13,7 +13,9 @@ import {
 import { guardedCommit, type Observation } from "../contracts/operation-precondition-engine.js";
 import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
 import { isMaintenanceRegistration } from "./activation.js";
-import { isAuthority } from "./consent-authority.js";
+import { repoLocalBindingGuard } from "./repo-local-init.js";
+import { isSessionRecord } from "./session-maintenance.js";
+import { isAuthority, isReceipt, type AuditReceipt } from "./consent-authority.js";
 import { isClaim, isHistoryBinding } from "./history-binding.js";
 import { createMutationJournal, type ProbeOutcome, type RefusalReason } from "./mutation-journal.js";
 import { plainCopy, planFromPlain, type ExecutorInput, type ExecutorOutcome, type OperationExecutor } from "./operation-commit.js";
@@ -24,6 +26,7 @@ import {
   RecordQuarantinedError,
   createRecordStore,
   recordDigest,
+  type LockHold,
   type RecordReadResult,
   type RecordStore,
 } from "./record-store.js";
@@ -32,9 +35,17 @@ import { inspectRegistryRecord, removeRegistryRecordIf } from "./workspace-regis
 const DEFAULT_TTL_MS = 15 * 60 * 1000;
 const KEY_PREFIX = "workspace-forget/";
 const FENCE_RESOURCE = /^forget-fences\/([A-Za-z0-9_]+)\.json$/;
+const ownsFence = (resource: string): boolean => resource.startsWith("forget-fences/");
 const FREE_ID = /^[a-z][a-z0-9_]{2,127}$/;
 const ARTIFACT_FILE = /^(art_[0-9a-f]{32})\.json$/;
-const ARTIFACT_QUARANTINE = /^art_[0-9a-f]{32}\.json\.quarantine\./;
+/**
+ * A quarantined copy whose metadata record is missing. Reading that record already reports it
+ * unreadable by name, so the copy is not reported a second time.
+ */
+const reportedByRecord = (name: string, names: readonly string[]): boolean =>
+  name.startsWith("metadata.json.quarantine.") && !names.includes("metadata.json");
+/** Lock files and their staging files hold only random tokens. */
+const LOCK_FILE = /\.lock(\..+\.own)?$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const SELECT_KEYS = ["registry", "cache", "history"] as const;
 const REQUEST_KEYS = ["workspaceId", "incarnationId", "select"] as const;
@@ -100,6 +111,8 @@ export type ForgetCommitOutcome =
     readonly deleted: readonly string[];
     readonly failed: readonly string[];
   }
+  /** The operation ran and may have deleted records, but the caller lost authority to see its result. */
+  | { readonly status: "undisclosed"; readonly reason: "AUTHORITY_LAPSED" }
   | { readonly status: "refused"; readonly reason: ForgetCommitRefusal; readonly changed?: readonly string[]; readonly detail?: string };
 
 export interface ForgetReconcileReport {
@@ -107,6 +120,8 @@ export interface ForgetReconcileReport {
   readonly aborted: readonly string[];
   readonly quarantined: readonly string[];
   readonly corrupt: readonly string[];
+  /** Operations whose posture lock was busy, for example with their own live commit. */
+  readonly pending?: readonly string[];
 }
 
 export interface WorkspaceForgetter {
@@ -143,6 +158,7 @@ type Observed =
 class FenceUnreadableError extends Error {}
 class ExclusionUnreadableError extends Error {}
 class StalePlanSignal extends Error {}
+class UnauthorizedSignal extends Error {}
 
 const isPlain = (v: unknown): v is Record<string, unknown> => {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
@@ -269,6 +285,14 @@ function specFor(ws: string, name: string): Spec {
         arity(3);
         return { mode: "record", rank: 1, category: "history", rel: `${base}/maintenance/${hb}.json`, guard: modelGuard(isMaintenanceRegistration, { workspaceId: ws, historyBindingId: hb }) };
       }
+      if (what === "session") {
+        arity(3);
+        return { mode: "record", rank: 1, category: "history", rel: `${base}/maintenance-sessions/${hb}.json`, guard: modelGuard(isSessionRecord, { workspaceId: ws, historyBindingId: hb }) };
+      }
+      if (what === "repo-local-binding") {
+        arity(3);
+        return { mode: "record", rank: 5, category: "history", rel: `${base}/history/${hb}/binding.json`, guard: repoLocalBindingGuard({ workspaceId: ws, historyBindingId: hb }) };
+      }
       if (what === "manifest") {
         arity(3);
         return { mode: "record", rank: 2, category: "history", rel: `${base}/history/${hb}/store.json`, guard: manifestGuard({ workspaceId: ws, historyBindingId: hb }) };
@@ -276,7 +300,7 @@ function specFor(ws: string, name: string): Spec {
       if (what === "claim") {
         arity(4);
         const hs = need("historyStore", 3);
-        return { mode: "record", rank: 3, category: "history", rel: `history-stores/${hs}.json`, guard: modelGuard(isClaim, { historyStoreId: hs, historyBindingId: hb, workspaceId: ws }) };
+        return { mode: "record", rank: 6, category: "history", rel: `history-stores/${hs}.json`, guard: modelGuard(isClaim, { historyStoreId: hs, historyBindingId: hb, workspaceId: ws }) };
       }
       break;
     }
@@ -284,6 +308,19 @@ function specFor(ws: string, name: string): Spec {
   }
   throw new RangeError("Malformed forget target");
 }
+
+/** What a workspace directory may hold, and the category whose state it is. */
+const WORKSPACE_ENTRIES: ReadonlyMap<string, readonly ForgetCategory[]> = new Map([
+  ["metadata.json", ["registry"]],
+  ["incarnations", ["registry", "cache"]],
+  ["views", ["registry"]],
+  ["observations", ["registry"]],
+  ["consent-authority", ["history"]],
+  ["history-bindings", ["history"]],
+  ["maintenance", ["history"]],
+  ["maintenance-sessions", ["history"]],
+  ["history", ["history"]],
+]);
 
 const orderTargets = (ws: string, names: readonly string[]): string[] =>
   [...names].sort((a, b) => specFor(ws, a).rank - specFor(ws, b).rank || byCodeUnit(a, b));
@@ -370,15 +407,32 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     }
   }
 
-  /**
-   * True when a claim target has no reviewed binding and its binding exists after all: the
-   * interrupted activation finished, so the claim is in use again and must stay.
-   */
-  async function claimRevived(ws: string, name: string, subject: Subject): Promise<boolean> {
+  /** The binding and store a claim target names, or undefined for any other target. */
+  function claimOf(name: string): { readonly binding: string; readonly historyStoreId: string } | undefined {
     const parts = name.split("/");
-    if (parts[0] !== "history" || parts[2] !== "claim") return false;
+    return parts[0] === "history" && parts[2] === "claim"
+      ? { binding: `history/${seg(parts, 1)}/binding`, historyStoreId: seg(parts, 3) } : undefined;
+  }
+
+  /** Whether the claim's binding exists and uses the store; an unreadable binding counts as using it. */
+  async function claimInUse(ws: string, claim: { readonly binding: string; readonly historyStoreId: string }): Promise<boolean> {
+    const seen = await observeName(ws, claim.binding);
+    return seen.status !== "absent" && (seen.status !== "record" || seen.data["historyStoreId"] === claim.historyStoreId);
+  }
+
+  /**
+   * Recovery only: whether a target's binding was reviewed but now exists in another state, so
+   * the target may belong to a new activation. Some records carry no timestamp, so an identical
+   * replacement cannot be told from the reviewed one by its digest.
+   */
+  async function reactivated(ws: string, name: string, subject: Subject): Promise<boolean> {
+    const parts = name.split("/");
+    if (parts[0] !== "history" || parts[1] === "consent") return false;
     const binding = `history/${seg(parts, 1)}/binding`;
-    return !subject.targets.includes(binding) && (await observeName(ws, binding)).status !== "absent";
+    if (!subject.targets.includes(binding)) return false;
+    const seen = await observeName(ws, binding);
+    return seen.status !== "absent"
+      && (seen.status !== "record" || seen.generation !== subject.generations[binding] || seen.digest !== subject.digests[binding]);
   }
 
   /**
@@ -398,11 +452,18 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const generation = subject.generations[name];
     const digest = subject.digests[name];
     if (generation === undefined || digest === undefined) throw new RangeError("No reviewed generation for target");
-    if (await claimRevived(ws, name, subject)) throw new Error("the claim's binding was created since review");
+    // The digest is checked under the record lock: a record recreated at the same
+    // generation with other data is refused, never deleted.
+    const remove = () => store.remove(spec.rel, { expectedGeneration: generation, expectedDigest: digest });
+    const claim = claimOf(name);
     try {
-      // The digest is checked under the record lock: a record recreated at the same
-      // generation with other data is refused, never deleted.
-      await store.remove(spec.rel, { expectedGeneration: generation, expectedDigest: digest });
+      if (claim === undefined) await remove();
+      else {
+        await repos.withHistoryStoreLock(claim, async () => {
+          if (await claimInUse(ws, claim)) throw new Error("the claim's binding still uses the store");
+          await remove();
+        });
+      }
     } catch (error: unknown) {
       if (run === "commit" || !(error instanceof RecordGenerationConflictError)) throw error;
       const peek = await store.read(spec.rel, (v): v is unknown => v !== undefined, { failClosedOnQuarantine: true, quarantine: false });
@@ -411,28 +472,43 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
   }
 
   /**
-   * Removes the reviewed set in dependency order. A binding whose store claim could
-   * not be removed is kept (and reported failed), so a fresh plan can still reach
-   * the claim through the binding's `historyStoreId`.
+   * Removes the reviewed set in dependency order. A claim is removed only after its binding
+   * is gone, so a surviving binding keeps its store. A claim left behind still names this
+   * workspace, so a fresh plan finds it.
+   *
+   * The posture lock can expire during a long deletion. It is confirmed and renewed before
+   * each removal, and the posture is read again before a binding or claim goes. Once either
+   * fails nothing more is removed, and every remaining target is reported failed.
    */
-  async function removeReviewed(ws: string, subject: Subject, run: "commit" | "recovery"): Promise<ForgetResult> {
+  async function removeReviewed(ws: string, subject: Subject, run: "commit" | "recovery", hold: LockHold): Promise<ForgetResult> {
     const withHooks = run === "commit";
     const deleted: string[] = [];
     const failed: string[] = [];
-    const keptClaims = new Set<string>();
+    let stopped = false;
+    const mayRemove = async (target: string): Promise<boolean> => {
+      try {
+        if (!(await hold.renew())) return false;
+        return !/\/(repo-local-)?binding$|\/claim\//.test(target) || (await exclusionOf(ws)) === subject.exclusion;
+      } catch {
+        return false;
+      }
+    };
     for (const target of orderTargets(ws, subject.targets)) {
-      const parts = target.split("/");
-      if (parts[0] === "history" && parts[2] === "binding" && keptClaims.has(seg(parts, 1))) {
+      if (stopped) {
         failed.push(target);
         continue;
       }
       try {
         if (withHooks) await hooks?.beforeRemove?.(target);
+        if (!(await mayRemove(target))) {
+          stopped = true;
+          throw new Error("the exclusion posture is no longer held");
+        }
+        if (run === "recovery" && (await reactivated(ws, target, subject))) throw new Error("the binding was activated again");
         await removeExact(ws, target, subject, run);
         deleted.push(target);
       } catch {
         failed.push(target);
-        if (parts[0] === "history" && parts[2] === "claim") keptClaims.add(seg(parts, 1));
       }
       if (withHooks) await hooks?.afterRemove?.(target);
     }
@@ -469,7 +545,9 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     readonly fingerprints: Record<string, string>;
     readonly activeBindings: string[];
     readonly providerData: string[];
+    readonly unrecognized: string[];
     cachePruneFence: boolean;
+    epochFloor: boolean;
     /** A store claim whose owner cannot be read: it may or may not belong to this workspace. */
     unownedClaim: boolean;
   }
@@ -478,7 +556,8 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const found: Discovery = {
       names: { registry: [], cache: [], history: [] },
       unreadable: { registry: [], cache: [], history: [] },
-      generations: {}, digests: {}, fingerprints: {}, activeBindings: [], providerData: [], cachePruneFence: false, unownedClaim: false,
+      generations: {}, digests: {}, fingerprints: {}, activeBindings: [], providerData: [], unrecognized: [],
+      cachePruneFence: false, epochFloor: false, unownedClaim: false,
     };
     const base = `workspaces/${ws}`;
     let budget = 0;
@@ -511,44 +590,61 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       }
       return seen;
     };
-    const jsonIds = async (dir: string, valid: (id: string) => boolean, category: ForgetCategory): Promise<string[]> => {
-      const ids: string[] = [];
-      for (const n of await list(dir, [category])) {
-        if (n.includes(".json.quarantine.")) { unreadable(category, `${category}/quarantined`); continue; }
-        if (!n.endsWith(".json")) continue;
-        const id = n.slice(0, -5);
-        if (valid(id)) ids.push(id);
-      }
-      return ids.sort(byCodeUnit);
-    };
-
-    await consider("registry/workspace");
-    const incarnations: string[] = [];
-    for (const n of await list(`${base}/incarnations`, ["registry", "cache"])) {
-      if (n.includes(".quarantine.")) { unreadable("registry", "registry/quarantined"); continue; }
-      if (typed(n, "incarnation")) incarnations.push(n);
-    }
-    incarnations.sort(byCodeUnit);
-    for (const inc of incarnations) {
-      await consider(`registry/incarnation/${inc}`);
-      for (const kind of CACHE_KINDS) {
-        const dir = `${base}/incarnations/${inc}/cache/${kind}`;
-        for (const n of await list(dir, ["cache"])) {
-          if (ARTIFACT_QUARANTINE.test(n)) { unreadable("cache", "cache/quarantined"); continue; }
-          const m = ARTIFACT_FILE.exec(n);
-          if (m?.[1] !== undefined) await consider(`cache/${inc}/${kind}/${m[1]}`);
+    /**
+     * The recognised entries of a directory under the workspace. A quarantined copy is unreadable
+     * state of its category; any other entry forget does not know is disclosed by its path.
+     */
+    const entries = async (dir: string, known: (name: string) => boolean, categories: readonly ForgetCategory[]): Promise<string[]> => {
+      const out: string[] = [];
+      const names = await list(`${base}${dir}`, categories);
+      for (const n of names) {
+        if (reportedByRecord(n, names)) continue;
+        if (known(n)) out.push(n);
+        else if (n.includes(".quarantine.")) for (const c of categories) unreadable(c, `${c}/quarantined`);
+        else if (!LOCK_FILE.test(n)) {
+          take();
+          found.unrecognized.push(`unrecognized${dir}/${n}`);
         }
       }
-      if ((await list(`${base}/incarnations/${inc}/cache`, ["cache"])).includes("prune-fence.json")) found.cachePruneFence = true;
-    }
-    for (const id of await jsonIds(`${base}/views`, (i) => typed(i, "view"), "registry")) await consider(`registry/view/${id}`);
-    for (const id of await jsonIds(`${base}/observations`, (i) => FREE_ID.test(i), "registry")) await consider(`registry/observation/${id}`);
+      return out.sort(byCodeUnit);
+    };
+    const jsonIds = async (dir: string, valid: (id: string) => boolean, category: ForgetCategory): Promise<string[]> =>
+      (await entries(dir, (n) => n.endsWith(".json") && valid(n.slice(0, -5)), [category])).map((n) => n.slice(0, -5));
 
-    for (const id of await jsonIds(`${base}/consent-authority`, (i) => typed(i, "consentAuthority"), "history")) {
+    const top = await list(base, SELECT_KEYS);
+    for (const n of top) {
+      const known = WORKSPACE_ENTRIES.get(n);
+      if (reportedByRecord(n, top) || known !== undefined || LOCK_FILE.test(n)) continue;
+      const at = n.indexOf(".quarantine.");
+      const owners = at < 0 ? undefined : WORKSPACE_ENTRIES.get(n.slice(0, at));
+      if (owners === undefined) {
+        take();
+        found.unrecognized.push(`unrecognized/${n}`);
+      } else for (const c of owners) unreadable(c, `${c}/quarantined`);
+    }
+    await consider("registry/workspace");
+    for (const inc of await entries("/incarnations", (n) => typed(n, "incarnation"), ["registry"])) {
+      const dir = `/incarnations/${inc}`;
+      await entries(dir, (n) => n === "metadata.json" || n === "cache", ["registry"]);
+      await consider(`registry/incarnation/${inc}`);
+      const kinds: readonly string[] = CACHE_KINDS;
+      const cache = await entries(`${dir}/cache`, (n) => kinds.includes(n) || n === "prune-fence.json" || n === "epoch-floors", ["cache"]);
+      if (cache.includes("prune-fence.json")) found.cachePruneFence = true;
+      if ((await entries(`${dir}/cache/epoch-floors`, (n) => n.endsWith(".json") && typed(n.slice(0, -5), "view"), ["cache"])).length > 0) found.epochFloor = true;
+      for (const kind of CACHE_KINDS) {
+        for (const n of await entries(`${dir}/cache/${kind}`, (f) => ARTIFACT_FILE.test(f), ["cache"])) {
+          await consider(`cache/${inc}/${kind}/${n.slice(0, -5)}`);
+        }
+      }
+    }
+    for (const id of await jsonIds("/views", (i) => typed(i, "view"), "registry")) await consider(`registry/view/${id}`);
+    for (const id of await jsonIds("/observations", (i) => FREE_ID.test(i), "registry")) await consider(`registry/observation/${id}`);
+
+    for (const id of await jsonIds("/consent-authority", (i) => typed(i, "consentAuthority"), "history")) {
       await consider(`history/consent/${id}`);
     }
     const claimed = new Set<string>();
-    const bindingIds = await jsonIds(`${base}/history-bindings`, (i) => typed(i, "historyBinding"), "history");
+    const bindingIds = await jsonIds("/history-bindings", (i) => typed(i, "historyBinding"), "history");
     for (const hb of bindingIds) {
       const seen = await consider(`history/${hb}/binding`);
       if (seen.status === "record") {
@@ -561,12 +657,18 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     // Activation writes the claim before its binding, so an interrupted one leaves a claim no
     // binding names. The claim directory is shared by every workspace: only claims that name
     // this workspace become targets, and nothing about another workspace's claim is returned.
+    // Records sort before their quarantined copies, so a copy of our own claim is recognised.
     for (const n of [...(await list("history-stores", ["history"]))].sort(byCodeUnit)) {
       const m = /^([^.]+)\.json(\.quarantine\..+)?$/.exec(n);
       const hs = m?.[1];
-      if (hs === undefined || !typed(hs, "historyStore") || claimed.has(hs)) continue;
+      if (hs === undefined || !typed(hs, "historyStore")) continue;
+      if (claimed.has(hs)) {
+        if (m?.[2] !== undefined) unreadable("history", "history/quarantined");
+        continue;
+      }
       const data = m?.[2] === undefined ? await readClaim(hs) : undefined;
       if (data?.["workspaceId"] === ws) {
+        claimed.add(hs);
         const hb = data["historyBindingId"];
         if (typed(hb, "historyBinding")) await consider(`history/${hb}/claim/${hs}`);
         else unreadable("history", `history/claim-malformed/${hs}`);
@@ -574,12 +676,16 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         found.unownedClaim = true;
       }
     }
-    for (const hb of await jsonIds(`${base}/maintenance`, (i) => typed(i, "historyBinding"), "history")) {
+    for (const hb of await jsonIds("/maintenance", (i) => typed(i, "historyBinding"), "history")) {
       await consider(`history/${hb}/maintenance`);
     }
-    for (const n of await list(`${base}/history`, ["history"])) {
-      if (!typed(n, "historyBinding")) continue;
+    for (const hb of await jsonIds("/maintenance-sessions", (i) => typed(i, "historyBinding"), "history")) {
+      await consider(`history/${hb}/session`);
+    }
+    for (const n of await entries("/history", (i) => typed(i, "historyBinding"), ["history"])) {
+      await entries(`/history/${n}`, (f) => f === "store.json" || f === "binding.json" || f === "provider", ["history"]);
       await consider(`history/${n}/manifest`);
+      await consider(`history/${n}/repo-local-binding`);
       if ((await list(`${base}/history/${n}/provider`, ["history"])).length > 0) found.providerData.push(`history/${n}/manifest`);
     }
     for (const c of SELECT_KEYS) found.names[c].sort(byCodeUnit);
@@ -601,10 +707,8 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       if (id === undefined) continue;
       const unreadableReceipt: ResidualRecord = { kind: "consent-audit-unreadable", retentionDays: 0, containsAbsolutePaths: true };
       if (m?.[2] !== undefined) { out.push(unreadableReceipt); continue; }
-      const guard = (v: unknown): v is Record<string, unknown> =>
-        isPlain(v) && v["receiptId"] === id && typeof v["workspaceId"] === "string"
-        && Number.isSafeInteger(v["retentionDays"]) && (v["retentionDays"] as number) >= 0;
-      let read: RecordReadResult<Record<string, unknown>>;
+      const guard = (v: unknown): v is AuditReceipt => isReceipt(v) && v.receiptId === id;
+      let read: RecordReadResult<AuditReceipt>;
       try {
         read = await store.read(`consent/${id}.json`, guard, { failClosedOnQuarantine: true, quarantine: false });
       } catch (error: unknown) {
@@ -614,8 +718,8 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         continue;
       }
       if (read.status === "quarantined") out.push(unreadableReceipt);
-      else if (read.status === "ok" && read.data["workspaceId"] === ws) {
-        out.push({ kind: "consent-audit", retentionDays: read.data["retentionDays"] as number, containsAbsolutePaths: false });
+      else if (read.status === "ok" && read.data.workspaceId === ws) {
+        out.push({ kind: "consent-audit", retentionDays: read.data.retentionDays, containsAbsolutePaths: read.data.containsAbsolutePaths });
       }
     }
     return out;
@@ -648,6 +752,8 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const targets = chosen.flatMap((c) => found.names[c]);
     // Unselected state stays; what could not be read is disclosed as retained too.
     const retained = SELECT_KEYS.filter((c) => !select[c]).flatMap((c) => [...found.names[c], ...[...found.unreadable[c]].sort(byCodeUnit)]);
+    // Records forget does not know are never deleted, whatever was selected.
+    retained.push(...found.unrecognized);
     const generations: Record<string, number> = {};
     const digests: Record<string, string> = {};
     const fingerprints: Record<string, string> = {};
@@ -661,6 +767,9 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     }
     const residuals: ResidualRecord[] = [...FIXED_RESIDUALS, ...(await receiptResiduals(ws))];
     if (select.cache && found.cachePruneFence) residuals.push({ kind: "cache-prune-fence", retentionDays: 0, containsAbsolutePaths: false });
+    if (select.cache && found.epochFloor) residuals.push({ kind: "cache-epoch-floor", retentionDays: 0, containsAbsolutePaths: false });
+    if (exclusion === "excluded") residuals.push({ kind: "exclusion-entry", retentionDays: 0, containsAbsolutePaths: false });
+    if (found.unrecognized.length > 0) residuals.push({ kind: "unrecognized-record", retentionDays: 0, containsAbsolutePaths: true });
     if (select.history && found.unownedClaim) residuals.push({ kind: "history-claim-unreadable", retentionDays: 0, containsAbsolutePaths: false });
     const created = now();
     const built = buildOperationPlan({
@@ -745,14 +854,22 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     };
   }
 
-  async function observePlan(shape: Shape): Promise<Observation> {
+  async function observePlan(shape: Shape, hold: LockHold): Promise<Observation> {
     const ws = shape.workspaceId;
+    let renewedAt = Date.now();
     const present: string[] = [];
     const generations: Record<string, number> = {};
     const digests: Record<string, string> = {};
     const fingerprints: Record<string, string> = {};
     for (const t of shape.subject.targets) {
-      if (await claimRevived(ws, t, shape.subject)) continue;
+      // Keep the lock fresh through a long read; a lost lock is caught before the fence moves.
+      if (Date.now() - renewedAt > 1000) {
+        await hold.renew();
+        renewedAt = Date.now();
+      }
+      // An interrupted activation that finished since review put the claim back in use.
+      const claim = claimOf(t);
+      if (claim !== undefined && !shape.subject.targets.includes(claim.binding) && (await claimInUse(ws, claim))) continue;
       const seen = await observeName(ws, t);
       if (seen.status === "record") { present.push(t); generations[t] = seen.generation; digests[t] = seen.digest; }
       else if (seen.status === "raw") { present.push(t); fingerprints[t] = seen.sha256; }
@@ -775,6 +892,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const { workspaceId: ws, subject, planned } = shape;
     const fenceRel = fencePath(ws);
     let stale: readonly string[] | undefined;
+    const authority = { lapsed: false };
     try {
       const executed = await journal.execute({
         idempotencyKey: `${KEY_PREFIX}${idempotencyKey}`,
@@ -784,11 +902,21 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         apply: async (ctx) => {
           // Hold the posture lock from the recheck through the last deletion: an include
           // or exclude for this workspace waits until the reviewed set is gone.
-          const guarded = await store.withLock(exclusionPostureLockPath(ws), async () => {
-            const observed = await observePlan(shape);
+          const guarded = await store.withLock(exclusionPostureLockPath(ws), async (hold) => {
+            const observed = await observePlan(shape, hold);
             // The clock is sampled after the reads, so a plan that expired during them is refused.
             return guardedCommit(planned, () => observed, async () => {
               await hooks?.beforeFenceBump?.();
+              if (!(await authorized(ws))) {
+                authority.lapsed = true;
+                throw new UnauthorizedSignal("authority lapsed");
+              }
+              // Recovery may have aborted this operation before the lock was acquired.
+              if (!(await ctx.stillPrepared())) throw new Error("operation was settled by recovery");
+              if (!(await hold.renew())) {
+                stale = ["lock:exclusion-posture"];
+                throw new StalePlanSignal("exclusion posture lock lost");
+              }
               await store.write(
                 fenceRel,
                 { workspaceId: ws, lastOperationId: ctx.operationId },
@@ -802,7 +930,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
                 stale = ["precondition:exclusion"];
                 throw new StalePlanSignal("exclusion posture changed after review");
               }
-              return removeReviewed(ws, subject, "commit");
+              return removeReviewed(ws, subject, "commit", hold);
             }, now());
           });
           if (!guarded.ok) {
@@ -813,6 +941,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         },
       });
       if (executed.status === "refused") {
+        if (authority.lapsed) return { status: "refused", reason: "UNAUTHORIZED" };
         if (stale !== undefined) return { status: "refused", reason: "OPERATION_PLAN_STALE", changed: [...stale] };
         return {
           status: "refused",
@@ -850,8 +979,9 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       const ws = shape.workspaceId;
       if (!(await authorized(ws))) return { status: "refused", reason: "UNAUTHORIZED" };
       const outcome = await runCommit(shape, key);
-      if (!(await authorized(ws))) return { status: "refused", reason: "UNAUTHORIZED" };
-      return outcome;
+      if (await authorized(ws)) return outcome;
+      // Nothing store-derived may be returned now, but a run that deleted must not read as a refusal.
+      return outcome.status === "refused" ? { status: "refused", reason: "UNAUTHORIZED" } : { status: "undisclosed", reason: "AUTHORITY_LAPSED" };
     },
 
     executor: {
@@ -860,12 +990,16 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         if (outcome.status === "refused") {
           return { status: "refused", reason: outcome.reason, ...(outcome.detail === undefined ? {} : { detail: outcome.detail }) };
         }
+        if (outcome.status === "undisclosed") return { status: "committed", replayed: false, result: { undisclosed: outcome.reason } };
         return { status: "committed", replayed: outcome.replayed, result: { deleted: [...outcome.deleted], failed: [...outcome.failed] } };
       },
       reconcile: () => forgetter.reconcile(),
     },
 
     async reconcile() {
+      // The lock is held from the probe through the verdict write, so a live commit is never
+      // aborted under its own feet and deletions run under it, as in commit.
+      let hold: LockHold | undefined;
       return journal.reconcile(async (record): Promise<ProbeOutcome> => {
         const m = FENCE_RESOURCE.exec(record.fence.resource);
         const ws = m?.[1];
@@ -881,13 +1015,20 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
           try { specFor(ws, t); } catch { return { outcome: "indeterminate" }; }
         }
         // The posture may have changed between our fence bump and the crash; never finish
-        // then. Recheck and delete under the posture lock, as commit does.
-        return store.withLock(exclusionPostureLockPath(ws), async (): Promise<ProbeOutcome> => {
-          // Another forget may have committed while this waited for the lock; its fence supersedes ours.
-          if (!bumpedByUs(await readFence(ws))) return { outcome: "indeterminate" };
-          if ((await exclusionOf(ws)) !== subject.exclusion) return { outcome: "indeterminate" };
-          return { outcome: "applied", result: await removeReviewed(ws, subject, "recovery") };
-        });
+        // then.
+        if (hold === undefined || (await exclusionOf(ws)) !== subject.exclusion) return { outcome: "indeterminate" };
+        return { outcome: "applied", result: await removeReviewed(ws, subject, "recovery", hold) };
+      }, {
+        owns: ownsFence,
+        exclusive: async (record, settle) => {
+          const ws = FENCE_RESOURCE.exec(record.fence.resource)?.[1];
+          // A malformed resource has no lock; the probe reports it indeterminate.
+          if (ws === undefined || !typed(ws, "workspace")) return settle();
+          return store.withLock(exclusionPostureLockPath(ws), async (held) => {
+            hold = held;
+            await settle();
+          });
+        },
       });
     },
   };

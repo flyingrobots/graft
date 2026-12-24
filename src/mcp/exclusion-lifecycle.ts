@@ -478,7 +478,7 @@ export function createExclusionLifecycle(options: ExclusionLifecycleOptions): Ex
     planInclude: (input) => plan("include", input),
     commit,
     async reconcile() {
-      const report = await journal.reconcile((record) => probe(record));
+      const report = await journal.reconcile((record) => probe(record), { owns: (resource) => resource === REGISTRY_FENCE });
       return {
         committed: [...report.committed],
         aborted: [...report.aborted],

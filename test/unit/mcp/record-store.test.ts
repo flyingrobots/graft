@@ -204,6 +204,60 @@ describe("record store", () => {
     expect(await store.read("rec.json", isCounter)).toEqual({ status: "ok", generation: 1, data: { n: 5 } });
   });
 
+  it("refuses every operation through a symlinked parent directory", async () => {
+    const outside = createRecordStore({ root: path.join(root, "outside") });
+    await outside.write("b/rec.json", { n: 1 }, { expectedGeneration: 0 });
+    const store = createRecordStore({ root: storeRoot });
+    await store.write("a/own.json", { n: 1 }, { expectedGeneration: 0 });
+    fs.symlinkSync(path.join(root, "outside", "b"), path.join(storeRoot, "a", "link"));
+    const rec = "a/link/rec.json";
+    await expect(store.read(rec, isCounter)).rejects.toThrow("unsafe");
+    await expect(store.read(rec, isCounter, { quarantine: false })).rejects.toThrow("unsafe");
+    await expect(store.listNames("a/link")).rejects.toThrow("unsafe");
+    await expect(store.findQuarantine(rec)).rejects.toThrow("unsafe");
+    await expect(store.quarantine(rec, "test")).rejects.toThrow("unsafe");
+    await expect(store.remove(rec, { expectedGeneration: 1 })).rejects.toThrow("unsafe");
+    expect(files(path.join(root, "outside", "b"))).toEqual(["rec.json"]);
+    // Absent directories still read as absent.
+    expect(await store.listNames("nope/deeper")).toEqual([]);
+    expect(await store.read("nope/deeper/rec.json", isCounter)).toEqual({ status: "absent" });
+  });
+
+  describe("renewing a held lock", () => {
+    const lockFile = (): string => path.join(storeRoot, "a", "rec.json.lock");
+    const age = (ms: number): void => { fs.utimesSync(lockFile(), new Date(Date.now() - ms), new Date(Date.now() - ms)); };
+
+    it("makes a live lock fresh again", async () => {
+      const store = createRecordStore({ root: storeRoot, staleLockMs: 10_000 });
+      await store.withLock("a/rec.json", async (hold) => {
+        age(6_000);
+        expect(await hold.renew()).toBe(true);
+        expect(Date.now() - fs.statSync(lockFile()).mtimeMs).toBeLessThan(4_000);
+      });
+      expect(fs.existsSync(lockFile())).toBe(false);
+    });
+
+    it("reports a stale lock as lost, because a contender may already be replacing it", async () => {
+      const store = createRecordStore({ root: storeRoot, staleLockMs: 10_000 });
+      await store.withLock("a/rec.json", async (hold) => {
+        age(10_001);
+        expect(await hold.renew()).toBe(false);
+      });
+    });
+
+    it("reports a lock that was taken over or removed as lost", async () => {
+      const store = createRecordStore({ root: storeRoot, staleLockMs: 10_000 });
+      await store.withLock("a/rec.json", async (hold) => {
+        age(10_001);
+        await store.withLock("a/rec.json", async (thief) => {
+          expect(await hold.renew()).toBe(false);
+          expect(await thief.renew()).toBe(true);
+        });
+        expect(await hold.renew()).toBe(false);
+      });
+    });
+  });
+
   it("quarantines a symlinked record without following it", async () => {
     const store = createRecordStore({ root: storeRoot });
     await store.write("seed.json", { n: 1 }, { expectedGeneration: 0 });
@@ -264,7 +318,9 @@ describe("record store", () => {
     const lock = path.join(storeRoot, "rec.json.lock");
     fs.writeFileSync(lock, "dead-owner", { mode: 0o600 });
     fs.utimesSync(lock, new Date(0), new Date(0));
-    const stores = Array.from({ length: 32 }, () => createRecordStore({ root: storeRoot, staleLockMs: 50 }));
+    // The planted lock dates from 1970. The bound is generous so that no live holder looks dead on
+    // a loaded machine: its successor would sweep its temp file and its rename would fail with ENOENT.
+    const stores = Array.from({ length: 32 }, () => createRecordStore({ root: storeRoot, staleLockMs: 5_000 }));
     const outcomes = await Promise.allSettled(
       stores.map((store, i) => store.write("rec.json", { n: i + 1 }, { expectedGeneration: 1 })),
     );
