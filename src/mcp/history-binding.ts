@@ -367,7 +367,7 @@ export function createHistoryBindingService(
         workspaceId: input.workspaceId,
         state: "claimed",
       };
-      await repos.withHistoryStoreLock(storeKey, async () => {
+      await repos.withHistoryStoreLock(storeKey, async (hold) => {
         // Claim the physical store first; the create/CAS write lets exactly one claimer win.
         let fresh: number | undefined;
         for (let attempt = 0; fresh === undefined; attempt += 1) {
@@ -389,6 +389,9 @@ export function createHistoryBindingService(
             if (!(error instanceof RecordGenerationConflictError)) throw error;
           }
         }
+        // A forget may have taken a stale lock over and removed the claim. The claim is not released
+        // here: a retry that took the lock over may be relying on it.
+        if (!(await hold.renew())) throw new Error("History store lock was lost; refusing to create the binding");
         const record: HistoryBinding = { ...input, schemaVersion: 1, lifecycle: "active", availability: "readable" };
         try {
           await repo.create(key, strip(record));
