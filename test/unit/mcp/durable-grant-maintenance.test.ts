@@ -12,9 +12,11 @@ import {
   type DurableGrantHooks,
 } from "../../../src/mcp/durable-grant-maintenance.js";
 import { createHistoryBindingService, type HistoryBindingInput } from "../../../src/mcp/history-binding.js";
+import { operationIdFor } from "../../../src/mcp/mutation-journal.js";
 import { createPauseResumeService, type PauseResumeSeams } from "../../../src/mcp/pause-resume.js";
 import { createRecordRepositories } from "../../../src/mcp/record-repositories.js";
-import { createRecordStore } from "../../../src/mcp/record-store.js";
+import { createRecordStore, type RecordStore } from "../../../src/mcp/record-store.js";
+import { createWorkspaceForgetter, type ForgetHooks } from "../../../src/mcp/workspace-forget.js";
 
 describe("durable-grant maintenance", () => {
   let tmp: string;
@@ -71,7 +73,7 @@ describe("durable-grant maintenance", () => {
       residualRecords: [], approval: {},
     });
     if (!planned.ok) throw new Error(planned.reason);
-    await open().activation.activate({ idempotencyKey: `act-${binding.historyBindingId}`, plan: planned.plan, binding, maintenanceMode: mode });
+    await open().activation.activate({ idempotencyKey: `act-${binding.historyBindingId}-${binding.consentAuthorityRecordId}`, plan: planned.plan, binding, maintenanceMode: mode });
     return { binding, key: { workspaceId: ws, historyBindingId: binding.historyBindingId } };
   }
 
@@ -266,11 +268,25 @@ describe("durable-grant maintenance", () => {
     expect(await watermarkOf(key)).toBe(iso(5));
   });
 
-  it("refuses when the grant expires before the authorizing write lands", async () => {
+  it("refuses when the grant expires before the authorizing write lands, writes no history and pauses", async () => {
     const { key } = await activate();
     await install(key, { expiresAt: iso(10) });
+    const before = await watermarkOf(key);
     const racing = open({ afterAuthorizingWrite: () => { clock = new Date(iso(10)); return Promise.resolve(); } });
     expect(await codeOf(racing.grants.update({ ...key, update: later(5) }))).toBe("GRANT_EXPIRED");
+    expect(await watermarkOf(key)).toBe(before);
+    expect((await queryOf(key)).binding).toMatchObject({ lifecycle: "paused", pauseReason: "authority-expired" });
+  });
+
+  it("writes no history when a revocation completes after the authorizing write", async () => {
+    const { key } = await activate();
+    await install(key);
+    const before = await watermarkOf(key);
+    const racing = open({ afterAuthorizingWrite: () => open().grants.revokeGrant({ ...key, grantId: gid, revocationEpoch: 2 }) });
+    await expect(racing.grants.update({ ...key, update: later(5) })).rejects.toThrow(/paused \(its authority expired\)/);
+    expect(await watermarkOf(key)).toBe(before);
+    expect(await open().grants.grant(key)).toMatchObject({ state: "revoked", revocationEpoch: 2 });
+    expect((await queryOf(key)).binding).toMatchObject({ lifecycle: "paused", pauseReason: "authority-expired" });
   });
 
   it("never lets a lower or revoked epoch replace a grant", async () => {
@@ -378,7 +394,18 @@ describe("durable-grant maintenance", () => {
     expect(await watermarkOf(key)).toBe(iso(5));
   });
 
-  it("stops updates when consent is revoked, or the authority expires, even with a live grant", async () => {
+  it("stops updates when the binding's own authority expires, even with a live grant", async () => {
+    const { key } = await activate("durable-grant", { authorityExpiresAt: iso(10) });
+    await install(key);
+    const before = await watermarkOf(key);
+    clock = new Date(iso(10));
+    expect(await open().grants.grant(key)).toMatchObject({ state: "active" });
+    await expect(open().grants.update({ ...key, update: later(11) })).rejects.toThrow(/its authority expired/);
+    expect(await watermarkOf(key)).toBe(before);
+    expect((await queryOf(key)).binding).toMatchObject({ lifecycle: "paused", pauseReason: "authority-expired" });
+  });
+
+  it("stops updates when consent is revoked, even with a live grant", async () => {
     const { key, binding } = await activate();
     await install(key);
     const o = open();
@@ -394,6 +421,170 @@ describe("durable-grant maintenance", () => {
     expect(Object.getPrototypeOf(g)).toBe(Object.prototype);
     const again = await open().grants.grant(key);
     expect(again).not.toBe(g);
+  });
+
+  describe("forgetting history that a grant maintains", () => {
+    const historyOnly = { registry: false, cache: false, history: true };
+    const forgetter = (hooks?: ForgetHooks, journalStore?: RecordStore) => createWorkspaceForgetter({
+      root: home, now: () => clock, authorize: () => true,
+      ...(hooks === undefined ? {} : { hooks }), ...(journalStore === undefined ? {} : { journalStore }),
+    });
+    const planOf = async (select = historyOnly) => {
+      const r = await forgetter().plan({ workspaceId: ws, incarnationId: generateTypedId("incarnation"), select });
+      if (r.status !== "planned") throw new Error(`not planned: ${JSON.stringify(r)}`);
+      return r.plan;
+    };
+    const revoke = (key: { workspaceId: string; historyBindingId: string }, revocationEpoch = 2) =>
+      open().grants.revokeGrant({ ...key, grantId: gid, revocationEpoch });
+    const refusal = async () => forgetter().plan({ workspaceId: ws, incarnationId: generateTypedId("incarnation"), select: historyOnly });
+
+    it("refuses while the grant is not revoked, live or expired", async () => {
+      const { key } = await activate();
+      await install(key, { expiresAt: iso(10) });
+      const blocked = { status: "blocked", reason: "GRANT_NOT_REVOKED", targets: [`history/${key.historyBindingId}/grant`] };
+      expect(await refusal()).toEqual(blocked);
+      clock = new Date(iso(11));
+      await open().grants.enforce(key);
+      expect(await refusal()).toEqual(blocked);
+      // Other categories do not need the grant revoked, and name it as retained.
+      const other = createWorkspaceForgetter({ root: home, now: () => clock, authorize: () => true });
+      const store = createRecordStore({ root: home });
+      const viewId = generateTypedId("view");
+      await store.write(`workspaces/${ws}/views/${viewId}.json`, { workspaceId: ws, viewId }, { expectedGeneration: 0 });
+      const r = await other.plan({ workspaceId: ws, incarnationId: generateTypedId("incarnation"), select: { registry: true, cache: false, history: false } });
+      if (r.status !== "planned") throw new Error(JSON.stringify(r));
+      expect(r.plan.effects.retainedArtifacts).toContain(`history/${key.historyBindingId}/grant`);
+    });
+
+    it("refuses when a grant record cannot be read", async () => {
+      const { key } = await activate();
+      plant(grantFile(key.historyBindingId), "{not json");
+      expect(await refusal()).toEqual({ status: "blocked", reason: "STATE_UNREADABLE", targets: [`history/${key.historyBindingId}/grant`] });
+    });
+
+    it("keeps and discloses a revoked grant, so tracking again needs a newer epoch", async () => {
+      const { key } = await activate();
+      await install(key);
+      await revoke(key);
+      const p = await planOf();
+      expect(p.effects.targets).not.toContain(`history/${key.historyBindingId}/grant`);
+      expect(p.effects.retainedArtifacts).toContain(`history/${key.historyBindingId}/grant`);
+      expect(p.residualRecords).toContainEqual({ kind: "maintenance-grant", retentionDays: 0, containsAbsolutePaths: false });
+      expect(p.residualRecords.map((r) => r.kind)).not.toContain("unrecognized-record");
+      expect(await forgetter().commit({ plan: p, idempotencyKey: "f" })).toMatchObject({ status: "committed" });
+      expect(await open().bindings.query(key)).toEqual({ status: "absent" });
+
+      await activate("durable-grant", { historyBindingId: key.historyBindingId });
+      expect(await codeOf(open().grants.update({ ...key, update: later(5) }))).toBe("GRANT_REVOKED");
+      expect(await codeOf(install(key, { revocationEpoch: 2 }))).toBe("STALE_EPOCH");
+      expect(await codeOf(install(key, { revocationEpoch: 3 }))).toBe("none");
+    });
+
+    it("refuses the commit when a grant was installed after the plan", async () => {
+      const { key } = await activate();
+      await install(key);
+      await revoke(key);
+      const p = await planOf();
+      await install(key, { revocationEpoch: 3 });
+      expect(await forgetter().commit({ plan: p, idempotencyKey: "f" }))
+        .toEqual({ status: "refused", reason: "OPERATION_PLAN_STALE", changed: ["grant:not-revoked"] });
+      expect((await queryOf(key)).status).toBe("readable");
+    });
+
+    it("keeps an install out from the commit's check through the last deletion", async () => {
+      const { key } = await activate();
+      await install(key);
+      await revoke(key);
+      const p = await planOf();
+      const seen: string[] = [];
+      const f = forgetter({ beforeFenceBump: async () => { seen.push(await renewDuring(key, 3)); }, beforeRemove: async () => { seen.push(await renewDuring(key, 3)); } });
+      expect(await f.commit({ plan: p, idempotencyKey: "f" })).toMatchObject({ status: "committed" });
+      expect(seen).toEqual(["waiting", ...p.effects.targets.map(() => "waiting")]);
+      expect(await codeOf(install(key, { revocationEpoch: 3 }))).toBe("NOT_REGISTERED");
+      expect(await open().grants.grant(key)).toMatchObject({ state: "revoked" });
+    });
+
+    it("does not finish a crashed forget once a grant was installed again", async () => {
+      const { key } = await activate();
+      await install(key);
+      await revoke(key);
+      const p = await planOf();
+      const base = createRecordStore({ root: home });
+      let writes = 0;
+      const crashing: RecordStore = {
+        ...base,
+        read: base.read.bind(base),
+        write: (r, data, opts) => {
+          writes += 1;
+          return writes >= 2 ? Promise.reject(new Error("simulated crash")) : base.write(r, data, opts);
+        },
+      };
+      await expect(forgetter({ afterFenceBump: () => { throw new Error("simulated crash"); } }, crashing).commit({ plan: p, idempotencyKey: "f" })).rejects.toThrow("simulated crash");
+      await install(key, { revocationEpoch: 3 });
+      expect((await forgetter().reconcile()).quarantined).toHaveLength(1);
+      expect((await queryOf(key)).status).toBe("readable");
+    });
+
+    for (const [name, act] of [
+      ["an enforce", async (key: { workspaceId: string; historyBindingId: string }) => { await open().grants.enforce(key); }],
+      ["a repeated revoke", (key: { workspaceId: string; historyBindingId: string }) => revoke(key)],
+    ] as const) {
+      it(`never leaves a paused binding without its claim when ${name} lands during the deletion`, async () => {
+        const { key, binding } = await activate();
+        await install(key);
+        // An interrupted revocation leaves the binding active; exclusion lets forget plan it.
+        const crashing = open({ afterRevokeRecorded: () => Promise.reject(new Error("crash")) });
+        await expect(crashing.grants.revokeGrant({ ...key, grantId: gid, revocationEpoch: 2 })).rejects.toThrow("crash");
+        const repos = createRecordRepositories(createRecordStore({ root: home }));
+        await repos.exclusions.exclude(ws);
+        const target = `history/${key.historyBindingId}/binding`;
+        const claim = `history/${key.historyBindingId}/claim/${binding.historyStoreId}`;
+        const f = forgetter({ beforeRemove: async (t) => { if (t === `history/${key.historyBindingId}/maintenance`) await act(key); } });
+        expect(await f.commit({ plan: await planOf(), idempotencyKey: "f" })).toMatchObject({ status: "partial", failed: [target, claim] });
+        expect((await queryOf(key)).binding.lifecycle).toBe("paused");
+        expect(await open().bindings.storeOwner(binding.historyStoreId)).toEqual({ status: "bound", ...key });
+        // A fresh plan finishes the job.
+        expect(await forgetter().commit({ plan: await planOf(), idempotencyKey: "f2" })).toMatchObject({ status: "committed" });
+        expect(await open().bindings.storeOwner(binding.historyStoreId)).toEqual({ status: "free" });
+      });
+    }
+  });
+
+  describe("a resume that crashed after writing the binding active", () => {
+    async function crashedResume(expiresAt: string) {
+      const { key } = await activate();
+      await install(key, { expiresAt });
+      await open().pr.pause(key);
+      const { bindingGeneration } = await open().pr.status(key);
+      await open().bindings.resume(key);
+      const operationId = operationIdFor("crashed");
+      await createRecordStore({ root: home }).write(`journal/${operationId}.json`, {
+        operationId, idempotencyKey: "crashed", planId: "op_x", planDigest: "d",
+        fence: { resource: `history-binding/${ws}/${key.historyBindingId}`, generation: bindingGeneration },
+        subject: { operation: "resume", historyBindingId: key.historyBindingId }, state: "prepared", attempts: 1,
+      }, { expectedGeneration: 0 });
+      return { key, operationId };
+    }
+
+    it("is recovered as committed while the grant is live", async () => {
+      const { key, operationId } = await crashedResume(iso(60));
+      expect(await open().pr.reconcile()).toMatchObject({ committed: [operationId], aborted: [], quarantined: [] });
+      expect((await queryOf(key)).binding.lifecycle).toBe("active");
+    });
+
+    it("is not recovered as committed once the grant lapsed: the binding is paused", async () => {
+      const { key, operationId } = await crashedResume(iso(10));
+      clock = new Date(iso(10));
+      expect(await open().pr.reconcile()).toMatchObject({ committed: [], aborted: [operationId], quarantined: [] });
+      expect((await queryOf(key)).binding).toMatchObject({ lifecycle: "paused", pauseReason: "authority-expired" });
+    });
+
+    it.skipIf(process.platform === "win32")("pauses the binding when the grant cannot be read", async () => {
+      const { key, operationId } = await crashedResume(iso(60));
+      fs.chmodSync(grantFile(key.historyBindingId), 0o644);
+      expect(await open().activation.reconcile()).toMatchObject({ committed: [], quarantined: [operationId] });
+      expect((await queryOf(key)).binding).toMatchObject({ lifecycle: "paused", pauseReason: "authority-expired" });
+    });
   });
 
   describe("a grant that fails verification after resume wrote the binding", () => {
