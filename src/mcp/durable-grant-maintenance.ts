@@ -1,6 +1,5 @@
 // G6.7 durable-grant maintenance. See docs/design/SURFACE_g6-7-durable-grant-maintenance.md.
 
-import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
 import { isMaintenanceRegistration, maintenanceRegistrationPath } from "./activation.js";
 import { createConsentAuthority } from "./consent-authority.js";
 import { createExclusionPolicy, type ExclusionDenialCode } from "./exclusion-policy.js";
@@ -12,8 +11,13 @@ import {
   type HistoryUpdate,
   type HistoryWatermark,
 } from "./history-binding.js";
-import { createRecordRepositories } from "./record-repositories.js";
-import { RecordGenerationConflictError, RecordQuarantinedError, createRecordStore, type RecordStore } from "./record-store.js";
+import {
+  GRANT_ID, grantPath, guardFor, isEpoch, isExpired, isIso, isObject, isTyped, withGrantLock, type GrantKey, type GrantRecord,
+} from "./durable-grant-record.js";
+import { createRecordRepositories, exclusionPostureLockPath } from "./record-repositories.js";
+import { RecordGenerationConflictError, RecordQuarantinedError, createRecordStore } from "./record-store.js";
+
+export type { GrantKey } from "./durable-grant-record.js";
 
 export type DurableGrantErrorCode =
   | "NOT_REGISTERED" | "WRONG_MODE" | "QUARANTINED" | "BINDING_ABSENT" | "NO_GRANT" | "GRANT_MISMATCH"
@@ -27,7 +31,6 @@ export class DurableGrantError extends Error {
   }
 }
 
-export interface GrantKey { readonly workspaceId: string; readonly historyBindingId: string }
 export interface InstallGrantInput extends GrantKey {
   readonly grantId: string;
   readonly expiresAt: string;
@@ -81,43 +84,7 @@ export interface DurableGrantOptions {
   readonly lockWaitMs?: number;
 }
 
-interface GrantRecord {
-  readonly schemaVersion: 1;
-  readonly workspaceId: string;
-  readonly historyBindingId: string;
-  readonly grantId: string;
-  readonly state: "active" | "revoked";
-  readonly expiresAt: string;
-  readonly revocationEpoch: number;
-  readonly sequence: number;
-}
-
 const RETRIES = 50;
-const GRANT_ID = /^[a-z][a-z0-9_]{2,127}$/;
-const KEYS = ["schemaVersion", "workspaceId", "historyBindingId", "grantId", "state", "expiresAt", "revocationEpoch", "sequence"];
-
-function isObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-function isTyped(v: unknown, kind: IdKind): v is string {
-  if (typeof v !== "string") return false;
-  try { decodeTypedId(v, kind); return true; } catch { return false; }
-}
-function isIso(v: unknown): v is string {
-  return typeof v === "string" && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v;
-}
-function isEpoch(v: unknown): v is number {
-  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
-}
-function isGrantRecord(v: unknown): v is GrantRecord {
-  return isObject(v) && Object.keys(v).every((k) => KEYS.includes(k))
-    && v["schemaVersion"] === 1 && isTyped(v["workspaceId"], "workspace") && isTyped(v["historyBindingId"], "historyBinding")
-    && typeof v["grantId"] === "string" && GRANT_ID.test(v["grantId"])
-    && (v["state"] === "active" || v["state"] === "revoked")
-    && isIso(v["expiresAt"]) && isEpoch(v["revocationEpoch"])
-    && typeof v["sequence"] === "number" && Number.isSafeInteger(v["sequence"]) && v["sequence"] >= 0;
-}
-
 function ownValue(input: unknown, field: string): unknown {
   return isObject(input) && Object.hasOwn(input, field) ? input[field] : undefined;
 }
@@ -202,28 +169,6 @@ function parseUpdate(input: unknown): HistoryUpdate {
   return { watermark, coverage };
 }
 
-const grantPath = (k: GrantKey): string => `workspaces/${k.workspaceId}/maintenance-grants/${k.historyBindingId}.json`;
-const isExpired = (r: GrantRecord, now: () => Date): boolean => Date.parse(r.expiresAt) <= now().getTime();
-
-function guardFor(k: GrantKey): (v: unknown) => v is GrantRecord {
-  return (v: unknown): v is GrantRecord => isGrantRecord(v) && v.workspaceId === k.workspaceId && v.historyBindingId === k.historyBindingId;
-}
-
-/**
- * Serializes replacing a binding's grant with every pause that follows from its lapse or
- * revocation, so a late pause never lands on a binding whose grant was renewed meanwhile.
- * Not reentrant. Lock order: this lock, then any record lock.
- */
-export function withGrantLock<T>(store: RecordStore, k: GrantKey, body: () => Promise<T>): Promise<T> {
-  return store.withLock(`workspaces/${k.workspaceId}/maintenance-grant-locks/${k.historyBindingId}.json`, body);
-}
-
-/** Whether a live, active grant is recorded for the binding; the read never moves anything. */
-export async function hasLiveGrant(store: RecordStore, k: GrantKey, now: () => Date): Promise<boolean> {
-  const read = await store.read(grantPath(k), guardFor(k), { failClosedOnQuarantine: true, quarantine: false });
-  return read.status === "ok" && read.data.state === "active" && !isExpired(read.data, now);
-}
-
 export function createDurableGrantMaintenance(options: DurableGrantOptions): DurableGrantMaintenance {
   const { now } = options;
   const store = createRecordStore({ root: options.root, lockWaitMs: options.lockWaitMs });
@@ -294,12 +239,16 @@ export function createDurableGrantMaintenance(options: DurableGrantOptions): Dur
     const revocationEpoch = parseEpoch(input);
     const expiresAt = ownValue(input, "expiresAt");
     if (!isIso(expiresAt) || Date.parse(expiresAt) <= now().getTime()) throw new Error("Invalid expiresAt: must be a future ISO time");
-    await requireNotExcluded(k);
-    await requireDurableGrant(k);
-    const queried = await bindings.query(k);
-    if (queried.status === "quarantined") throw quarantined("History binding");
-    if (queried.status === "absent") throw new DurableGrantError("BINDING_ABSENT", "History binding does not exist");
-    await withGrantLock(store, k, () => recordGrant(k, { grantId, expiresAt, revocationEpoch }));
+    // Forget holds the posture lock while it checks that no grant is live and deletes the binding,
+    // so a grant lands wholly before that check or finds the binding gone.
+    await store.withLock(exclusionPostureLockPath(k.workspaceId), async () => {
+      await requireNotExcluded(k);
+      await requireDurableGrant(k);
+      const queried = await bindings.query(k);
+      if (queried.status === "quarantined") throw quarantined("History binding");
+      if (queried.status === "absent") throw new DurableGrantError("BINDING_ABSENT", "History binding does not exist");
+      await withGrantLock(store, k, () => recordGrant(k, { grantId, expiresAt, revocationEpoch }));
+    });
   }
 
   /** Call under the grant lock. Other writers (an authorizing update) still race it, so it stays a compare-and-set. */

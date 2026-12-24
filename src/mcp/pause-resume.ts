@@ -16,7 +16,7 @@ import {
 import { createMutationJournal, type MutationJournal } from "./mutation-journal.js";
 import { createRecordRepositories } from "./record-repositories.js";
 import { createRecordStore } from "./record-store.js";
-import { hasLiveGrant, withGrantLock } from "./durable-grant-maintenance.js";
+import { hasLiveGrant, withGrantLock } from "./durable-grant-record.js";
 
 export interface BindingKey {
   readonly workspaceId: string;
