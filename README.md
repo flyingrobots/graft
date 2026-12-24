@@ -124,7 +124,7 @@ Every command supports `--json` for scripting.
 * **Repo-local (`graft serve`)**: Zero setup for single-repo sessions; the current working directory is the workspace.
 * **Daemon-backed (`graft serve --runtime daemon`)**: One persistent local daemon across worktrees and repos. Pass `cwd` on routed tools (`safe_read`, `code_show`, `graft_diff`, etc.) to target any worktree without rebinding, or manage persistent background indexers with `monitor_start`.
 
-See [docs/SETUP.md](https://www.google.com/search?q=./docs/SETUP.md) for Claude Code, Cursor, Codex, and Continue setup.
+See [docs/SETUP.md](./docs/SETUP.md) for Claude Code, Cursor, Codex, and Continue setup.
 
 ### 3. Programmatic TypeScript API
 
@@ -149,13 +149,13 @@ const bundle = createProjectionBundle("src/app.tsx", liveBufferText, {
 
 ```
 
-Browser-only buffer projections are available via `@flyingrobots/graft/browser` (with no Node-only imports), and pluggable projection providers (e.g., prose and compiler IR bridges) are supported via `createProjectionProviderRegistry` — see [docs/public-api.md](https://www.google.com/search?q=./docs/public-api.md).
+Browser-only buffer projections are available via `@flyingrobots/graft/browser` (with no Node-only imports), and pluggable projection providers (e.g., prose and compiler IR bridges) are supported via `createProjectionProviderRegistry` — see [docs/public-api.md](./docs/public-api.md).
 
 ---
 
 ## Documentation
 
-* **Getting Started:** [Guide](https://www.google.com/search?q=./GUIDE.md) · [Editor & MCP Setup](https://www.google.com/search?q=./docs/SETUP.md) · [CLI Reference](https://www.google.com/search?q=./docs/CLI.md) · [MCP Reference](https://www.google.com/search?q=./docs/MCP.md)
-* **Deep Dives:** [Technical Teardown](https://www.google.com/search?q=./docs/TECHNICAL_TEARDOWN.md) · [Architecture](https://www.google.com/search?q=./ARCHITECTURE.md) · [Advanced Guide](https://www.google.com/search?q=./ADVANCED_GUIDE.md) · [Public API Contract](https://www.google.com/search?q=./docs/public-api.md) · [Capability Matrix](https://www.google.com/search?q=./docs/three-surface-capability-matrix.md)
-* **Security & Provenance:** [Security Model](https://www.google.com/search?q=./docs/strategy/security-model.md) · [Causal Provenance](https://www.google.com/search?q=./docs/strategy/causal-provenance.md)
-* **Contributing:** [GitHub Issues](https://github.com/flyingrobots/graft/issues) · [Method](https://www.google.com/search?q=./METHOD.md) · [Vision](https://www.google.com/search?q=./docs/VISION.md)
+* **Getting Started:** [Guide](./GUIDE.md) · [Editor & MCP Setup](./docs/SETUP.md) · [CLI Reference](./docs/CLI.md) · [MCP Reference](./docs/MCP.md)
+* **Deep Dives:** [Technical Teardown](./docs/TECHNICAL_TEARDOWN.md) · [Architecture](./ARCHITECTURE.md) · [Advanced Guide](./ADVANCED_GUIDE.md) · [Public API Contract](./docs/public-api.md) · [Capability Matrix](./docs/three-surface-capability-matrix.md)
+* **Security & Provenance:** [Security Model](./docs/strategy/security-model.md) · [Causal Provenance](./docs/strategy/causal-provenance.md)
+* **Contributing:** [GitHub Issues](https://github.com/flyingrobots/graft/issues) · [Method](./METHOD.md) · [Vision](./docs/VISION.md)
