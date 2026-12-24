@@ -35,6 +35,12 @@ export interface RecordStoreOptions {
   readonly hooks?: RecordStoreHooks | undefined;
 }
 
+/** Passed to a `withLock` body, which may outlive the lock: the lock goes stale after `staleLockMs`. */
+export interface LockHold {
+  /** Confirm the lock is still held and make it fresh again; false means it is lost and the body must stop. */
+  renew(): Promise<boolean>;
+}
+
 export interface RecordStore {
   /**
    * With `failClosedOnQuarantine`, a missing record that has a quarantine sibling
@@ -59,9 +65,20 @@ export interface RecordStore {
   /**
    * Delete a record under its lock if it is at `expectedGeneration` (0 means "expected absent").
    * The generation restarts at 1 if the record is written again, so only restore-style
-   * callers that own the record's lifecycle should remove.
+   * callers that own the record's lifecycle should remove. With `expectedDigest` the
+   * record's `recordDigest` must also match under the lock, so a record recreated at
+   * the same generation with other data is refused, not deleted. An invalid record is
+   * then refused in place; without a digest it is quarantined, as on any other write.
    */
-  remove(relPath: string, options: { readonly expectedGeneration: number }): Promise<{ readonly status: "removed" | "absent" }>;
+  remove(
+    relPath: string,
+    options: { readonly expectedGeneration: number; readonly expectedDigest?: string | undefined },
+  ): Promise<{ readonly status: "removed" | "absent" }>;
+  /**
+   * Run `body` while holding the owner-token lock of `relPath` (the same lock its
+   * writes take). Not reentrant: `body` must not write `relPath` itself.
+   */
+  withLock<R>(relPath: string, body: (hold: LockHold) => Promise<R>): Promise<R>;
   /** Move a record aside under its lock, keeping the bytes. Absent records report absent. */
   quarantine(relPath: string, reason: string): Promise<RecordReadResult<never>>;
 }
@@ -85,6 +102,19 @@ export class RecordGenerationConflictError extends Error {
     );
     this.name = "RecordGenerationConflictError";
   }
+}
+
+/** A guarded remove found the record at the expected generation but holding other data. */
+export class RecordDigestConflictError extends Error {
+  public constructor(public readonly relPath: string) {
+    super(`Record digest conflict for ${relPath}: the record holds other data`);
+    this.name = "RecordDigestConflictError";
+  }
+}
+
+/** Content digest of a record's data, as `read` returns it; stable for unchanged bytes. */
+export function recordDigest(data: unknown): string {
+  return crypto.createHash("sha256").update(JSON.stringify({ data })).digest("hex");
 }
 
 function hasErrorCode(error: unknown, code: string): boolean {
@@ -116,6 +146,30 @@ async function ensurePrivateDir(dir: string): Promise<void> {
   if (process.platform !== "win32") {
     await fsp.chmod(dir, PRIVATE_DIR_MODE);
   }
+}
+
+/**
+ * Whether the directory `parts` below `root` exists. Every component is checked, the root
+ * included, so nothing is read, listed or deleted through a symlinked directory. A path can
+ * still be swapped after the check: Node has no openat-style calls to close that gap.
+ */
+export async function managedDirectoryExists(root: string, parts: readonly string[]): Promise<boolean> {
+  let current = root;
+  for (const part of ["", ...parts]) {
+    current = path.join(current, part);
+    let stat;
+    try {
+      stat = await fsp.lstat(current);
+    } catch (error: unknown) {
+      if (hasErrorCode(error, "ENOENT")) return false;
+      throw error;
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error(`Refusing to use unsafe record storage directory: ${current}`);
+    }
+    assertOwned(stat, current);
+  }
+  return true;
 }
 
 async function fsyncDirectory(dir: string): Promise<void> {
@@ -226,11 +280,11 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
     beforeTakeover: () => options.hooks?.beforeTakeover?.(),
   });
 
-  async function withLock<R>(file: string, body: () => Promise<R>): Promise<R> {
+  async function withLock<R>(file: string, body: (hold: LockHold) => Promise<R>): Promise<R> {
     const lockPath = `${file}.lock`;
     const token = await lock.acquire(lockPath);
     try {
-      return await body();
+      return await body({ renew: () => lock.renew(lockPath, token) });
     } finally {
       // Only remove the lock if it is still ours; a takeover after staleLockMs
       // must not be undone by the slow original holder.
@@ -267,7 +321,9 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
       guard: (value: unknown) => value is T,
       readOptions?: RecordReadOptions,
     ): Promise<RecordReadResult<T>> {
-      const { file } = resolveRecord(relPath);
+      const { file, parts } = resolveRecord(relPath);
+      // Nothing under an absent directory, a quarantine sibling included, can exist.
+      if (!(await managedDirectoryExists(root, parts.slice(0, -1)))) return { status: "absent" };
       const settle = async (result: RecordReadResult<T>): Promise<RecordReadResult<T>> => {
         if (result.status !== "absent" || readOptions?.failClosedOnQuarantine !== true) return result;
         const sibling = await quarantineSibling(file);
@@ -287,12 +343,20 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
       }));
     },
 
+    async withLock(relPath, body) {
+      const { file, parts } = resolveRecord(relPath);
+      await ensureParents(file, parts);
+      return withLock(file, body);
+    },
+
     async findQuarantine(relPath) {
-      return quarantineSibling(resolveRecord(relPath).file);
+      const { file, parts } = resolveRecord(relPath);
+      return (await managedDirectoryExists(root, parts.slice(0, -1))) ? quarantineSibling(file) : undefined;
     },
 
     async listNames(relDir: string): Promise<readonly string[]> {
-      const { file } = resolveRecord(relDir);
+      const { file, parts } = resolveRecord(relDir);
+      if (!(await managedDirectoryExists(root, parts))) return [];
       try {
         return await fsp.readdir(file);
       } catch (error: unknown) {
@@ -302,7 +366,8 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
     },
 
     async quarantine(relPath: string, reason: string): Promise<RecordReadResult<never>> {
-      const { file } = resolveRecord(relPath);
+      const { file, parts } = resolveRecord(relPath);
+      await managedDirectoryExists(root, parts.slice(0, -1));
       try {
         await fsp.lstat(file);
       } catch (error: unknown) {
@@ -312,8 +377,9 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
       return withLock(file, () => quarantine(file, reason));
     },
 
-    async remove(relPath, { expectedGeneration }) {
-      const { file } = resolveRecord(relPath);
+    async remove(relPath, { expectedGeneration, expectedDigest }) {
+      const { file, parts } = resolveRecord(relPath);
+      await managedDirectoryExists(root, parts.slice(0, -1));
       try {
         await fsp.lstat(file);
       } catch (error: unknown) {
@@ -324,8 +390,12 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
         throw error;
       }
       return withLock(file, async () => {
+        // The lock may have been waited for, so the directories are checked again.
+        await managedDirectoryExists(root, parts.slice(0, -1));
         let current = await inspect(file, (_value): _value is unknown => true);
         if (current.status === "invalid") {
+          // These are not the reviewed bytes, so a digest-guarded caller may not move them either.
+          if (expectedDigest !== undefined) throw new RecordDigestConflictError(relPath);
           await quarantine(file, current.reason);
           current = { status: "absent" };
         }
@@ -334,6 +404,9 @@ export function createRecordStore(options: RecordStoreOptions): RecordStore {
           throw new RecordGenerationConflictError(relPath, expectedGeneration, actual);
         }
         if (current.status === "absent") return { status: "absent" as const };
+        if (expectedDigest !== undefined && recordDigest(current.data) !== expectedDigest) {
+          throw new RecordDigestConflictError(relPath);
+        }
         await fsp.rm(file);
         await fsyncDirectory(path.dirname(file));
         return { status: "removed" as const };

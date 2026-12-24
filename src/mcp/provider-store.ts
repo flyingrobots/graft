@@ -91,7 +91,8 @@ function manifestOf(input: ProviderStoreInput): Manifest {
   };
 }
 
-function manifestGuard(ref: ProviderStoreRef): (v: unknown) => v is Manifest {
+/** Accepts exactly the manifests this store reads for the binding. */
+export function manifestGuard(ref: ProviderStoreRef): (v: unknown) => v is Manifest {
   return (v): v is Manifest => isObject(v)
     && hasOnly(v, ["schemaVersion", "historyStoreId", "historyBindingId", "workspaceId", "provider", "state"])
     && v["schemaVersion"] === 1 && v["state"] === "initialized"

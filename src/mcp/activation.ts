@@ -234,5 +234,5 @@ export function createActivationService(options: { readonly root: string; readon
     return { binding, maintenance, maintaining };
   }
 
-  return { activate, reconcile: () => journal.reconcile(probe), status };
+  return { activate, reconcile: () => journal.reconcile(probe, { owns: (resource) => resource.startsWith("history-binding/") }), status };
 }

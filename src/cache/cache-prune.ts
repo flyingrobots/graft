@@ -27,6 +27,7 @@ const ARTIFACT_QUARANTINE = /^(art_[0-9a-f]{32})\.json\.quarantine\./;
 const ARTIFACT_ID = /^art_[0-9a-f]{32}$/;
 const TARGET = /^cache\/(outlines|documents|maps)\/(art_[0-9a-f]{32})$/;
 const FENCE_RESOURCE = /^workspaces\/([^/]+)\/incarnations\/([^/]+)\/cache\/prune-fence\.json$/;
+const ownsFence = (resource: string): boolean => resource.endsWith("/cache/prune-fence.json");
 const KEY_PREFIX = "cache-prune/";
 
 export interface PruneHooks {
@@ -403,7 +404,7 @@ export function createCachePruner(options: CachePrunerOptions): CachePruner {
           await removeExact(targetPath(workspaceId, incarnationId, target), gen);
         }
         return { outcome: "applied", result: { deleted: [...targets], failed: [] } };
-      });
+      }, { owns: ownsFence });
     },
   };
 }

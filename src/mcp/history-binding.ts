@@ -76,14 +76,14 @@ export class HistoryStoreBoundError extends Error {
   }
 }
 
-interface StoreClaim extends JsonObject {
+export interface StoreClaim extends JsonObject {
   readonly historyStoreId: string;
   readonly historyBindingId: string;
   readonly workspaceId: string;
   readonly state: "claimed" | "released";
 }
 
-function isClaim(v: unknown): v is StoreClaim {
+export function isClaim(v: unknown): v is StoreClaim {
   return isObject(v) && isTyped(v["historyStoreId"], "historyStore") && isTyped(v["historyBindingId"], "historyBinding")
     && isTyped(v["workspaceId"], "workspace") && (v["state"] === "claimed" || v["state"] === "released");
 }
@@ -367,36 +367,41 @@ export function createHistoryBindingService(
         workspaceId: input.workspaceId,
         state: "claimed",
       };
-      // Claim the physical store first; the create/CAS write lets exactly one claimer win.
-      let fresh: number | undefined;
-      for (let attempt = 0; fresh === undefined; attempt += 1) {
-        if (attempt >= RETRIES) throw new Error("History store claim is too contended");
-        const current = await claims.get(storeKey);
-        if (current.status === "quarantined") throw new Error(`History store claim is quarantined: ${current.reason}`);
-        try {
-          if (current.status === "absent") {
-            fresh = (await claims.create(storeKey, claim)).generation;
-          } else if (current.data.state === "released") {
-            fresh = (await claims.update(storeKey, claim, current.generation)).generation;
-          } else if (current.data.historyBindingId === input.historyBindingId
-            && current.data.workspaceId === input.workspaceId) {
-            break; // our own claim from an interrupted activation: finish it
-          } else {
-            throw new HistoryStoreBoundError(input.historyStoreId, current.data.historyBindingId);
+      await repos.withHistoryStoreLock(storeKey, async (hold) => {
+        // Claim the physical store first; the create/CAS write lets exactly one claimer win.
+        let fresh: number | undefined;
+        for (let attempt = 0; fresh === undefined; attempt += 1) {
+          if (attempt >= RETRIES) throw new Error("History store claim is too contended");
+          const current = await claims.get(storeKey);
+          if (current.status === "quarantined") throw new Error(`History store claim is quarantined: ${current.reason}`);
+          try {
+            if (current.status === "absent") {
+              fresh = (await claims.create(storeKey, claim)).generation;
+            } else if (current.data.state === "released") {
+              fresh = (await claims.update(storeKey, claim, current.generation)).generation;
+            } else if (current.data.historyBindingId === input.historyBindingId
+              && current.data.workspaceId === input.workspaceId) {
+              break; // our own claim from an interrupted activation: finish it
+            } else {
+              throw new HistoryStoreBoundError(input.historyStoreId, current.data.historyBindingId);
+            }
+          } catch (error: unknown) {
+            if (!(error instanceof RecordGenerationConflictError)) throw error;
           }
+        }
+        // A forget may have taken a stale lock over and removed the claim. The claim is not released
+        // here: a retry that took the lock over may be relying on it.
+        if (!(await hold.renew())) throw new Error("History store lock was lost; refusing to create the binding");
+        const record: HistoryBinding = { ...input, schemaVersion: 1, lifecycle: "active", availability: "readable" };
+        try {
+          await repo.create(key, strip(record));
         } catch (error: unknown) {
-          if (!(error instanceof RecordGenerationConflictError)) throw error;
+          if (fresh !== undefined && !(await bindingHoldsStore(key, input.historyStoreId))) {
+            await release(storeKey, claim, fresh);
+          }
+          throw error;
         }
-      }
-      const record: HistoryBinding = { ...input, schemaVersion: 1, lifecycle: "active", availability: "readable" };
-      try {
-        await repo.create(key, strip(record));
-      } catch (error: unknown) {
-        if (fresh !== undefined && !(await bindingHoldsStore(key, input.historyStoreId))) {
-          await release(storeKey, claim, fresh);
-        }
-        throw error;
-      }
+      });
       // Fence: a revoke may have landed between the check and the write above.
       await fenceConsent(key, input.consentAuthorityRecordId, input);
     },

@@ -1,5 +1,5 @@
 import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
-import type { RecordReadResult, RecordStore } from "./record-store.js";
+import type { LockHold, RecordReadResult, RecordStore } from "./record-store.js";
 import { RecordGenerationConflictError, RecordQuarantinedError } from "./record-store.js";
 
 const FREE_ID = /^[a-z][a-z0-9_]{2,127}$/;
@@ -93,6 +93,8 @@ export interface RecordRepositories {
   historyBindingIds(workspaceId: string): Promise<{ readonly ids: readonly string[]; readonly quarantined: readonly string[] }>;
   /** Global one-owner claims on physical history stores, keyed by store ID alone. */
   readonly historyStoreClaims: MutableRepository<HistoryStoreKey, JsonObject>;
+  /** Run `body` holding the store's lifecycle lock. Not reentrant. */
+  withHistoryStoreLock<R>(key: HistoryStoreKey, body: (hold: LockHold) => Promise<R>): Promise<R>;
   /** Maintenance registrations (G6.5), one per history binding; inert unless the binding is active. */
   readonly maintenanceRegistrations: MutableRepository<MaintenanceKey, JsonObject>;
   readonly observations: MutableRepository<ObservationKey, JsonObject>;
@@ -122,6 +124,26 @@ export class ExclusionRegistryQuarantinedError extends Error {
 }
 
 const EXCLUSION_PATH = "exclusions/workspaces.json";
+
+/**
+ * The per-workspace posture lock. Exclusion changes for a workspace and forget's
+ * posture recheck and deletions hold it, so an include cannot take effect while a
+ * forget that reviewed the excluded posture is deleting. Lock order: this lock,
+ * then any record lock; never the reverse.
+ */
+export function exclusionPostureLockPath(workspaceId: string): string {
+  return `exclusions/posture/${typedId("workspace", workspaceId)}.json`;
+}
+
+/**
+ * Lifecycle lock of one physical history store. Activation holds it from claiming the store
+ * through creating the binding, and forget from checking that no binding uses the store through
+ * removing the claim, so a binding never exists without its claim. Lock order: the posture
+ * lock, then this lock, then any record lock.
+ */
+function historyStoreLockPath(historyStoreId: string): string {
+  return `history-store-locks/${typedId("historyStore", historyStoreId)}.json`;
+}
 const EXCLUSION_RETRIES = 50;
 
 function isExclusionRegistry(value: unknown): value is ExclusionRegistry {
@@ -237,6 +259,7 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
       path: (k) => `history-stores/${typedId("historyStore", k.historyStoreId)}.json`,
       identity: (k) => ({ historyStoreId: k.historyStoreId }),
     }),
+    withHistoryStoreLock: (k, body) => store.withLock(historyStoreLockPath(k.historyStoreId), body),
     maintenanceRegistrations: build<MaintenanceKey, JsonObject>(store, {
       path: (k) =>
         `workspaces/${typedId("workspace", k.workspaceId)}/maintenance/${typedId("historyBinding", k.historyBindingId)}.json`,
@@ -270,8 +293,8 @@ export function createRecordRepositories(store: RecordStore): RecordRepositories
           ...(options?.quarantine === undefined ? {} : { quarantine: options.quarantine }),
         });
       },
-      exclude: (id, options) => changeExclusions(id, true, options),
-      include: (id, options) => changeExclusions(id, false, options),
+      exclude: async (id, options) => store.withLock(exclusionPostureLockPath(id), () => changeExclusions(id, true, options)),
+      include: async (id, options) => store.withLock(exclusionPostureLockPath(id), () => changeExclusions(id, false, options)),
     },
   };
 }
