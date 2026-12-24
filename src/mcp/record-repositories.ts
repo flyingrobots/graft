@@ -1,5 +1,5 @@
 import { decodeTypedId, type IdKind } from "../identity/id-codec.js";
-import type { RecordReadResult, RecordStore } from "./record-store.js";
+import type { LockHold, RecordReadResult, RecordStore } from "./record-store.js";
 import { RecordGenerationConflictError, RecordQuarantinedError } from "./record-store.js";
 
 const FREE_ID = /^[a-z][a-z0-9_]{2,127}$/;
@@ -94,7 +94,7 @@ export interface RecordRepositories {
   /** Global one-owner claims on physical history stores, keyed by store ID alone. */
   readonly historyStoreClaims: MutableRepository<HistoryStoreKey, JsonObject>;
   /** Run `body` holding the store's lifecycle lock. Not reentrant. */
-  withHistoryStoreLock<R>(key: HistoryStoreKey, body: () => Promise<R>): Promise<R>;
+  withHistoryStoreLock<R>(key: HistoryStoreKey, body: (hold: LockHold) => Promise<R>): Promise<R>;
   /** Maintenance registrations (G6.5), one per history binding; inert unless the binding is active. */
   readonly maintenanceRegistrations: MutableRepository<MaintenanceKey, JsonObject>;
   readonly observations: MutableRepository<ObservationKey, JsonObject>;

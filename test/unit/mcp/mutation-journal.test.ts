@@ -253,6 +253,25 @@ describe("mutation journal", () => {
       expect(report).toEqual({ committed: [], aborted: [], quarantined: [], corrupt: [] });
     });
 
+    for (const [outcome, expected] of [
+      ["applied", { status: "committed", result: { by: "recovery" } }],
+      ["indeterminate", { status: "refused", reason: "OPERATION_QUARANTINED" }],
+    ] as const) {
+      it(`returns the settled record when recovery found it ${outcome} before the commit was recorded`, async () => {
+        const slow: RecordStore = {
+          ...store,
+          read: store.read.bind(store),
+          write: async (r, data, opts) => {
+            if ((data as { state?: unknown }).state === "committed") {
+              await journalOver(store).reconcile(() => Promise.resolve(outcome === "applied" ? { outcome, result: { by: "recovery" } } : { outcome }));
+            }
+            return store.write(r, data, opts);
+          },
+        };
+        expect(await journalOver(slow).execute({ idempotencyKey: "k", plan: plan(), fence: fence(), apply: casApply([]) })).toMatchObject(expected);
+      });
+    }
+
     it("tells apply whether its operation is still prepared", async () => {
       const j = journalOver(store);
       const seen: boolean[] = [];

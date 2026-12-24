@@ -316,8 +316,9 @@ describe("history binding model", () => {
       await reached;
       // The first activation still holds the store's lifecycle lock, so the retry gets in by
       // taking that lock over as stale, which is how this interleaving can still happen.
-      const taker = createRecordRepositories(createRecordStore({ root: storeRoot, staleLockMs: 1 }));
-      await createHistoryBindingService(taker, () => new Date(nowMs)).activate(wanted);
+      const stale = new Date(Date.now() - 31_000);
+      fs.utimesSync(path.join(storeRoot, "history-store-locks", `${wanted.historyStoreId}.json.lock`), stale, stale);
+      await open().svc.activate(wanted);
       proceed();
       expect(await firstOutcome).toBe("failed");
       expect((await open().svc.query(key)).status).toBe("readable");
@@ -325,6 +326,35 @@ describe("history binding model", () => {
         .toEqual({ status: "bound", historyBindingId: hb, workspaceId: ws });
       await expect(open().svc.activate(input({ historyBindingId: other(), historyStoreId: wanted.historyStoreId })))
         .rejects.toBeInstanceOf(HistoryStoreBoundError);
+    });
+
+    it("creates no binding when its store lock went stale after the claim", async () => {
+      const { repos } = open();
+      const wanted = input();
+      const lock = path.join(storeRoot, "history-store-locks", `${wanted.historyStoreId}.json.lock`);
+      const stalled = {
+        ...repos,
+        historyStoreClaims: {
+          ...repos.historyStoreClaims,
+          create: async (...args: Parameters<typeof repos.historyStoreClaims.create>) => {
+            const made = await repos.historyStoreClaims.create(...args);
+            const at = new Date(Date.now() - 31_000);
+            fs.utimesSync(lock, at, at);
+            // A forget takes the stale lock over and, seeing no binding, removes the claim.
+            const { historyStoreId } = wanted;
+            await repos.withHistoryStoreLock({ historyStoreId }, () => {
+              fs.rmSync(path.join(storeRoot, "history-stores", `${historyStoreId}.json`));
+              return Promise.resolve();
+            });
+            return made;
+          },
+        },
+      };
+      await expect(createHistoryBindingService(stalled, () => new Date(nowMs)).activate(wanted)).rejects.toThrow(/store lock/);
+      expect(await open().svc.query(key)).toEqual({ status: "absent" });
+      // A retry starts over and holds both records.
+      await open().svc.activate(wanted);
+      expect(await open().svc.storeOwner(wanted.historyStoreId)).toMatchObject({ status: "bound" });
     });
 
     it("does not heal another workspace's claim even for the same binding id", async () => {

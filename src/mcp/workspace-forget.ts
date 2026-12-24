@@ -282,28 +282,28 @@ function specFor(ws: string, name: string): Spec {
       const what = seg(parts, 2);
       if (what === "binding") {
         arity(3);
-        return { mode: "record", rank: 5, category: "history", rel: `${base}/history-bindings/${hb}.json`, guard: modelGuard(isHistoryBinding, { workspaceId: ws, historyBindingId: hb }) };
+        return { mode: "record", rank: 1, category: "history", rel: `${base}/history-bindings/${hb}.json`, guard: modelGuard(isHistoryBinding, { workspaceId: ws, historyBindingId: hb }) };
       }
       if (what === "maintenance") {
         arity(3);
-        return { mode: "record", rank: 1, category: "history", rel: `${base}/maintenance/${hb}.json`, guard: modelGuard(isMaintenanceRegistration, { workspaceId: ws, historyBindingId: hb }) };
+        return { mode: "record", rank: 2, category: "history", rel: `${base}/maintenance/${hb}.json`, guard: modelGuard(isMaintenanceRegistration, { workspaceId: ws, historyBindingId: hb }) };
       }
       if (what === "session") {
         arity(3);
-        return { mode: "record", rank: 1, category: "history", rel: `${base}/maintenance-sessions/${hb}.json`, guard: modelGuard(isSessionRecord, { workspaceId: ws, historyBindingId: hb }) };
+        return { mode: "record", rank: 2, category: "history", rel: `${base}/maintenance-sessions/${hb}.json`, guard: modelGuard(isSessionRecord, { workspaceId: ws, historyBindingId: hb }) };
       }
       if (what === "repo-local-binding") {
         arity(3);
-        return { mode: "record", rank: 5, category: "history", rel: `${base}/history/${hb}/binding.json`, guard: repoLocalBindingGuard({ workspaceId: ws, historyBindingId: hb }) };
+        return { mode: "record", rank: 1, category: "history", rel: `${base}/history/${hb}/binding.json`, guard: repoLocalBindingGuard({ workspaceId: ws, historyBindingId: hb }) };
       }
       if (what === "manifest") {
         arity(3);
-        return { mode: "record", rank: 2, category: "history", rel: `${base}/history/${hb}/store.json`, guard: manifestGuard({ workspaceId: ws, historyBindingId: hb }) };
+        return { mode: "record", rank: 3, category: "history", rel: `${base}/history/${hb}/store.json`, guard: manifestGuard({ workspaceId: ws, historyBindingId: hb }) };
       }
       if (what === "claim") {
         arity(4);
         const hs = need("historyStore", 3);
-        return { mode: "record", rank: 6, category: "history", rel: `history-stores/${hs}.json`, guard: modelGuard(isClaim, { historyStoreId: hs, historyBindingId: hb, workspaceId: ws }) };
+        return { mode: "record", rank: 5, category: "history", rel: `history-stores/${hs}.json`, guard: modelGuard(isClaim, { historyStoreId: hs, historyBindingId: hb, workspaceId: ws }) };
       }
       break;
     }
@@ -431,33 +431,27 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       throw error;
     }
   }
-
-  /** The binding and store a claim target names, or undefined for any other target. */
-  function claimOf(name: string): { readonly binding: string; readonly historyStoreId: string } | undefined {
-    const parts = name.split("/");
-    return parts[0] === "history" && parts[2] === "claim"
-      ? { binding: `history/${seg(parts, 1)}/binding`, historyStoreId: seg(parts, 3) } : undefined;
-  }
-
-  /** Whether the claim's binding exists and uses the store; an unreadable binding counts as using it. */
-  async function claimInUse(ws: string, claim: { readonly binding: string; readonly historyStoreId: string }): Promise<boolean> {
-    const seen = await observeName(ws, claim.binding);
-    return seen.status !== "absent" && (seen.status !== "record" || seen.data["historyStoreId"] === claim.historyStoreId);
+  /** Every binding ID with a record or a quarantined copy, read now; throws when it cannot be listed. */
+  async function currentBindings(ws: string): Promise<string[]> {
+    const names = await store.listNames(`workspaces/${ws}/history-bindings`);
+    return [...new Set(names.filter((n) => !LOCK_FILE.test(n)).map((n) => n.split(".")[0]))].filter((id) => typed(id, "historyBinding"));
   }
 
   /**
-   * Recovery only: whether a target's binding was reviewed but now exists in another state, so
-   * the target may belong to a new activation. Some records carry no timestamp, so an identical
-   * replacement cannot be told from the reviewed one by its digest.
+   * Whether a binding that exists now depends on a history target: its own registration, session,
+   * manifest or claim, or the consent it cites. Bindings go first, so one that is still here could
+   * not be removed or was activated since review, and an unreadable one counts as dependent.
+   * Records an activation reuses look unchanged, so their digests cannot show this.
    */
-  async function reactivated(ws: string, name: string, subject: Subject): Promise<boolean> {
+  async function neededByBinding(ws: string, name: string): Promise<boolean> {
     const parts = name.split("/");
-    if (parts[0] !== "history" || parts[1] === "consent") return false;
-    const binding = `history/${seg(parts, 1)}/binding`;
-    if (!subject.targets.includes(binding)) return false;
-    const seen = await observeName(ws, binding);
-    return seen.status !== "absent"
-      && (seen.status !== "record" || seen.generation !== subject.generations[binding] || seen.digest !== subject.digests[binding]);
+    if (parts[0] !== "history" || parts[2] === "binding") return false;
+    if (parts[1] !== "consent") return (await observeName(ws, `history/${seg(parts, 1)}/binding`)).status !== "absent";
+    for (const hb of await currentBindings(ws)) {
+      const seen = await observeName(ws, `history/${hb}/binding`);
+      if (seen.status === "unreadable" || (seen.status === "record" && seen.data["consentAuthorityRecordId"] === parts[2])) return true;
+    }
+    return false;
   }
 
   /**
@@ -480,15 +474,14 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     // The digest is checked under the record lock: a record recreated at the same
     // generation with other data is refused, never deleted.
     const remove = () => store.remove(spec.rel, { expectedGeneration: generation, expectedDigest: digest });
-    const claim = claimOf(name);
+    const parts = name.split("/");
+    const removeUnneeded = async (): Promise<unknown> => {
+      if (await neededByBinding(ws, name)) throw new Error("a binding still depends on this record");
+      return remove();
+    };
     try {
-      if (claim === undefined) await remove();
-      else {
-        await repos.withHistoryStoreLock(claim, async () => {
-          if (await claimInUse(ws, claim)) throw new Error("the claim's binding still uses the store");
-          await remove();
-        });
-      }
+      if (parts[0] === "history" && parts[2] === "claim") await repos.withHistoryStoreLock({ historyStoreId: seg(parts, 3) }, removeUnneeded);
+      else await removeUnneeded();
     } catch (error: unknown) {
       if (run === "commit" || !(error instanceof RecordGenerationConflictError)) throw error;
       const peek = await store.read(spec.rel, (v): v is unknown => v !== undefined, { failClosedOnQuarantine: true, quarantine: false });
@@ -497,9 +490,9 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
   }
 
   /**
-   * Removes the reviewed set in dependency order. A claim is removed only after its binding
-   * is gone, so a surviving binding keeps its store. A claim left behind still names this
-   * workspace, so a fresh plan finds it.
+   * Removes the reviewed set in dependency order. A binding goes first and what it depends on
+   * only once it is gone, so a binding that survives keeps its store, consent and registration.
+   * What is left behind still names this workspace, so a fresh plan finds it.
    *
    * The posture lock can expire during a long deletion. It is confirmed and renewed before
    * each removal, and the posture is read again before a binding or claim goes. Once either
@@ -529,7 +522,6 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
           stopped = true;
           throw new Error("the exclusion posture is no longer held");
         }
-        if (run === "recovery" && (await reactivated(ws, target, subject))) throw new Error("the binding was activated again");
         await removeExact(ws, target, subject, run);
         deleted.push(target);
       } catch {
@@ -896,6 +888,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
   async function observePlan(shape: Shape, hold: LockHold): Promise<Observation> {
     const ws = shape.workspaceId;
     let renewedAt = Date.now();
+    const observed = new Map<string, Observed>();
     const present: string[] = [];
     const generations: Record<string, number> = {};
     const digests: Record<string, string> = {};
@@ -906,10 +899,15 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
         await hold.renew();
         renewedAt = Date.now();
       }
-      // An interrupted activation that finished since review put the claim back in use.
-      const claim = claimOf(t);
-      if (claim !== undefined && !shape.subject.targets.includes(claim.binding) && (await claimInUse(ws, claim))) continue;
-      const seen = await observeName(ws, t);
+      observed.set(t, await observeName(ws, t));
+    }
+    // A binding the plan did not name was activated since review and may use any history target,
+    // even an unchanged one, so none of them still stands as reviewed.
+    const isHistory = (t: string): boolean => t.startsWith("history/");
+    const activated = shape.subject.targets.some(isHistory)
+      && (await currentBindings(ws)).some((hb) => !observed.has(`history/${hb}/binding`));
+    for (const [t, seen] of observed) {
+      if (activated && isHistory(t)) continue;
       if (seen.status === "record") { present.push(t); generations[t] = seen.generation; digests[t] = seen.digest; }
       else if (seen.status === "raw") { present.push(t); fingerprints[t] = seen.sha256; }
     }

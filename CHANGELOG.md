@@ -38,8 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   vanishes mid-commit is reported as failed, a store claim left by an interrupted
   activation is found and deleted, registry metadata is removed under both of its
   writers' locks, and recovery stops if another forget moved the fence while it
-  waited. A store claim is removed only after its binding, under a per-store lock
-  that activation shares. Each consumer of the shared mutation journal now
+  waited. A binding is deleted before its registration, manifest, consent and store
+  claim, which stay if it does, and a binding activated after review makes the plan
+  stale. Each consumer of the shared mutation journal now
   reconciles only its own records; before, one could quarantine another's crashed
   operation and block its recovery. Forget
   confirms and renews its exclusion lock before every removal and stops, reporting
@@ -47,7 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and a caller whose authority lapses after deletion began gets `undisclosed`
   instead of a refusal. Recovery never aborts a live commit and keeps the records of
   a binding that was activated again. The record store no longer reads, lists or
-  removes through a symlinked directory. A digest-guarded record-store `remove` now refuses an invalid record in
+  removes through a symlinked directory. That includes the managed root itself: a
+  symlinked root, which writes already refused, used to work for read-only use and is
+  now refused for reads too. A digest-guarded record-store `remove` now refuses an invalid record in
   place instead of quarantining it. No public tool yet.
 
 ## [0.15.0-alpha.0] - 2026-12-07

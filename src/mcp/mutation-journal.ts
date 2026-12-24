@@ -234,7 +234,15 @@ export function createMutationJournal(options: MutationJournalOptions): Mutation
       return refuse("APPLY_FAILED", operationId, detail);
     }
     // A lost write here leaves `prepared`, which reconcile resolves by probe.
-    await put({ ...prepared, state: "committed", result }, preparedGeneration);
+    try {
+      await put({ ...prepared, state: "committed", result }, preparedGeneration);
+    } catch (error: unknown) {
+      if (!(error instanceof RecordGenerationConflictError)) throw error;
+      // Recovery settled this operation between the mutation and this write: report its record.
+      const settled = await load(operationId);
+      return (settled.status === "ok" ? judge(settled.data, input) : undefined)
+        ?? refuse("OPERATION_QUARANTINED", operationId, "applied, but its journal record says otherwise");
+    }
     return { status: "committed", operationId, replayed: false, result };
   }
 

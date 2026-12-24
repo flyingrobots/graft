@@ -39,7 +39,9 @@ exclusion policy.
   Commit also asks under the posture lock right before the fence moves, and a
   denial there deletes nothing. If authority lapses after that, the caller gets
   `{ status: "undisclosed", reason: "AUTHORITY_LAPSED" }`: the operation ran and
-  may have deleted records, but no detail is returned. To the commit engine this
+  may have deleted records, but no detail is returned. It does not mean complete:
+  some targets may have failed, so a caller must regain authority and plan again to
+  learn what is left. To the commit engine this
   is a commit whose result is `{ undisclosed: "AUTHORITY_LAPSED" }`, not a refusal.
 - Targets are exact names, none an absolute path: `registry/workspace`,
   `registry/incarnation/<id>`, `registry/view/<id>`, `registry/observation/<id>`,
@@ -54,8 +56,10 @@ exclusion policy.
   the service that owns them, so forget never plans a record that service rejects.
 - Store claims are found through bindings and, because activation writes the claim
   before its binding, also by the `workspaceId` inside each claim. An unnamed claim
-  is a target like any other (generation and digest), but only while its binding is
-  still absent: a binding that appears after review makes the plan stale. A claim
+  is a target like any other (generation and digest). Any binding the plan did not
+  name makes a plan with history targets stale: an activation that finished after
+  review reuses its manifest, registration and consent unchanged, so their digests
+  do not show that they are in use. A claim
   whose owner cannot be read may belong to another workspace, so it does not block;
   it is disclosed once, unnamed, as `history-claim-unreadable`.
 - Registry metadata (`metadata.json` of the workspace and of each incarnation)
@@ -110,10 +114,16 @@ exclusion policy.
   directory listings are classified by category: they block only a selected
   category, and an unselected one discloses them in `retainedArtifacts` (a failed
   listing as `<category>/unlisted`). A plan past the commit parser's node bound
-  refuses `PLAN_TOO_LARGE`. A claim is removed after its binding, and only
-  while no binding uses the store, so a surviving binding always keeps its store.
-  A claim that could not be removed still names the workspace, so a fresh plan
-  finds it.
+  refuses `PLAN_TOO_LARGE`. A binding is removed
+  before what it depends on. In commit and in recovery, its registration, session,
+  manifest and claim go only once it is absent, and a consent authority only once no
+  binding cites it, so a binding that could not be removed, or was activated
+  meanwhile, keeps them all. What stays behind still names the workspace, so a fresh
+  plan finds it. Two gaps remain. A binding created between that check and the unlink
+  can lose a record: only the claim's check runs under a lock activation shares. And
+  an activation confirms the store lock right before it creates the binding, so one
+  suspended past 30 s exactly there can create a binding whose claim is gone. Neither
+  maintains history without valid consent, which every update checks.
 - Residual disclosure (`residualRecords`): consent audit receipts of the
   workspace (read-only scan, unreadable ones disclosed as
   `consent-audit-unreadable` with absolute paths assumed, including one whose
@@ -133,7 +143,7 @@ exclusion policy.
   every target's generation or fingerprint; any difference refuses
   `OPERATION_PLAN_STALE` and deletes nothing. Expiry is judged by a clock reading
   taken after those reads. Apply bumps the fence by CAS, then
-  deletes in dependency order (a claim after its binding, workspace metadata last). A
+  deletes in dependency order (a binding before what it depends on, workspace metadata last). A
   failed removal is reported in `failed` (status `partial`); the plan is spent. A
   target that vanishes after the recheck counts as failed, because this commit did
   not delete it; only recovery accepts an absent target as done.
@@ -145,6 +155,11 @@ exclusion policy.
   Recovery holds the posture lock from its first fence read through its journal
   verdict, so a forget that commits while it waits supersedes it, and a live commit
   is never aborted: its operation is reported `pending` and left for a later pass.
+  After a quick restart the dead process's lock is also still fresh, so its operation
+  is `pending` until the lock goes stale (30 s). Nothing schedules that later pass:
+  the host must call `reconcile` again whenever a report lists `pending`, and until
+  then a retry of the commit answers `IN_PROGRESS`. If recovery records the outcome
+  before a commit that has just released the lock, the commit returns that record.
   A commit whose operation recovery aborted before it got the lock refuses before
   the fence moves. A reviewed binding that exists again in another state was
   activated anew: recovery keeps it and its claim, manifest and maintenance records,

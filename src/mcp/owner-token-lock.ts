@@ -66,6 +66,16 @@ async function readToken(target: string): Promise<string | undefined> {
   }
 }
 
+async function exists(target: string): Promise<boolean> {
+  try {
+    await fsp.lstat(target);
+    return true;
+  } catch (error: unknown) {
+    if (hasErrorCode(error, "ENOENT")) return false;
+    throw error;
+  }
+}
+
 export function createOwnerTokenLock(options: OwnerTokenLockOptions): OwnerTokenLock {
   const { staleLockMs, lockWaitMs } = options;
 
@@ -118,6 +128,8 @@ export function createOwnerTokenLock(options: OwnerTokenLockOptions): OwnerToken
     }
   }
 
+  const takeoverClaim = (lockPath: string, token: string): string => `${lockPath}.takeover-${token}${STAGING_SUFFIX}`;
+
   /** Returns true when this contender now holds the lock. */
   async function tryTakeover(lockPath: string, token: string): Promise<boolean> {
     let observed: string | undefined;
@@ -139,12 +151,14 @@ export function createOwnerTokenLock(options: OwnerTokenLockOptions): OwnerToken
     // is an exclusive link named for it. It is never deleted after a takeover
     // (tokens are unique, so a claim is never reused); the sweep removes it once
     // past the stale bound.
-    const claim = `${lockPath}.takeover-${observed}${STAGING_SUFFIX}`;
+    const claim = takeoverClaim(lockPath, observed);
     try {
       await fsp.link(staging, claim);
       await options.afterClaim?.();
-      // The lock may have moved on between the first check and the claim.
-      if ((await readToken(lockPath)) !== observed) {
+      // The lock may have moved on, or its holder renewed it, since the first check. A renewal
+      // checks for this claim after it refreshes the lock, so one side always sees the other.
+      const { mtimeMs } = await fsp.lstat(lockPath);
+      if (Date.now() - mtimeMs <= staleLockMs || (await readToken(lockPath)) !== observed) {
         await fsp.rm(staging, { force: true });
         await fsp.rm(claim, { force: true });
         return false;
@@ -152,7 +166,7 @@ export function createOwnerTokenLock(options: OwnerTokenLockOptions): OwnerToken
       await fsp.rename(staging, lockPath);
     } catch (error: unknown) {
       await fsp.rm(staging, { force: true });
-      // ENOENT: a concurrent sweep removed our staging file; retry.
+      // ENOENT: a concurrent sweep removed our staging file, or the lock was released; retry.
       if (hasErrorCode(error, "EEXIST") || hasErrorCode(error, "ENOENT")) return false;
       throw error;
     }
@@ -176,6 +190,8 @@ export function createOwnerTokenLock(options: OwnerTokenLockOptions): OwnerToken
       if (Date.now() - stat.mtimeMs >= staleLockMs || (await readToken(lockPath)) !== token) return false;
       const at = new Date();
       await fsp.utimes(lockPath, at, at);
+      // A contender that already claimed the takeover may not have seen the fresh time.
+      if (await exists(takeoverClaim(lockPath, token))) return false;
     } catch (error: unknown) {
       if (hasErrorCode(error, "ENOENT")) return false;
       throw error;
