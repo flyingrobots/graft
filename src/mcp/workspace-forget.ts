@@ -24,6 +24,7 @@ import {
   RecordQuarantinedError,
   createRecordStore,
   recordDigest,
+  type RecordReadResult,
   type RecordStore,
 } from "./record-store.js";
 import { inspectRegistryRecord, removeRegistryRecordIf } from "./workspace-registry.js";
@@ -603,7 +604,15 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       const guard = (v: unknown): v is Record<string, unknown> =>
         isPlain(v) && v["receiptId"] === id && typeof v["workspaceId"] === "string"
         && Number.isSafeInteger(v["retentionDays"]) && (v["retentionDays"] as number) >= 0;
-      const read = await store.read(`consent/${id}.json`, guard, { failClosedOnQuarantine: true, quarantine: false });
+      let read: RecordReadResult<Record<string, unknown>>;
+      try {
+        read = await store.read(`consent/${id}.json`, guard, { failClosedOnQuarantine: true, quarantine: false });
+      } catch (error: unknown) {
+        // An unsafe mode or owner is refused by throwing; it is disclosed like any unreadable receipt.
+        if (!(error instanceof Error)) throw error;
+        out.push(unreadableReceipt);
+        continue;
+      }
       if (read.status === "quarantined") out.push(unreadableReceipt);
       else if (read.status === "ok" && read.data["workspaceId"] === ws) {
         out.push({ kind: "consent-audit", retentionDays: read.data["retentionDays"] as number, containsAbsolutePaths: false });
