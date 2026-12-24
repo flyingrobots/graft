@@ -370,6 +370,17 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
   }
 
   /**
+   * True when a claim target has no reviewed binding and its binding exists after all: the
+   * interrupted activation finished, so the claim is in use again and must stay.
+   */
+  async function claimRevived(ws: string, name: string, subject: Subject): Promise<boolean> {
+    const parts = name.split("/");
+    if (parts[0] !== "history" || parts[2] !== "claim") return false;
+    const binding = `history/${seg(parts, 1)}/binding`;
+    return !subject.targets.includes(binding) && (await observeName(ws, binding)).status !== "absent";
+  }
+
+  /**
    * Removes one target at its reviewed state. A target that is already gone is an error on a
    * fresh commit, which did not delete it; recovery accepts it, because the crashed run may have.
    */
@@ -386,6 +397,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const generation = subject.generations[name];
     const digest = subject.digests[name];
     if (generation === undefined || digest === undefined) throw new RangeError("No reviewed generation for target");
+    if (await claimRevived(ws, name, subject)) throw new Error("the claim's binding was created since review");
     try {
       // The digest is checked under the record lock: a record recreated at the same
       // generation with other data is refused, never deleted.
@@ -437,6 +449,17 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     now,
   });
 
+  /** Read-only: the fields of a store claim, or undefined when it cannot be read. */
+  async function readClaim(hs: string): Promise<Record<string, unknown> | undefined> {
+    try {
+      const read = await store.read(`history-stores/${hs}.json`, isPlain, { quarantine: false });
+      return read.status === "ok" ? read.data : undefined;
+    } catch (error: unknown) {
+      if (error instanceof Error) return undefined;
+      throw error;
+    }
+  }
+
   interface Discovery {
     readonly names: Record<ForgetCategory, string[]>;
     readonly unreadable: Record<ForgetCategory, string[]>;
@@ -446,13 +469,15 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     readonly activeBindings: string[];
     readonly providerData: string[];
     cachePruneFence: boolean;
+    /** A store claim whose owner cannot be read: it may or may not belong to this workspace. */
+    unownedClaim: boolean;
   }
 
   async function discover(ws: string): Promise<Discovery> {
     const found: Discovery = {
       names: { registry: [], cache: [], history: [] },
       unreadable: { registry: [], cache: [], history: [] },
-      generations: {}, digests: {}, fingerprints: {}, activeBindings: [], providerData: [], cachePruneFence: false,
+      generations: {}, digests: {}, fingerprints: {}, activeBindings: [], providerData: [], cachePruneFence: false, unownedClaim: false,
     };
     const base = `workspaces/${ws}`;
     let budget = 0;
@@ -521,12 +546,31 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     for (const id of await jsonIds(`${base}/consent-authority`, (i) => typed(i, "consentAuthority"), "history")) {
       await consider(`history/consent/${id}`);
     }
+    const claimed = new Set<string>();
     const bindingIds = await jsonIds(`${base}/history-bindings`, (i) => typed(i, "historyBinding"), "history");
     for (const hb of bindingIds) {
       const seen = await consider(`history/${hb}/binding`);
       if (seen.status === "record") {
         if (seen.data["lifecycle"] === "active") found.activeBindings.push(`history/${hb}/binding`);
-        await consider(`history/${hb}/claim/${String(seen.data["historyStoreId"])}`);
+        const hs = String(seen.data["historyStoreId"]);
+        claimed.add(hs);
+        await consider(`history/${hb}/claim/${hs}`);
+      }
+    }
+    // Activation writes the claim before its binding, so an interrupted one leaves a claim no
+    // binding names. The claim directory is shared by every workspace: only claims that name
+    // this workspace become targets, and nothing about another workspace's claim is returned.
+    for (const n of [...(await list("history-stores", ["history"]))].sort(byCodeUnit)) {
+      const m = /^([^.]+)\.json(\.quarantine\..+)?$/.exec(n);
+      const hs = m?.[1];
+      if (hs === undefined || !typed(hs, "historyStore") || claimed.has(hs)) continue;
+      const data = m?.[2] === undefined ? await readClaim(hs) : undefined;
+      if (data?.["workspaceId"] === ws) {
+        const hb = data["historyBindingId"];
+        if (typed(hb, "historyBinding")) await consider(`history/${hb}/claim/${hs}`);
+        else unreadable("history", `history/claim-malformed/${hs}`);
+      } else if (data === undefined || !typed(data["workspaceId"], "workspace")) {
+        found.unownedClaim = true;
       }
     }
     for (const hb of await jsonIds(`${base}/maintenance`, (i) => typed(i, "historyBinding"), "history")) {
@@ -608,6 +652,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     }
     const residuals: ResidualRecord[] = [...FIXED_RESIDUALS, ...(await receiptResiduals(ws))];
     if (select.cache && found.cachePruneFence) residuals.push({ kind: "cache-prune-fence", retentionDays: 0, containsAbsolutePaths: false });
+    if (select.history && found.unownedClaim) residuals.push({ kind: "history-claim-unreadable", retentionDays: 0, containsAbsolutePaths: false });
     const created = now();
     const built = buildOperationPlan({
       operation: "forget",
@@ -698,6 +743,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
     const digests: Record<string, string> = {};
     const fingerprints: Record<string, string> = {};
     for (const t of shape.subject.targets) {
+      if (await claimRevived(ws, t, shape.subject)) continue;
       const seen = await observeName(ws, t);
       if (seen.status === "record") { present.push(t); generations[t] = seen.generation; digests[t] = seen.digest; }
       else if (seen.status === "raw") { present.push(t); fingerprints[t] = seen.sha256; }
