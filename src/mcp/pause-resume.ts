@@ -47,6 +47,8 @@ export interface ConsentCheckEvent {
 export interface PauseResumeSeams {
   /** Test seam: lets a race land deterministically around each consent check. */
   readonly onConsentCheck?: (event: ConsentCheckEvent) => Promise<void>;
+  /** Test seam: runs after a resume found its grant lapsed and before it pauses the binding again. */
+  readonly beforeGrantPause?: () => Promise<void>;
 }
 
 export interface PauseResumeService {
@@ -174,6 +176,7 @@ export function createPauseResumeService(options: {
         });
         // A grant that lapsed during the write pauses the binding again.
         if (durable && !(await hasLiveGrant(store, key, now))) {
+          await options.seams?.beforeGrantPause?.();
           await bindings.pause(key, "authority-expired");
           throw new Error("Durable grant lapsed during resume; the binding is paused");
         }

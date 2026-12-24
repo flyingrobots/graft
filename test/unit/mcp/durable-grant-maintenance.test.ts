@@ -12,7 +12,7 @@ import {
   type DurableGrantHooks,
 } from "../../../src/mcp/durable-grant-maintenance.js";
 import { createHistoryBindingService, type HistoryBindingInput } from "../../../src/mcp/history-binding.js";
-import { createPauseResumeService } from "../../../src/mcp/pause-resume.js";
+import { createPauseResumeService, type PauseResumeSeams } from "../../../src/mcp/pause-resume.js";
 import { createRecordRepositories } from "../../../src/mcp/record-repositories.js";
 import { createRecordStore } from "../../../src/mcp/record-store.js";
 
@@ -201,7 +201,69 @@ describe("durable-grant maintenance", () => {
       },
     });
     expect(await codeOf(racing.grants.update({ ...key, update: later(5) }))).toBe("GRANT_REVOKED");
-    expect(await watermarkOf(key).catch(() => before)).toBe(before);
+    expect(await watermarkOf(key)).toBe(before);
+  });
+
+  /** Tries to replace the grant while another operation is between its grant write and its pause. */
+  const renewDuring = async (key: { workspaceId: string; historyBindingId: string }, revocationEpoch: number): Promise<string> => {
+    const renewer = createDurableGrantMaintenance({ root: home, now: () => clock, lockWaitMs: 20 });
+    try {
+      await renewer.installGrant({ ...key, grantId: "grant_renewed", expiresAt: iso(120), revocationEpoch });
+      return "installed";
+    } catch (error: unknown) {
+      return error instanceof Error && error.message.startsWith("Timed out waiting for record lock") ? "waiting" : String(error);
+    }
+  };
+
+  it("keeps a renewal out between recording a lapse and pausing the binding", async () => {
+    const { key } = await activate();
+    await install(key, { expiresAt: iso(10) });
+    clock = new Date(iso(10));
+    const seen: string[] = [];
+    const o = open({ afterLapseRecorded: async () => { seen.push(await renewDuring(key, 1)); } });
+    expect(await o.grants.enforce(key)).toEqual({ outcome: "paused" });
+    expect(seen).toEqual(["waiting"]);
+    // The pause belongs to the lapsed grant: no live grant exists beside the paused binding.
+    expect(await open().grants.grant(key)).toMatchObject({ state: "expired", grantId: gid });
+    expect((await queryOf(key)).binding).toMatchObject({ lifecycle: "paused", pauseReason: "authority-expired" });
+    expect(await renewDuring(key, 1)).toBe("installed");
+  });
+
+  it("keeps a renewal out between recording a revocation and pausing the binding", async () => {
+    const { key } = await activate();
+    await install(key);
+    const seen: string[] = [];
+    const o = open({ afterRevokeRecorded: async () => { seen.push(await renewDuring(key, 3)); } });
+    await o.grants.revokeGrant({ ...key, grantId: gid, revocationEpoch: 2 });
+    expect(seen).toEqual(["waiting"]);
+    expect(await open().grants.grant(key)).toMatchObject({ state: "revoked", grantId: gid });
+    expect((await queryOf(key)).binding.lifecycle).toBe("paused");
+    expect(await renewDuring(key, 3)).toBe("installed");
+  });
+
+  it("accepts optional history fields that are explicitly undefined, as if they were omitted", async () => {
+    const { key } = await activate();
+    await install(key);
+    await open().grants.update({
+      ...key,
+      update: {
+        watermark: { observedAt: iso(5), commit: undefined, sequence: undefined },
+        coverage: { basis: "observed-events", continuity: "gapped", from: undefined, through: { commit: undefined, observedAt: iso(5) } },
+      },
+    });
+    const { watermark, coverage } = (await queryOf(key)).binding;
+    expect(watermark).toEqual({ observedAt: iso(5) });
+    expect(coverage).toEqual({ basis: "observed-events", continuity: "gapped", through: { observedAt: iso(5) } });
+    const refused: unknown[] = [
+      { ...later(6), extra: undefined },
+      { ...later(6), watermark: { observedAt: iso(6), extra: undefined } },
+      { ...later(6), watermark: { observedAt: undefined } },
+      undefined,
+    ];
+    for (const update of refused) {
+      await expect(open().grants.update({ ...key, update: update as never })).rejects.toThrow(/Invalid history update/);
+    }
+    expect(await watermarkOf(key)).toBe(iso(5));
   });
 
   it("refuses when the grant expires before the authorizing write lands", async () => {
@@ -332,6 +394,52 @@ describe("durable-grant maintenance", () => {
     expect(Object.getPrototypeOf(g)).toBe(Object.prototype);
     const again = await open().grants.grant(key);
     expect(again).not.toBe(g);
+  });
+
+  describe("a grant that fails verification after resume wrote the binding", () => {
+    async function resumeWith(key: { workspaceId: string; historyBindingId: string }, seams: PauseResumeSeams, idempotencyKey = "r") {
+      const { bindingGeneration } = await open().pr.status(key);
+      const r = buildOperationPlan({
+        operation: "track", workspaceId: ws, incarnationId: generateTypedId("incarnation"),
+        createdAt: "2026-06-19T00:00:00.000Z", expiresAt: "2026-06-19T09:00:00.000Z",
+        preconditions: { historyBindingId: key.historyBindingId, bindingGeneration },
+        effects: { targets: ["docs/"], writeTargets: ["docs/"], targetRepoMutation: false, retainedArtifacts: [] },
+        residualRecords: [], approval: {},
+      });
+      if (!r.ok) throw new Error(r.reason);
+      return createPauseResumeService({ root: home, now: () => clock, seams }).resume({ ...key, idempotencyKey, plan: r.plan });
+    }
+    /** Runs once, right after the binding was written active and its consent rechecked. */
+    const afterActiveWrite = (act: () => void): NonNullable<PauseResumeSeams["onConsentCheck"]> => ({ phase, call }) => {
+      if (phase === "after" && call === 2) act();
+      return Promise.resolve();
+    };
+
+    it.skipIf(process.platform === "win32")("pauses the binding again when the grant cannot be read", async () => {
+      const { key, binding } = await activate();
+      await install(key);
+      await open().pr.pause(key);
+      const refused = await resumeWith(key, { onConsentCheck: afterActiveWrite(() => { fs.chmodSync(grantFile(binding.historyBindingId), 0o644); }) });
+      expect(refused).toMatchObject({ status: "refused", reason: "APPLY_FAILED", detail: expect.stringMatching(/non-private record file/) });
+      expect((await queryOf(key)).binding).toMatchObject({ lifecycle: "paused", pauseReason: "authority-expired" });
+      fs.chmodSync(grantFile(binding.historyBindingId), 0o600);
+      expect(await resumeWith(key, {}, "r2")).toMatchObject({ status: "committed" });
+    });
+
+    it("pauses the binding again when the grant lapsed, and keeps a renewal out until it has", async () => {
+      const { key } = await activate();
+      await install(key, { expiresAt: iso(10) });
+      await open().pr.pause(key);
+      const seen: string[] = [];
+      const refused = await resumeWith(key, {
+        onConsentCheck: afterActiveWrite(() => { clock = new Date(iso(10)); }),
+        beforeGrantPause: async () => { seen.push(await renewDuring(key, 1)); },
+      });
+      expect(refused).toMatchObject({ status: "refused", reason: "APPLY_FAILED" });
+      expect(seen).toEqual(["waiting"]);
+      expect(await open().grants.grant(key)).toMatchObject({ state: "expired", grantId: gid });
+      expect((await queryOf(key)).binding).toMatchObject({ lifecycle: "paused", pauseReason: "authority-expired" });
+    });
   });
 
   it("resumes a paused durable-grant binding only with a live grant", async () => {

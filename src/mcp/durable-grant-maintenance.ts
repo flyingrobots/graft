@@ -69,12 +69,16 @@ export interface DurableGrantHooks {
   readonly afterAuthorizingWrite?: () => Promise<void>;
   /** Test seam: runs after a revocation is recorded and before the binding is paused. */
   readonly afterRevokeRecorded?: () => Promise<void>;
+  /** Test seam: runs after a lapse is recorded on the grant and before the binding is paused. */
+  readonly afterLapseRecorded?: () => Promise<void>;
 }
 
 export interface DurableGrantOptions {
   readonly root: string;
   readonly now: () => Date;
   readonly hooks?: DurableGrantHooks;
+  /** Test seam: bounds the wait for store locks. */
+  readonly lockWaitMs?: number;
 }
 
 interface GrantRecord {
@@ -210,7 +214,7 @@ export async function hasLiveGrant(store: RecordStore, k: GrantKey, now: () => D
 
 export function createDurableGrantMaintenance(options: DurableGrantOptions): DurableGrantMaintenance {
   const { now } = options;
-  const store = createRecordStore({ root: options.root });
+  const store = createRecordStore({ root: options.root, lockWaitMs: options.lockWaitMs });
   const repos = createRecordRepositories(store);
   const consent = createConsentAuthority({ store, repos, now });
   const bindings = createHistoryBindingService(repos, now, consent.gate);
@@ -264,6 +268,7 @@ export function createDurableGrantMaintenance(options: DurableGrantOptions): Dur
    */
   async function pauseLapsed(k: GrantKey, held: GrantRecord, generation: number): Promise<boolean> {
     if ((await put(k, { ...held, sequence: held.sequence + 1 }, generation)) === undefined) return false;
+    await options.hooks?.afterLapseRecorded?.();
     await bindings.pause(k, "authority-expired");
     return true;
   }
