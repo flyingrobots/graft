@@ -31,6 +31,8 @@ export interface JournalRecord {
 }
 
 export interface ApplyContext {
+  /** False once recovery has settled this operation; apply must then stop before mutating. */
+  readonly stillPrepared: () => Promise<boolean>;
   readonly operationId: string;
   readonly fence: FenceRef;
 }
@@ -71,6 +73,8 @@ export interface ReconcileReport {
   readonly aborted: readonly string[];
   readonly quarantined: readonly string[];
   readonly corrupt: readonly string[];
+  /** Left prepared because the caller's exclusion could not be entered; present only when any were. */
+  readonly pending?: readonly string[];
 }
 
 export interface ReconcileOptions {
@@ -79,6 +83,11 @@ export interface ReconcileOptions {
    * directory, so a prepared record on a resource it does not own is left for its owner.
    */
   readonly owns?: (fenceResource: string) => boolean;
+  /**
+   * Runs `settle` (re-read, probe and verdict write) while excluding a live run of the same
+   * operation. If it rejects without calling `settle`, the record stays prepared for a later pass.
+   */
+  readonly exclusive?: (record: JournalRecord, settle: () => Promise<void>) => Promise<void>;
 }
 
 export interface MutationJournalOptions {
@@ -206,10 +215,22 @@ export function createMutationJournal(options: MutationJournalOptions): Mutation
 
     let result: unknown;
     try {
-      result = await input.apply({ operationId, fence: input.fence });
+      result = await input.apply({
+        operationId,
+        fence: input.fence,
+        stillPrepared: async () => {
+          const seen = await load(operationId);
+          return seen.status === "ok" && seen.generation === preparedGeneration;
+        },
+      });
     } catch (error: unknown) {
       const detail = error instanceof Error ? error.message : "apply failed";
-      await put({ ...prepared, state: "aborted", reason: detail }, preparedGeneration);
+      try {
+        await put({ ...prepared, state: "aborted", reason: detail }, preparedGeneration);
+      } catch (conflict: unknown) {
+        // Recovery settled this operation first; its verdict stands.
+        if (!(conflict instanceof RecordGenerationConflictError)) throw conflict;
+      }
       return refuse("APPLY_FAILED", operationId, detail);
     }
     // A lost write here leaves `prepared`, which reconcile resolves by probe.
@@ -222,6 +243,7 @@ export function createMutationJournal(options: MutationJournalOptions): Mutation
     const aborted: string[] = [];
     const quarantined: string[] = [];
     const corrupt: string[] = [];
+    const pending: string[] = [];
     const names = (await store.listNames(JOURNAL_DIR)).filter((n) => n.endsWith(".json")).sort();
     for (const name of names) {
       const rel = `${JOURNAL_DIR}/${name}`;
@@ -231,8 +253,26 @@ export function createMutationJournal(options: MutationJournalOptions): Mutation
         continue;
       }
       if (read.status !== "ok" || read.data.state !== "prepared") continue;
-      const record = read.data;
-      if (options.owns?.(record.fence.resource) === false) continue;
+      if (options.owns?.(read.data.fence.resource) === false) continue;
+      if (options.exclusive === undefined) {
+        await settle(read.data, read.generation);
+        continue;
+      }
+      const progress = { entered: false };
+      try {
+        await options.exclusive(read.data, async () => {
+          progress.entered = true;
+          const again = await store.read(rel, isJournalRecord, { quarantine: false });
+          if (again.status === "ok" && again.data.state === "prepared") await settle(again.data, again.generation);
+        });
+      } catch (error: unknown) {
+        if (progress.entered) throw error;
+        pending.push(read.data.operationId);
+      }
+    }
+    return { committed, aborted, quarantined, corrupt, ...(pending.length === 0 ? {} : { pending }) };
+
+    async function settle(record: JournalRecord, generation: number): Promise<void> {
       let verdict: ProbeOutcome;
       let reason: string | undefined;
       try {
@@ -252,9 +292,8 @@ export function createMutationJournal(options: MutationJournalOptions): Mutation
         next = { ...record, state: "quarantined", reason: reason ?? "outcome indeterminate after restart" };
         quarantined.push(record.operationId);
       }
-      await put(next, read.generation);
+      await put(next, generation);
     }
-    return { committed, aborted, quarantined, corrupt };
   }
 
   async function inspect(idempotencyKey: string): Promise<JournalRecord | undefined> {
