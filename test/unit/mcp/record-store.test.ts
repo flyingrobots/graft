@@ -438,6 +438,37 @@ describe("record store", () => {
     });
   });
 
+  for (const seam of ["beforeClaim", "afterClaim"] as const) {
+    it(`never lets a renewing holder and a contender both hold the lock (renewed at ${seam})`, async () => {
+      fs.mkdirSync(storeRoot, { mode: 0o700 });
+      const lock = path.join(storeRoot, "x.lock");
+      // The contender's shorter bound puts the lock past it while the holder may still renew.
+      const holder = createOwnerTokenLock({ staleLockMs: 60_000, lockWaitMs: 50 });
+      const token = await holder.acquire(lock);
+      fs.utimesSync(lock, new Date(Date.now() - 30_000), new Date(Date.now() - 30_000));
+      const renewals: boolean[] = [];
+      const contender = createOwnerTokenLock({
+        staleLockMs: 10_000,
+        lockWaitMs: 50,
+        [seam]: async () => { if (renewals.length === 0) renewals.push(await holder.renew(lock, token)); },
+      });
+      await expect(contender.acquire(lock)).rejects.toThrow(/lock/u);
+      expect(renewals).toHaveLength(1);
+      expect(fs.readFileSync(lock, "utf8")).toBe(token);
+      // Backing off leaves nothing that blocks a later takeover or renewal.
+      expect(await holder.renew(lock, token)).toBe(true);
+    });
+  }
+
+  it("reports the lock as lost while a takeover of it is under way", async () => {
+    fs.mkdirSync(storeRoot, { mode: 0o700 });
+    const lock = path.join(storeRoot, "x.lock");
+    const holder = createOwnerTokenLock({ staleLockMs: 60_000, lockWaitMs: 50 });
+    const token = await holder.acquire(lock);
+    fs.writeFileSync(`${lock}.takeover-${token}.own`, "contender", { mode: 0o600 });
+    expect(await holder.renew(lock, token)).toBe(false);
+  });
+
   it("removes abandoned staging files older than the stale bound", async () => {
     fs.mkdirSync(storeRoot, { mode: 0o700 });
     const old = path.join(storeRoot, "rec.json.lock.abandoned.own");

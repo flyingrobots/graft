@@ -184,6 +184,14 @@ describe("workspace forget plans", () => {
     return edited;
   }
 
+  /** The seeded binding's dependants, as targets and as files, in target order. */
+  const dependants = [`history/${HB}/claim/${HS}`, `history/${HB}/maintenance`, `history/${HB}/manifest`, `history/consent/${CA}`].sort();
+  const dependantFiles = (): boolean[] => [
+    exists("history-stores", `${HS}.json`), exists("workspaces", WS, "maintenance", `${HB}.json`),
+    exists("workspaces", WS, "history", HB, "store.json"), exists("workspaces", WS, "consent-authority", `${CA}.json`),
+  ];
+  const ALL_KEPT = [true, true, true, true];
+
   let seeded: Awaited<ReturnType<typeof seedWorkspace>>;
 
   beforeEach(async () => {
@@ -497,15 +505,13 @@ describe("workspace forget plans", () => {
       expect(exists("workspaces", WS, "views", `${seeded.viewId}.json`)).toBe(true);
     });
 
-    it("deletes the store claim only after its binding, and the workspace metadata last", async () => {
+    it("deletes a binding before everything it depends on, and the workspace metadata last", async () => {
       const order: string[] = [];
       const f = forgetter({ hooks: { beforeRemove: (t) => { order.push(t); } } });
       await f.commit({ plan: await plan(f), idempotencyKey: "k" });
       expect(order[0]?.startsWith("cache/")).toBe(true);
       expect(order[order.length - 1]).toBe("registry/workspace");
-      expect(order.indexOf(`history/${HB}/binding`)).toBeGreaterThan(order.indexOf(`history/${HB}/maintenance`));
-      // The claim outlives the binding, so the store never reads as free while a binding uses it.
-      expect(order.indexOf(`history/${HB}/claim/${HS}`)).toBeGreaterThan(order.indexOf(`history/${HB}/binding`));
+      for (const dependant of dependants) expect(order.indexOf(dependant)).toBeGreaterThan(order.indexOf(`history/${HB}/binding`));
     });
   });
 
@@ -721,7 +727,7 @@ describe("workspace forget plans", () => {
           read: store.read.bind(store),
           remove: async (r, opts) => {
             const done = await store.remove(r, opts);
-            if (!aged && r.includes("/maintenance/")) {
+            if (!aged && r.includes("/cache/")) {
               aged = true;
               ageLock(31_000);
               await repos.exclusions.include(WS);
@@ -832,7 +838,97 @@ describe("workspace forget plans", () => {
       expect(exists(...manifest.split("/"))).toBe(true);
     });
 
+    describe("a binding that was not in the reviewed plan", () => {
+      const historyOnly = { registry: false, cache: false, history: true };
+      const bindingRel = `workspaces/${WS}/history-bindings/${HB}.json`;
+      /** An activation that stopped before its claim: its prerequisites exist, its binding does not. */
+      const interrupted = async (f: WorkspaceForgetter): Promise<OperationPlan> => {
+        fs.rmSync(rel(...bindingRel.split("/")));
+        fs.rmSync(rel("history-stores", `${HS}.json`));
+        const p = await plan(f, historyOnly);
+        expect([...p.effects.targets].sort()).toEqual(dependants.filter((t) => !t.includes("/claim/")));
+        return p;
+      };
+      /** The retry reuses the prerequisites unchanged and adds the claim and an active binding. */
+      const finish = async (): Promise<void> => {
+        await repos.historyStoreClaims.create({ historyStoreId: HS }, { historyStoreId: HS, historyBindingId: HB, workspaceId: WS, state: "claimed" });
+        await repos.historyBindings.create({ workspaceId: WS, historyBindingId: HB }, bindingRecord(WS, HB, HS, "active"));
+      };
+
+      it("makes the plan stale", async () => {
+        const f = forgetter();
+        const p = await interrupted(f);
+        await finish();
+        expect(await f.commit({ plan: p, idempotencyKey: "k" })).toMatchObject({ status: "refused", reason: "OPERATION_PLAN_STALE" });
+        expect(dependantFiles()).toEqual(ALL_KEPT);
+        expect(exists("forget-fences", `${WS}.json`)).toBe(false);
+      });
+
+      it("makes the plan stale even when it is another binding than any reviewed target names", async () => {
+        const f = forgetter();
+        const p = await interrupted(f);
+        const hb = generateTypedId("historyBinding");
+        await repos.historyBindings.create({ workspaceId: WS, historyBindingId: hb }, bindingRecord(WS, hb, generateTypedId("historyStore"), "active"));
+        expect(await f.commit({ plan: p, idempotencyKey: "k" })).toMatchObject({ status: "refused", reason: "OPERATION_PLAN_STALE" });
+        expect(exists("workspaces", WS, "consent-authority", `${CA}.json`)).toBe(true);
+      });
+
+      it("keeps what it depends on when it lands during the deletion", async () => {
+        let landed = false;
+        const f = forgetter({ hooks: { beforeRemove: async () => { if (!landed) { landed = true; await finish(); } } } });
+        const p = await interrupted(f);
+        expect(await f.commit({ plan: p, idempotencyKey: "k" })).toMatchObject({ status: "partial", deleted: [] });
+        expect(dependantFiles()).toEqual(ALL_KEPT);
+      });
+
+      it("keeps what it depends on when it lands before recovery", async () => {
+        const f = forgetter({ journalStore: crashingStore(2), hooks: { afterFenceBump: crashNow } });
+        const p = await interrupted(f);
+        await expect(f.commit({ plan: p, idempotencyKey: "k" })).rejects.toThrow("simulated crash");
+        await finish();
+        await forgetter().reconcile();
+        expect(dependantFiles()).toEqual(ALL_KEPT);
+      });
+    });
+
+    it("keeps everything a binding depends on when the binding cannot be removed", async () => {
+      const target = `history/${HB}/binding`;
+      const f = forgetter({ hooks: { beforeRemove: (t) => { if (t === target) throw new Error("disk"); } } });
+      const r = await f.commit({ plan: await plan(f), idempotencyKey: "k" });
+      if (r.status !== "partial") throw new Error(`expected partial: ${JSON.stringify(r)}`);
+      expect([...r.failed].sort()).toEqual([target, ...dependants].sort());
+      expect(dependantFiles()).toEqual(ALL_KEPT);
+    });
+
+    it("a crash between two history removals leaves no binding without its dependants", async () => {
+      let removed = 0;
+      await crash({ afterRemove: (t) => { if (t.startsWith("history/")) { removed += 1; crashNow(); } } });
+      expect(removed).toBe(1);
+      expect(exists("workspaces", WS, "history-bindings", `${HB}.json`)).toBe(false);
+    });
+
     describe("recovery beside a live commit", () => {
+      it("returns the settled record when recovery records the outcome first", async () => {
+        let raced = false;
+        const slow: RecordStore = {
+          ...store,
+          read: store.read.bind(store),
+          write: async (r, data, opts) => {
+            if (!raced && (data as { state?: unknown }).state === "committed") {
+              raced = true;
+              expect((await forgetter().reconcile()).committed).toHaveLength(1);
+            }
+            return store.write(r, data, opts);
+          },
+        };
+        const f = forgetter({ journalStore: slow });
+        const p = await plan(f);
+        const r = await f.commit({ plan: p, idempotencyKey: "k" });
+        expect(raced).toBe(true);
+        if (r.status !== "committed") throw new Error(`expected committed: ${JSON.stringify(r)}`);
+        expect([...r.deleted].sort()).toEqual([...p.effects.targets].sort());
+      });
+
       it("leaves an operation alone while its commit holds the posture lock", async () => {
         const impatient = createRecordStore({ root: home, lockWaitMs: 20 });
         const reports: unknown[] = [];
@@ -1195,21 +1291,23 @@ describe("workspace forget plans", () => {
       const key = { workspaceId: WS, historyBindingId: HB };
       const owner = { status: "bound", historyBindingId: HB, workspaceId: WS };
 
-      it("keeps the claim when the binding changed during the commit", async () => {
+      it("keeps everything the binding depends on when it changed during the commit", async () => {
         const bindings = createHistoryBindingService(repos, () => T0);
-        const f = forgetter({ hooks: { beforeRemove: async (t) => { if (t === `history/${HB}/maintenance`) await bindings.pause(key); } } });
+        const f = forgetter({ hooks: { beforeRemove: async (t) => { if (t === `history/${HB}/binding`) await bindings.pause(key); } } });
         const r = await f.commit({ plan: await plan(f), idempotencyKey: "k" });
         if (r.status !== "partial") throw new Error(`expected partial: ${JSON.stringify(r)}`);
-        expect([...r.failed].sort()).toEqual([`history/${HB}/binding`, `history/${HB}/claim/${HS}`]);
+        expect([...r.failed].sort()).toEqual([`history/${HB}/binding`, ...dependants].sort());
+        expect(dependantFiles()).toEqual(ALL_KEPT);
         expect(await bindings.query(key)).toMatchObject({ status: "readable" });
         expect(await bindings.storeOwner(HS)).toEqual(owner);
       });
 
-      it("keeps the claim when the binding changed before recovery", async () => {
+      it("keeps everything the binding depends on when it changed before recovery", async () => {
         const bindings = createHistoryBindingService(repos, () => T0);
         await crashAfterBump();
         await bindings.pause(key);
         await forgetter().reconcile();
+        expect(dependantFiles()).toEqual(ALL_KEPT);
         expect(await bindings.query(key)).toMatchObject({ status: "readable" });
         expect(await bindings.storeOwner(HS)).toEqual(owner);
       });

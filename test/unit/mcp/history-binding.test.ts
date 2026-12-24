@@ -327,6 +327,35 @@ describe("history binding model", () => {
         .rejects.toBeInstanceOf(HistoryStoreBoundError);
     });
 
+    it("creates no binding when its store lock went stale after the claim", async () => {
+      const { repos } = open();
+      const wanted = input();
+      const lock = path.join(storeRoot, "history-store-locks", `${wanted.historyStoreId}.json.lock`);
+      const stalled = {
+        ...repos,
+        historyStoreClaims: {
+          ...repos.historyStoreClaims,
+          create: async (...args: Parameters<typeof repos.historyStoreClaims.create>) => {
+            const made = await repos.historyStoreClaims.create(...args);
+            const at = new Date(Date.now() - 31_000);
+            fs.utimesSync(lock, at, at);
+            // A forget takes the stale lock over and, seeing no binding, removes the claim.
+            const { historyStoreId } = wanted;
+            await repos.withHistoryStoreLock({ historyStoreId }, () => {
+              fs.rmSync(path.join(storeRoot, "history-stores", `${historyStoreId}.json`));
+              return Promise.resolve();
+            });
+            return made;
+          },
+        },
+      };
+      await expect(createHistoryBindingService(stalled, () => new Date(nowMs)).activate(wanted)).rejects.toThrow(/store lock/);
+      expect(await open().svc.query(key)).toEqual({ status: "absent" });
+      // A retry starts over and holds both records.
+      await open().svc.activate(wanted);
+      expect(await open().svc.storeOwner(wanted.historyStoreId)).toMatchObject({ status: "bound" });
+    });
+
     it("does not heal another workspace's claim even for the same binding id", async () => {
       const { svc, repos } = open();
       const wanted = input();
