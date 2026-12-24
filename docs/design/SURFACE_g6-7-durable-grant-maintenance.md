@@ -62,11 +62,17 @@ binding cannot resume without a live grant.
   A renewal therefore lands wholly before the pause, whose compare-and-set then
   fails, or wholly after it. A renewal that lands after it does not reactivate
   the binding; that still takes a resume. An authorizing `update` does not take
-  the lock; its compare-and-set orders it. Lock order: grant lock, then record
-  locks. The lock has the record store's limits: a holder stalled past 30 s can
+  the lock; its compare-and-set orders it, and a revocation that completes before
+  the history write lands refuses that write, because the binding is paused.
+  `installGrant` also holds the workspace posture lock around its checks and write,
+  so an install and a forget (G8.3) exclude each other. Lock order: posture lock,
+  grant lock, then record locks. The lock has the record store's limits: a holder stalled past 30 s can
   be taken over, and a waiter gives up after 10 s with an error and no change.
 - `enforce(key)` is the maintenance tick a runner calls; it returns a fresh
   `{ outcome: "live" | "paused" | "no-grant" | "inapplicable" }` projection.
+  `no-grant` leaves the binding active on purpose: a binding is activated before
+  its first grant can be installed, and until then every `update` is refused
+  (`NO_GRANT`), so nothing maintains it.
 - `grant(key)` is read-only: it reads with `quarantine: false`, never
   mutates, and returns a fresh named-field projection
   (`none`, `quarantined`, or `active | revoked | expired` with `grantId`,
@@ -75,7 +81,15 @@ binding cannot resume without a live grant.
   active grant for it; without one resume is refused, so an automatic pause
   cannot be undone without fresh authority. The grant is checked again after the
   binding is written: if it lapsed, or the check itself fails, the binding is
-  paused again before the resume is refused.
+  paused again before the resume is refused. Recovery of a resume that crashed after
+  that write makes the same check under the grant lock: a lapsed grant pauses the
+  binding and aborts the operation, an unreadable one pauses it and quarantines.
+- Forget (G8.3) never deletes a grant record. It refuses to plan or commit history
+  while any grant of the workspace is not revoked, expired ones included, and keeps
+  the revoked record as an epoch floor: tracking the same binding ID again needs an
+  install at a newer epoch.
+- The record model, its path and the grant lock live in
+  `src/mcp/durable-grant-record.ts`, which activation, resume and forget share.
 - The update payload and install inputs are copied as plain data (null
   prototype, own properties only), validated once, and only the copy is used.
   An optional history field given as `undefined` is the same as an omitted one;
@@ -96,7 +110,10 @@ binding cannot resume without a live grant.
 6. Quarantined or foreign-keyed grant records fail closed; `grant()` does not
    quarantine or write.
 7. Resume of a durable-grant binding needs a live grant, and never leaves the
-   binding active when the grant lapses or cannot be read during the resume.
+   binding active when the grant lapses or cannot be read during the resume or its
+   recovery.
+8. A forget of history refuses while a grant is not revoked, and an install cannot
+   land between forget's check and its last deletion.
 
 ## Non-goals
 

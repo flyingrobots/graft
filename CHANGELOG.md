@@ -19,8 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   replaces a grant and a revoked epoch never reactivates. `grant` is read-only
   and returns a fresh projection. Resuming a durable-grant binding now needs a
   live grant, and pauses it again if the grant lapses or cannot be read during
-  the resume. Grant replacement and the pause that follows a lapse or revocation
-  are serialized per binding. Quarantined records fail closed.
+  the resume or before a crashed resume is recovered. Grant replacement and the
+  pause that follows a lapse or revocation are serialized per binding. Forgetting a
+  workspace's history is refused until its grants are revoked, and keeps the revoked
+  records as epoch floors. Quarantined records fail closed.
 
 - **Forget plans (internal, G8.3, #165)**: `createWorkspaceForgetter` plans the
   deletion of one workspace's Graft-managed registry, cache and history records

@@ -79,7 +79,12 @@ exclusion policy.
   workspace is not excluded refuses `HISTORY_ACTIVE` (maintenance must be paused
   or fenced by exclusion first). A non-empty provider directory refuses
   `PROVIDER_DATA_PRESENT`: the record store cannot delete an opaque provider tree
-  (purge, G8.4, owns that). An unreadable exclusion registry refuses
+  (purge, G8.4, owns that). A durable maintenance
+  grant that is not revoked refuses `GRANT_NOT_REVOKED`, even if it expired: the
+  record would otherwise authorize maintenance once the same binding ID is tracked
+  again, and deleting it would lose the revocation epoch. The operator revokes it
+  first. Commit (`changed: ["grant:not-revoked"]`) and recovery (quarantine) check
+  again under the posture lock, which `installGrant` also takes. An unreadable exclusion registry refuses
   `EXCLUSION_UNREADABLE` because the posture cannot be disclosed.
 - Plan: operation `forget`, targets sorted by the G5.1 builder, `writeTargets`
   equal to targets, no target-repo mutation, `retainedArtifacts` the exact names
@@ -115,8 +120,9 @@ exclusion policy.
   file mode or owner is refused or that the consent service would reject), plus the operation
   plan, operation journal, commit claim and forget fence, and when present the
   cache prune fence, the cache epoch floors (`cache-epoch-floor`, kept because a
-  floor only guards against stale writes) and the exclusion entry
-  (`exclusion-entry`). Every other entry in the workspace directory that forget
+  floor only guards against stale writes), the exclusion entry
+  (`exclusion-entry`) and revoked grants (`maintenance-grant`, named in
+  `retainedArtifacts` as `history/<binding>/grant`). Every other entry in the workspace directory that forget
   does not know is kept, named in `retainedArtifacts` as `unrecognized/<path>` and
   disclosed as `unrecognized-record` with absolute paths assumed. Lock files hold
   only random tokens and are not listed. `retentionDays: 0` means no automatic expiry. No tombstone
