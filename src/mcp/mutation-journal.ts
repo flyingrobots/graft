@@ -217,7 +217,7 @@ export function createMutationJournal(options: MutationJournalOptions): Mutation
     return { status: "committed", operationId, replayed: false, result };
   }
 
-  async function reconcile(probe: (record: JournalRecord) => Promise<ProbeOutcome>, _options: ReconcileOptions = {}): Promise<ReconcileReport> {
+  async function reconcile(probe: (record: JournalRecord) => Promise<ProbeOutcome>, options: ReconcileOptions = {}): Promise<ReconcileReport> {
     const committed: string[] = [];
     const aborted: string[] = [];
     const quarantined: string[] = [];
@@ -232,6 +232,7 @@ export function createMutationJournal(options: MutationJournalOptions): Mutation
       }
       if (read.status !== "ok" || read.data.state !== "prepared") continue;
       const record = read.data;
+      if (options.owns?.(record.fence.resource) === false) continue;
       let verdict: ProbeOutcome;
       let reason: string | undefined;
       try {

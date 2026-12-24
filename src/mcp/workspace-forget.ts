@@ -32,6 +32,7 @@ import { inspectRegistryRecord, removeRegistryRecordIf } from "./workspace-regis
 const DEFAULT_TTL_MS = 15 * 60 * 1000;
 const KEY_PREFIX = "workspace-forget/";
 const FENCE_RESOURCE = /^forget-fences\/([A-Za-z0-9_]+)\.json$/;
+const ownsFence = (resource: string): boolean => resource.startsWith("forget-fences/");
 const FREE_ID = /^[a-z][a-z0-9_]{2,127}$/;
 const ARTIFACT_FILE = /^(art_[0-9a-f]{32})\.json$/;
 const ARTIFACT_QUARANTINE = /^art_[0-9a-f]{32}\.json\.quarantine\./;
@@ -890,7 +891,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
           if ((await exclusionOf(ws)) !== subject.exclusion) return { outcome: "indeterminate" };
           return { outcome: "applied", result: await removeReviewed(ws, subject, "recovery") };
         });
-      });
+      }, { owns: ownsFence });
     },
   };
   return forgetter;

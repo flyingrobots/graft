@@ -339,7 +339,7 @@ export function createRepoLocalInitService(options: {
 
   return {
     initialize,
-    reconcile: () => journal.reconcile(probe),
+    reconcile: () => journal.reconcile(probe, { owns: (resource) => resource.startsWith("repo-local-bind/") }),
     readBinding,
     async readManifest(repoRoot) {
       if (typeof repoRoot !== "string" || !path.isAbsolute(repoRoot)) return { status: "invalid", reason: "repoRoot must be absolute" };
