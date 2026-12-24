@@ -431,6 +431,7 @@ export function createWorkspaceForgetter(options: WorkspaceForgetterOptions): Wo
       throw error;
     }
   }
+
   /** Every binding ID with a record or a quarantined copy, read now; throws when it cannot be listed. */
   async function currentBindings(ws: string): Promise<string[]> {
     const names = await store.listNames(`workspaces/${ws}/history-bindings`);

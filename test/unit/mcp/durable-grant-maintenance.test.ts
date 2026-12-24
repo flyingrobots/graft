@@ -475,9 +475,13 @@ describe("durable-grant maintenance", () => {
       expect(await open().bindings.query(key)).toEqual({ status: "absent" });
 
       await activate("durable-grant", { historyBindingId: key.historyBindingId });
+      // The first tick pauses it, because the revoked record is still there: it needs a new grant and a resume.
+      expect((await queryOf(key)).binding.lifecycle).toBe("active");
+      expect(await open().grants.enforce(key)).toEqual({ outcome: "paused" });
       expect(await codeOf(open().grants.update({ ...key, update: later(5) }))).toBe("GRANT_REVOKED");
       expect(await codeOf(install(key, { revocationEpoch: 2 }))).toBe("STALE_EPOCH");
       expect(await codeOf(install(key, { revocationEpoch: 3 }))).toBe("none");
+      expect((await queryOf(key)).binding.lifecycle).toBe("paused");
     });
 
     it("refuses the commit when a grant was installed after the plan", async () => {
@@ -529,7 +533,7 @@ describe("durable-grant maintenance", () => {
       ["an enforce", async (key: { workspaceId: string; historyBindingId: string }) => { await open().grants.enforce(key); }],
       ["a repeated revoke", (key: { workspaceId: string; historyBindingId: string }) => revoke(key)],
     ] as const) {
-      it(`never leaves a paused binding without its claim when ${name} lands during the deletion`, async () => {
+      it(`never leaves a paused binding without what it depends on when ${name} lands during the deletion`, async () => {
         const { key, binding } = await activate();
         await install(key);
         // An interrupted revocation leaves the binding active; exclusion lets forget plan it.
@@ -538,9 +542,17 @@ describe("durable-grant maintenance", () => {
         const repos = createRecordRepositories(createRecordStore({ root: home }));
         await repos.exclusions.exclude(ws);
         const target = `history/${key.historyBindingId}/binding`;
-        const claim = `history/${key.historyBindingId}/claim/${binding.historyStoreId}`;
-        const f = forgetter({ beforeRemove: async (t) => { if (t === `history/${key.historyBindingId}/maintenance`) await act(key); } });
-        expect(await f.commit({ plan: await planOf(), idempotencyKey: "f" })).toMatchObject({ status: "partial", failed: [target, claim] });
+        const f = forgetter({ beforeRemove: async (t) => { if (t === target) await act(key); } });
+        const p = await planOf();
+        const files = [
+          `workspaces/${ws}/maintenance/${key.historyBindingId}.json`, `workspaces/${ws}/history/${key.historyBindingId}/store.json`,
+          `workspaces/${ws}/consent-authority/${binding.consentAuthorityRecordId}.json`, `history-stores/${binding.historyStoreId}.json`,
+        ].map((rel) => path.join(home, rel));
+        expect(p.effects.targets).toHaveLength(files.length + 1);
+        const r = await f.commit({ plan: p, idempotencyKey: "f" });
+        if (r.status !== "partial") throw new Error(JSON.stringify(r));
+        expect([...r.failed].sort()).toEqual([...p.effects.targets].sort());
+        expect(files.map((file) => fs.existsSync(file))).toEqual([true, true, true, true]);
         expect((await queryOf(key)).binding.lifecycle).toBe("paused");
         expect(await open().bindings.storeOwner(binding.historyStoreId)).toEqual({ status: "bound", ...key });
         // A fresh plan finishes the job.
@@ -578,6 +590,36 @@ describe("durable-grant maintenance", () => {
       expect(await open().pr.reconcile()).toMatchObject({ committed: [], aborted: [operationId], quarantined: [] });
       expect((await queryOf(key)).binding).toMatchObject({ lifecycle: "paused", pauseReason: "authority-expired" });
     });
+
+    it("stays pending while the dead process's grant lock is fresh, and is settled once it is stale", async () => {
+      const { key, operationId } = await crashedResume(iso(10));
+      clock = new Date(iso(10));
+      const lock = path.join(home, "workspaces", ws, "maintenance-grant-locks", `${key.historyBindingId}.json.lock`);
+      plant(lock, "dead-owner");
+      const impatient = createActivationService({ root: home, now: () => clock, lockWaitMs: 20 });
+      expect(await impatient.reconcile()).toEqual({ committed: [], aborted: [], quarantined: [], corrupt: [], pending: [operationId] });
+      const stale = new Date(Date.now() - 31_000);
+      fs.utimesSync(lock, stale, stale);
+      expect(await impatient.reconcile()).toEqual({ committed: [], aborted: [operationId], quarantined: [], corrupt: [] });
+      expect((await queryOf(key)).binding).toMatchObject({ lifecycle: "paused", pauseReason: "authority-expired" });
+    });
+
+    for (const [name, damage] of [
+      ["absent", (file: string) => { fs.rmSync(file); }],
+      ["quarantined", (file: string) => { fs.writeFileSync(file, "{not json", { mode: 0o600 }); }],
+      ["another binding's", (file: string) => {
+        const envelope = JSON.parse(fs.readFileSync(file, "utf8")) as { data: Record<string, unknown> };
+        envelope.data["historyBindingId"] = generateTypedId("historyBinding");
+        fs.writeFileSync(file, JSON.stringify(envelope), { mode: 0o600 });
+      }],
+    ] as const) {
+      it(`is not recovered as committed when the registration is ${name}: the binding is paused`, async () => {
+        const { key, operationId } = await crashedResume(iso(60));
+        damage(path.join(home, "workspaces", ws, "maintenance", `${key.historyBindingId}.json`));
+        expect(await open().pr.reconcile()).toMatchObject({ committed: [], aborted: [operationId], quarantined: [] });
+        expect((await queryOf(key)).binding.lifecycle).toBe("paused");
+      });
+    }
 
     it.skipIf(process.platform === "win32")("pauses the binding when the grant cannot be read", async () => {
       const { key, operationId } = await crashedResume(iso(60));
