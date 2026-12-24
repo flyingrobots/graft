@@ -5,9 +5,11 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createOwnerTokenLock } from "../../../src/mcp/owner-token-lock.js";
 import {
+  RecordDigestConflictError,
   RecordQuarantinedError,
   RecordGenerationConflictError,
   createRecordStore,
+  recordDigest,
 } from "../../../src/mcp/record-store.js";
 
 interface Counter {
@@ -108,6 +110,31 @@ describe("record store", () => {
       .rejects.toBeInstanceOf(RecordGenerationConflictError);
     expect(await store.read("rec.json", isCounter)).toEqual({ status: "ok", generation: 1, data: { n: 1 } });
     expect(await store.read("other.json", isCounter)).toEqual({ status: "absent" });
+  });
+
+  describe("remove of an invalid record", () => {
+    const seed = async (): Promise<{ store: ReturnType<typeof createRecordStore>; digest: string }> => {
+      const store = createRecordStore({ root: storeRoot });
+      await store.write("a/rec.json", { n: 1 }, { expectedGeneration: 0 });
+      const digest = recordDigest({ n: 1 });
+      fs.writeFileSync(path.join(storeRoot, "a", "rec.json"), "{bad", { mode: 0o600 });
+      return { store, digest };
+    };
+
+    it("refuses a digest-guarded removal and leaves the record where it is", async () => {
+      const { store, digest } = await seed();
+      await expect(store.remove("a/rec.json", { expectedGeneration: 1, expectedDigest: digest })).rejects.toBeInstanceOf(RecordDigestConflictError);
+      expect(files(path.join(storeRoot, "a"))).toEqual(["rec.json"]);
+      expect(fs.readFileSync(path.join(storeRoot, "a", "rec.json"), "utf8")).toBe("{bad");
+    });
+
+    it("still quarantines it for a generation-only removal", async () => {
+      const { store } = await seed();
+      await expect(store.remove("a/rec.json", { expectedGeneration: 1 })).rejects.toBeInstanceOf(RecordGenerationConflictError);
+      const left = files(path.join(storeRoot, "a"));
+      expect(left).toHaveLength(1);
+      expect(left[0]).toMatch(/^rec\.json\.quarantine\./);
+    });
   });
 
   it("loses no update across concurrent read-modify-write writers", async () => {

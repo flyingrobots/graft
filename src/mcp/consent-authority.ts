@@ -106,7 +106,7 @@ const RECEIPT_KEYS = [
   "receiptId", "workspaceId", "consentAuthorityRecordId", "recordedAt", "retentionDays", "containsAbsolutePaths",
 ];
 
-function isAuthority(v: unknown): v is ConsentAuthorityRecord {
+export function isAuthority(v: unknown): v is ConsentAuthorityRecord {
   if (!isObject(v) || !onlyKeys(v, AUTHORITY_KEYS)) return false;
   if (v["schemaVersion"] !== 1) return false;
   if (!isTyped(v["consentAuthorityRecordId"], "consentAuthority") || !isTyped(v["workspaceId"], "workspace")
