@@ -72,7 +72,9 @@ binding cannot resume without a live grant.
   `{ outcome: "live" | "paused" | "no-grant" | "inapplicable" }` projection.
   `no-grant` leaves the binding active on purpose: a binding is activated before
   its first grant can be installed, and until then every `update` is refused
-  (`NO_GRANT`), so nothing maintains it.
+  (`NO_GRANT`), so nothing maintains it. A forgotten binding that is tracked again
+  is different: its revoked record is still there, so the first `enforce` or
+  `update` pauses it. It needs a grant at a newer epoch and then a resume.
 - `grant(key)` is read-only: it reads with `quarantine: false`, never
   mutates, and returns a fresh named-field projection
   (`none`, `quarantined`, or `active | revoked | expired` with `grantId`,
@@ -82,8 +84,14 @@ binding cannot resume without a live grant.
   cannot be undone without fresh authority. The grant is checked again after the
   binding is written: if it lapsed, or the check itself fails, the binding is
   paused again before the resume is refused. Recovery of a resume that crashed after
-  that write makes the same check under the grant lock: a lapsed grant pauses the
-  binding and aborts the operation, an unreadable one pauses it and quarantines.
+  that write makes the same checks under the grant lock: a lapsed grant, or a
+  registration that is absent, quarantined or another binding's, pauses the binding
+  and aborts the operation; a record that cannot be read pauses it and quarantines.
+  While the lock is busy the operation stays `pending`. After a quick restart that is
+  the dead process's lock, which goes stale after 30 s, and nothing schedules another
+  pass: the host must call `reconcile` again. Until then the binding can still read
+  as active, but no `update` gets past a lapsed grant and `enforce` pauses it once
+  the lock is free.
 - Forget (G8.3) never deletes a grant record. It refuses to plan or commit history
   while any grant of the workspace is not revoked, expired ones included, and keeps
   the revoked record as an epoch floor: tracking the same binding ID again needs an
@@ -109,9 +117,9 @@ binding cannot resume without a live grant.
 5. A stale or lower revocation epoch cannot replace or reactivate a grant.
 6. Quarantined or foreign-keyed grant records fail closed; `grant()` does not
    quarantine or write.
-7. Resume of a durable-grant binding needs a live grant, and never leaves the
-   binding active when the grant lapses or cannot be read during the resume or its
-   recovery.
+7. Resume of a durable-grant binding needs a live grant. A resume that finishes, or
+   whose recovery settles it, does not leave the binding active when the grant lapsed
+   or could not be read. Between a crash and that recovery it can, with updates refused.
 8. A forget of history refuses while a grant is not revoked, and an install cannot
    land between forget's check and its last deletion.
 

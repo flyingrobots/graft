@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   replaces a grant and a revoked epoch never reactivates. `grant` is read-only
   and returns a fresh projection. Resuming a durable-grant binding now needs a
   live grant, and pauses it again if the grant lapses or cannot be read during
-  the resume or before a crashed resume is recovered. Grant replacement and the
+  the resume or before a crashed resume is recovered; that recovery stays pending
+  while the resume's lock is held, and also needs an intact registration. Grant replacement and the
   pause that follows a lapse or revocation are serialized per binding. Forgetting a
   workspace's history is refused until its grants are revoked, and keeps the revoked
   records as epoch floors. Quarantined records fail closed.
