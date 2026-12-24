@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { readRetentionCachePolicy, type CachePolicy } from "../cache/cache-policy.js";
 import { encodeCanonicalCbor, type CborValue } from "../echo/canonical-cbor.js";
 import { isIncarnationRecord } from "./incarnation-records.js";
+import { createRecordStore } from "./record-store.js";
 import { isWorkspaceMetadata } from "./workspace-record-registry.js";
 
 /** The identity version `deriveWorkspaceId` hashes; changing it changes every derived workspace ID. */
@@ -845,21 +846,31 @@ export async function inspectRegistryRecord(graftDir: string, key: RegistryRecor
   }
 }
 
-/** Removes the registry metadata file only while its bytes still match the reviewed fingerprint. */
+/**
+ * Removes the registry metadata file only while its bytes still match the reviewed
+ * fingerprint. The file has two writers: the registry replaces it under the workspace
+ * observation lock, and record-store writers (incarnation records) under the record
+ * lock. Both locks are held from the check through the unlink. Lock order: record
+ * lock, then observation lock.
+ */
 export async function removeRegistryRecordIf(
   graftDir: string,
   key: RegistryRecordKey,
   sha256: string,
-  _options: { readonly lockWaitMs?: number } = {},
+  options: { readonly lockWaitMs?: number } = {},
 ): Promise<"removed" | "absent" | "changed"> {
   const resolved = path.resolve(graftDir);
   const file = registryRecordFile(resolved, key);
   const workspaceDir = registryPaths(resolved, key.workspaceId, "wi_placeholder").workspaceDir;
-  return withWorkspaceObservationLock(resolved, workspaceDir, async () => {
+  // Taking the record lock creates the record's directory, so settle an absent record first.
+  if ((await inspectRegistryRecord(resolved, key)).status === "absent") return "absent";
+  const records = createRecordStore({ root: resolved, lockWaitMs: options.lockWaitMs });
+  const rel = path.relative(resolved, file).split(path.sep).join("/");
+  return records.withLock(rel, () => withWorkspaceObservationLock(resolved, workspaceDir, async () => {
     const seen = await inspectRegistryRecord(resolved, key);
     if (seen.status === "absent") return "absent";
     if (seen.status === "invalid" || seen.sha256 !== sha256) return "changed";
     await fsp.rm(file);
     return "removed";
-  });
+  }));
 }
